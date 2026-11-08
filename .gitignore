@@ -1,0 +1,19 @@
+# Rust build artifacts
+/target
+# Cargo.lock is intentionally not ignored — this is a binary crate; commit
+# the lockfile after the first build for reproducible CI/CD builds.
+
+# Secrets — NEVER commit actual values
+.env
+.env.*
+!.env.example
+
+# SecretWeaver internal state
+.secretweaver/
+
+# Editor / OS noise
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store

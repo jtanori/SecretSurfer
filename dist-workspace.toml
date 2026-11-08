@@ -1,0 +1,16 @@
+# cargo-dist configuration (Phase 2 release automation).
+# Docs: docs/04-Providers-and-Distribution.md
+# Generate/refresh with: cargo dist init   (or run manually after installing cargo-dist)
+# NOTE: not exercised by CI; verify with `cargo dist plan` before relying on it.
+
+[dist]
+cargo-dist-version = "0.22.0"
+ci = "github"
+installers = ["shell", "powershell", "homebrew", "npm"]
+targets = [
+    "x86_64-unknown-linux-musl",
+    "aarch64-unknown-linux-musl",
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
+    "x86_64-pc-windows-msvc",
+]

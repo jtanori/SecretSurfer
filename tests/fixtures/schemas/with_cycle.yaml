@@ -1,0 +1,15 @@
+version: "1"
+project:
+  name: "cyclic"
+stages:
+  local:
+    providers:
+      - type: env_file
+        path: ".env"
+secrets:
+  A:
+    required: [local]
+    depends_on: [B]
+  B:
+    required: [local]
+    depends_on: [A]

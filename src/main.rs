@@ -1,0 +1,800 @@
+//! `secretweaver` — CLI for schema-driven development secrets management.
+//!
+//! Exit codes (the machine-facing contract used by CI/CD):
+//! - `0` — success / validation passed
+//! - `1` — generic failure / validation failed
+
+use anyhow::Result;
+use clap::{Parser, Subcommand, ValueEnum};
+use colored::*;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use secretweaver::engine::checker;
+use secretweaver::providers;
+use secretweaver::providers::traits::SecretProvider;
+use secretweaver::schema::dependency::{DependencyGraph, ValidationIssue};
+use secretweaver::schema::parser;
+use secretweaver::schema::types::{ProviderConfig, SecretWeaverSchema};
+
+// ─── CLI Definition ──────────────────────────────────────────
+
+#[derive(Parser)]
+#[command(
+    name = "secretweaver",
+    version,
+    about = "Schema-driven development secrets management",
+    long_about = "SecretWeaver manages your development secrets across stages, platforms \
+                  and environments using a declarative schema (secretweaver.yaml)."
+)]
+struct Cli {
+    /// Path to the schema file.
+    #[arg(short = 'c', long, default_value = "secretweaver.yaml", global = true)]
+    config: String,
+
+    /// Output format.
+    #[arg(short, long, default_value = "human", global = true)]
+    format: OutputFormat,
+
+    /// Non-interactive mode (also enabled via the CI environment variable).
+    #[arg(long, env = "CI", global = true)]
+    ci: bool,
+
+    /// Verbose output.
+    #[arg(short, long, global = true)]
+    verbose: bool,
+
+    #[command(subcommand)]
+    command: Commands,
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+enum OutputFormat {
+    Human,
+    Json,
+    /// GitHub Actions workflow commands (::error, ::warning).
+    GithubActions,
+}
+
+#[derive(Subcommand)]
+enum Commands {
+    /// Initialize a new secretweaver.yaml schema file.
+    Init,
+    /// Validate the schema file itself.
+    Check,
+    /// Validate the secrets of a stage against the schema.
+    Validate {
+        /// Stage to validate.
+        #[arg(short, long)]
+        stage: String,
+        /// Also fail on warnings.
+        #[arg(long)]
+        strict: bool,
+    },
+    /// Push secrets from a .env file (or the stage's env file) to the stage provider.
+    Push {
+        /// Stage to push to.
+        #[arg(short, long)]
+        stage: String,
+        /// Source .env file. Defaults to the stage's configured env file.
+        #[arg(long)]
+        from: Option<String>,
+        /// Show what would be pushed without changing anything.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Pull secrets from the stage provider into a .env file.
+    Pull {
+        /// Stage to pull from.
+        #[arg(short, long)]
+        stage: String,
+        /// Output file (defaults to .env.<stage> next to the schema).
+        #[arg(short, long)]
+        output: Option<String>,
+    },
+    /// List the secrets relevant to a stage (values masked unless --show-values).
+    List {
+        /// Stage to list.
+        #[arg(short, long)]
+        stage: String,
+        /// Show actual values (dangerous).
+        #[arg(long)]
+        show_values: bool,
+    },
+    /// Generate a secret value according to the schema's `generate` block.
+    Generate {
+        /// Secret name from the schema.
+        #[arg(short, long)]
+        key: String,
+        /// Print only the raw value (for scripting).
+        #[arg(long)]
+        stdout: bool,
+    },
+    /// Show differences between the schema and the stage provider.
+    Diff {
+        /// Stage to diff.
+        #[arg(short, long)]
+        stage: String,
+    },
+    /// Show schema metadata (project, stages, secrets, groups).
+    Info,
+}
+
+// ─── Main ────────────────────────────────────────────────────
+
+#[tokio::main]
+async fn main() {
+    let cli = Cli::parse();
+    let code = match run(cli).await {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("{} {}", "Error:".red().bold(), e);
+            1
+        }
+    };
+    std::process::exit(code);
+}
+
+async fn run(cli: Cli) -> Result<i32> {
+    if cli.verbose {
+        eprintln!(
+            "verbose: config={} format={:?} ci={}",
+            cli.config, cli.format, cli.ci
+        );
+    }
+
+    match cli.command {
+        Commands::Init => cmd_init(&cli.config),
+        Commands::Check => cmd_check(&cli.config, &cli.format),
+        Commands::Validate { stage, strict } => {
+            cmd_validate(&cli.config, &stage, strict, &cli.format).await
+        }
+        Commands::Push { stage, from, dry_run } => {
+            cmd_push(&cli.config, &stage, from, dry_run).await
+        }
+        Commands::Pull { stage, output } => cmd_pull(&cli.config, &stage, output).await,
+        Commands::List { stage, show_values } => cmd_list(&cli.config, &stage, show_values).await,
+        Commands::Generate { key, stdout } => cmd_generate(&cli.config, &key, stdout),
+        Commands::Diff { stage } => cmd_diff(&cli.config, &stage).await,
+        Commands::Info => cmd_info(&cli.config),
+    }
+}
+
+// ─── Helpers ─────────────────────────────────────────────────
+
+fn config_path(path: &str) -> &Path {
+    Path::new(path)
+}
+
+fn schema_dir(path: &str) -> PathBuf {
+    providers::schema_dir_of(config_path(path))
+}
+
+fn load_schema(path: &str) -> Result<SecretWeaverSchema> {
+    parser::load_schema(config_path(path))
+}
+
+/// Create the provider for a stage, resolving any relative `env_file` paths
+/// against the directory that contains the schema (not the CWD).
+fn get_provider_for_stage(
+    schema: &SecretWeaverSchema,
+    schema_dir: &Path,
+    stage: &str,
+) -> Result<Box<dyn providers::traits::SecretProvider>> {
+    let stage_cfg = schema
+        .stages
+        .get(stage)
+        .ok_or_else(|| anyhow::anyhow!("Unknown stage '{}'", stage))?;
+    let provider_cfg = stage_cfg
+        .providers
+        .first()
+        .ok_or_else(|| anyhow::anyhow!("Stage '{}' has no providers configured", stage))?;
+    let resolved = providers::resolve_against_schema_dir(schema_dir, provider_cfg);
+    providers::create_provider(&resolved).map_err(|e| anyhow::anyhow!("{}", e))
+}
+
+// ─── init ────────────────────────────────────────────────────
+
+fn cmd_init(config: &str) -> Result<i32> {
+    if Path::new(config).exists() {
+        println!("{} {} already exists", "⚠".yellow(), config);
+        return Ok(1);
+    }
+
+    let template = r#"version: "1"
+
+project:
+  name: "my-project"
+  description: "Managed by SecretWeaver"
+
+stages:
+  local:
+    description: "Local development"
+    providers:
+      - type: env_file
+        path: ".env.local"
+
+  staging:
+    description: "Staging environment"
+    providers:
+      - type: env_file
+        path: ".env.staging"
+
+  production:
+    description: "Production environment"
+    providers:
+      - type: env_file
+        path: ".env.production"
+
+secrets:
+  DATABASE_URL:
+    description: "Database connection string"
+    required: [local, staging, production]
+    format: url
+    sensitive: true
+
+  API_SECRET_KEY:
+    description: "API signing key"
+    required: [local, staging, production]
+    min_length: 32
+    sensitive: true
+    generate:
+      type: random
+      length: 64
+
+  LOG_LEVEL:
+    description: "Application log level"
+    required: [local, staging, production]
+    format: enum
+    enum_values: [debug, info, warn, error]
+    default:
+      local: debug
+      staging: info
+      production: warn
+    sensitive: false
+"#;
+
+    std::fs::write(config, template)?;
+    println!("{} Created {}", "✓".green(), config);
+    println!();
+    println!("Next steps:");
+    println!("  1. Edit {} to define your secrets", config);
+    println!("  2. Create your .env.local with actual values");
+    println!("  3. Run: secretweaver validate --stage local");
+    Ok(0)
+}
+
+// ─── check ───────────────────────────────────────────────────
+
+fn cmd_check(config: &str, format: &OutputFormat) -> Result<i32> {
+    match load_schema(config) {
+        Ok(schema) => {
+            match format {
+                OutputFormat::Json => {
+                    let info = serde_json::json!({
+                        "valid": true,
+                        "project": schema.project.name,
+                        "stages": schema.stages.keys().collect::<Vec<_>>(),
+                        "secrets_count": schema.secrets.len(),
+                        "groups_count": schema.groups.len(),
+                    });
+                    println!("{}", serde_json::to_string_pretty(&info)?);
+                }
+                _ => {
+                    println!("{} Schema is valid", "✓".green().bold());
+                    println!("  Project:  {}", schema.project.name);
+                    println!(
+                        "  Stages:   {}",
+                        schema.stages.keys().cloned().collect::<Vec<_>>().join(", ")
+                    );
+                    println!("  Secrets:  {} defined", schema.secrets.len());
+                    println!("  Groups:   {} defined", schema.groups.len());
+
+                    match DependencyGraph::build(&schema) {
+                        Ok(g) => {
+                            println!("  Deps:     {} nodes, no cycles", g.topological_sort().len());
+                        }
+                        Err(e) => {
+                            println!("  Deps:     {} {}", "⚠".yellow(), e);
+                        }
+                    }
+                }
+            }
+            Ok(0)
+        }
+        Err(e) => {
+            match format {
+                OutputFormat::Json => {
+                    let info = serde_json::json!({ "valid": false, "error": e.to_string() });
+                    println!("{}", serde_json::to_string_pretty(&info)?);
+                }
+                _ => {
+                    println!("{} Schema validation failed", "✗".red().bold());
+                    println!("  {}", e);
+                }
+            }
+            Ok(1)
+        }
+    }
+}
+
+// ─── validate ────────────────────────────────────────────────
+
+async fn cmd_validate(config: &str, stage: &str, strict: bool, format: &OutputFormat) -> Result<i32> {
+    let schema = load_schema(config)?;
+    let provider = get_provider_for_stage(&schema, &schema_dir(config), stage)?;
+    let report = checker::validate_stage(&schema, stage, provider.as_ref()).await?;
+
+    match format {
+        OutputFormat::Json => {
+            let issues_json: Vec<serde_json::Value> = report
+                .issues
+                .iter()
+                .map(|i| {
+                    serde_json::json!({
+                        "secret": i.secret_name(),
+                        "is_error": i.is_error(),
+                        "detail": format_issue(i),
+                    })
+                })
+                .collect();
+            let out = serde_json::json!({
+                "stage": report.stage,
+                "passed": report.passed,
+                "errors": report.error_count,
+                "warnings": report.warning_count,
+                "total_secrets": report.total_secrets,
+                "present_secrets": report.present_count,
+                "issues": issues_json,
+            });
+            println!("{}", serde_json::to_string_pretty(&out)?);
+        }
+        OutputFormat::GithubActions => {
+            for issue in &report.issues {
+                let level = if issue.is_error() { "error" } else { "warning" };
+                println!(
+                    "::{} title=SecretWeaver::{}: {}",
+                    level,
+                    issue.secret_name(),
+                    format_issue(issue)
+                );
+            }
+        }
+        OutputFormat::Human => {
+            println!("{}", format!("Validation Report: {}", stage).bold().underline());
+            println!();
+
+            for (name, def) in &schema.secrets {
+                let is_required = def.required.iter().any(|s| s.as_str() == stage);
+                let is_optional = def.optional.iter().any(|s| s.as_str() == stage);
+                if !is_required && !is_optional {
+                    continue;
+                }
+
+                let issue = report.issues.iter().find(|i| i.secret_name() == name.as_str());
+                match issue {
+                    Some(i) if i.is_error() => {
+                        println!("  {} {:<25} {}", "✗".red(), name, format_issue(i));
+                    }
+                    Some(i) => {
+                        println!("  {} {:<25} {}", "○".yellow(), name, format_issue(i));
+                    }
+                    None => {
+                        let tag = if is_required { "required" } else { "optional" };
+                        println!("  {} {:<25} present ({})", "✓".green(), name, tag);
+                    }
+                }
+            }
+
+            println!();
+            let status = if report.passed {
+                "PASS".green().bold()
+            } else {
+                "FAIL".red().bold()
+            };
+            println!(
+                "Result: {}  ({} errors, {} warnings)",
+                status, report.error_count, report.warning_count
+            );
+        }
+    }
+
+    let fail = report.error_count > 0 || (strict && report.warning_count > 0);
+    Ok(if fail { 1 } else { 0 })
+}
+
+fn format_issue(issue: &ValidationIssue) -> String {
+    match issue {
+        ValidationIssue::Missing { .. } => "MISSING (required)".to_string(),
+        ValidationIssue::ConditionalMissing { condition, .. } => {
+            format!("MISSING (condition: {})", condition)
+        }
+        ValidationIssue::SkippedDueToDependency { missing_dep, .. } => {
+            format!("skipped ({} not set)", missing_dep)
+        }
+        ValidationIssue::InvalidFormat { expected, got, .. } => {
+            format!("invalid format: expected {}, got '{}'", expected, got)
+        }
+        ValidationIssue::PatternMismatch { pattern, .. } => {
+            format!("pattern mismatch: {}", pattern)
+        }
+        ValidationIssue::TooShort { min, actual, .. } => {
+            format!("too short: {} < {}", actual, min)
+        }
+        ValidationIssue::TooLong { max, actual, .. } => {
+            format!("too long: {} > {}", actual, max)
+        }
+        ValidationIssue::InvalidEnum { allowed, got, .. } => {
+            format!("invalid enum: '{}' not in [{}]", got, allowed.join(", "))
+        }
+    }
+}
+
+// ─── push ────────────────────────────────────────────────────
+
+async fn cmd_push(config: &str, stage: &str, from: Option<String>, dry_run: bool) -> Result<i32> {
+    let schema = load_schema(config)?;
+    let schema_dir = schema_dir(config);
+    let provider = get_provider_for_stage(&schema, &schema_dir, stage)?;
+
+    // `--from` is resolved against the caller's CWD; the schema's own
+    // provider path is resolved against the schema directory.
+    let source_path = match from {
+        Some(path) => path,
+        None => {
+            let stage_cfg = schema
+                .stages
+                .get(stage)
+                .ok_or_else(|| anyhow::anyhow!("Unknown stage '{}'", stage))?;
+            match stage_cfg.providers.first() {
+                Some(ProviderConfig::EnvFile { path, .. }) => {
+                    let p = PathBuf::from(path);
+                    if p.is_absolute() {
+                        path.clone()
+                    } else {
+                        schema_dir.join(p).to_string_lossy().into_owned()
+                    }
+                }
+                _ => ".env".to_string(),
+            }
+        }
+    };
+
+    let source = providers::env_file::EnvFileProvider::new(source_path.clone(), false);
+    let secrets = source
+        .get_all()
+        .await
+        .map_err(|e| anyhow::anyhow!("{}", e))?;
+
+    if secrets.is_empty() {
+        println!("No secrets found in {}", source_path);
+        return Ok(0);
+    }
+
+    println!(
+        "{} {} secrets to {} ({})...",
+        if dry_run {
+            "[DRY RUN] Would push"
+        } else {
+            "Pushing"
+        },
+        secrets.len(),
+        provider.name(),
+        stage
+    );
+
+    for s in &secrets {
+        if dry_run {
+            println!("  {} {} [{}]", "→".cyan(), s.key, "dry run".dimmed());
+            continue;
+        }
+        let result = provider
+            .set(&s.key, &s.value)
+            .await
+            .map_err(|e| anyhow::anyhow!("{}", e))?;
+        let tag = match result {
+            providers::traits::WriteResult::Created => "created".green(),
+            providers::traits::WriteResult::Updated => "updated".yellow(),
+            providers::traits::WriteResult::Unchanged => "unchanged".dimmed(),
+        };
+        println!("  {} {} [{}]", "✓".green(), s.key, tag);
+    }
+
+    if !dry_run {
+        println!("Done! {} secrets pushed.", secrets.len());
+    }
+    Ok(0)
+}
+
+// ─── pull ────────────────────────────────────────────────────
+
+async fn cmd_pull(config: &str, stage: &str, output: Option<String>) -> Result<i32> {
+    let schema = load_schema(config)?;
+    let schema_dir = schema_dir(config);
+    let provider = get_provider_for_stage(&schema, &schema_dir, stage)?;
+    let secrets = provider
+        .get_all()
+        .await
+        .map_err(|e| anyhow::anyhow!("{}", e))?;
+
+    let out_path = output.unwrap_or_else(|| {
+        schema_dir
+            .join(format!(".env.{}", stage))
+            .to_string_lossy()
+            .into_owned()
+    });
+    let target = providers::env_file::EnvFileProvider::new(out_path.clone(), true);
+
+    for s in &secrets {
+        target
+            .set(&s.key, &s.value)
+            .await
+            .map_err(|e| anyhow::anyhow!("{}", e))?;
+    }
+
+    println!(
+        "{} Pulled {} secrets → {}",
+        "✓".green(),
+        secrets.len(),
+        out_path
+    );
+    Ok(0)
+}
+
+// ─── list ────────────────────────────────────────────────────
+
+async fn cmd_list(config: &str, stage: &str, show_values: bool) -> Result<i32> {
+    let schema = load_schema(config)?;
+    let schema_dir = schema_dir(config);
+    let provider = get_provider_for_stage(&schema, &schema_dir, stage)?;
+    let secrets = provider
+        .get_all()
+        .await
+        .map_err(|e| anyhow::anyhow!("{}", e))?;
+    let secret_map: HashMap<String, String> =
+        secrets.into_iter().map(|s| (s.key, s.value)).collect();
+
+    if show_values {
+        println!(
+            "{}",
+            "⚠  WARNING: Displaying secret values. Do not share this output."
+                .yellow()
+                .bold()
+        );
+    }
+
+    println!("{}", format!("Secrets for stage: {}", stage).bold());
+    println!(
+        "{:<25} {:<18} {:<12} {}",
+        "Key".bold(),
+        "Status".bold(),
+        "Sensitive".bold(),
+        "Value".bold()
+    );
+    println!("{}", "─".repeat(70));
+
+    for (name, def) in &schema.secrets {
+        let is_relevant =
+            def.required.iter().any(|s| s.as_str() == stage) || def.optional.iter().any(|s| s.as_str() == stage);
+        if !is_relevant {
+            continue;
+        }
+
+        let (status, display_val) = if let Some(val) = secret_map.get(name) {
+            let shown = if show_values {
+                val.clone()
+            } else if def.sensitive {
+                "****".to_string()
+            } else {
+                val.clone()
+            };
+            ("✓ set".green().to_string(), shown)
+        } else if let Some(default) = def.default.get(stage) {
+            ("○ default".dimmed().to_string(), format!("({})", default))
+        } else {
+            ("○ unset".dimmed().to_string(), "—".to_string())
+        };
+
+        let sens = if def.sensitive {
+            "yes".red().to_string()
+        } else {
+            "no".to_string()
+        };
+
+        println!("{:<25} {:<18} {:<12} {}", name, status, sens, display_val);
+    }
+
+    Ok(0)
+}
+
+// ─── generate ────────────────────────────────────────────────
+
+fn cmd_generate(config: &str, key: &str, stdout: bool) -> Result<i32> {
+    let schema = load_schema(config)?;
+    let def = schema
+        .secrets
+        .get(key)
+        .ok_or_else(|| anyhow::anyhow!("Secret '{}' not found in schema", key))?;
+
+    let value = if let Some(gen) = &def.generate {
+        match gen.gen_type {
+            secretweaver::schema::types::GenerateType::Uuid => uuid::Uuid::new_v4().to_string(),
+            secretweaver::schema::types::GenerateType::Hex => {
+                generate_random(gen.length, "0123456789abcdef")
+            }
+            secretweaver::schema::types::GenerateType::Random => {
+                let charset = gen.charset.as_deref().unwrap_or("alphanumeric");
+                let chars = match charset {
+                    "hex" => "0123456789abcdef",
+                    "base64" => {
+                        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+/"
+                    }
+                    _ => "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
+                };
+                generate_random(gen.length, chars)
+            }
+        }
+    } else {
+        generate_random(
+            32,
+            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
+        )
+    };
+
+    if stdout {
+        print!("{}", value);
+    } else {
+        println!(
+            "{} Generated value for {} ({} chars)",
+            "✓".green(),
+            key,
+            value.len()
+        );
+        println!("  {}", value);
+    }
+    Ok(0)
+}
+
+fn generate_random(length: usize, charset: &str) -> String {
+    use rand::Rng;
+    let chars: Vec<char> = charset.chars().collect();
+    let mut rng = rand::thread_rng();
+    (0..length)
+        .map(|_| chars[rng.gen_range(0..chars.len())])
+        .collect()
+}
+
+// ─── diff ────────────────────────────────────────────────────
+
+async fn cmd_diff(config: &str, stage: &str) -> Result<i32> {
+    let schema = load_schema(config)?;
+    let schema_dir = schema_dir(config);
+    let provider = get_provider_for_stage(&schema, &schema_dir, stage)?;
+    let keys = provider
+        .list_keys()
+        .await
+        .map_err(|e| anyhow::anyhow!("{}", e))?;
+
+    let mut missing = Vec::new();
+    let mut extras = Vec::new();
+
+    for (name, def) in &schema.secrets {
+        let relevant =
+            def.required.iter().any(|s| s.as_str() == stage) || def.optional.iter().any(|s| s.as_str() == stage);
+        if relevant && !keys.contains(name) {
+            let tag = if def.required.iter().any(|s| s.as_str() == stage) {
+                "required"
+            } else {
+                "optional"
+            };
+            missing.push(format!("  + {} [MISSING ({})]", name, tag));
+        }
+    }
+
+    for key in &keys {
+        if !schema.secrets.contains_key(key) {
+            extras.push(format!("  - {} [NOT IN SCHEMA]", key));
+        }
+    }
+
+    println!("{}", format!("Diff for stage '{}'", stage).bold());
+    println!();
+
+    if !missing.is_empty() {
+        println!("{}", "Missing from provider:".yellow().bold());
+        for line in &missing {
+            println!("{}", line);
+        }
+    }
+
+    if !extras.is_empty() {
+        println!("{}", "Not in schema:".cyan().bold());
+        for line in &extras {
+            println!("{}", line);
+        }
+    }
+
+    if missing.is_empty() && extras.is_empty() {
+        println!("{} Everything is in sync!", "✓".green().bold());
+    }
+
+    Ok(0)
+}
+
+// ─── info ────────────────────────────────────────────────────
+
+fn cmd_info(config: &str) -> Result<i32> {
+    let schema = load_schema(config)?;
+
+    println!("{}", "SecretWeaver Schema Info".bold().underline());
+    println!();
+    println!("  Project:     {}", schema.project.name);
+    if !schema.project.description.is_empty() {
+        println!("  Description: {}", schema.project.description);
+    }
+    println!();
+
+    println!("  {}", "Stages:".bold());
+    for (name, cfg) in &schema.stages {
+        let provider_names: Vec<&str> = cfg.providers.iter().map(|p| p.type_name()).collect();
+        let desc = if cfg.description.is_empty() {
+            String::new()
+        } else {
+            format!(" — {}", cfg.description)
+        };
+        println!(
+            "    {} {} [{}]{}",
+            "•".cyan(),
+            name,
+            provider_names.join(", "),
+            desc
+        );
+    }
+    println!();
+
+    println!("  {}", "Secrets:".bold());
+    let mut required_count = 0;
+    let mut optional_count = 0;
+    let mut sensitive_count = 0;
+
+    for (name, def) in &schema.secrets {
+        let stages: Vec<String> = def
+            .required
+            .iter()
+            .cloned()
+            .chain(def.optional.iter().map(|s| format!("{}?", s)))
+            .collect();
+        let sens = if def.sensitive { " 🔒" } else { "" };
+        println!(
+            "    {} {:<25} {} [{}]{}",
+            "•".cyan(),
+            name,
+            def.format,
+            stages.join(", "),
+            sens
+        );
+        required_count += def.required.len();
+        optional_count += def.optional.len();
+        if def.sensitive {
+            sensitive_count += 1;
+        }
+    }
+    println!();
+    println!(
+        "  Totals: {} secrets, {} required assignments, {} optional, {} sensitive",
+        schema.secrets.len(),
+        required_count,
+        optional_count,
+        sensitive_count
+    );
+
+    if !schema.groups.is_empty() {
+        println!();
+        println!("  {}", "Groups:".bold());
+        for (name, grp) in &schema.groups {
+            println!("    {} {} ({} secrets)", "•".cyan(), name, grp.secrets.len());
+        }
+    }
+
+    Ok(0)
+}

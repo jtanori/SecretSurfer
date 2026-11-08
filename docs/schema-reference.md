@@ -1,0 +1,162 @@
+# SecretWeaver Schema Reference
+
+The `secretweaver.yaml` schema is the heart of SecretWeaver. This document
+is the complete reference for version `"1"` of the format.
+
+## Top-level structure
+
+```yaml
+version: "1"            # required, must be "1"
+project:                # required
+  name: "my-app"        # required
+  description: "..."    # optional
+stages:                 # required, at least one
+  <stage-name>:
+    description: "..."  # optional
+    inherits_from: "<other-stage>"   # optional, Phase 2
+    providers:          # required, non-empty
+      - type: ...
+secrets:                # optional (an empty schema is technically valid)
+  <SECRET_NAME>:
+    ...
+groups:                 # optional, logical organization for bulk operations
+  <group-name>:
+    description: "..."
+    secrets: [SECRET_NAME, ...]
+```
+
+## Stages and providers
+
+Each stage maps to one or more providers. Provider order matters: the CLI
+uses the **first** provider for `validate`, `push`, `pull`, `list` and `diff`
+(multi-provider fan-out is a Phase 2 feature).
+
+Supported providers in this build:
+
+| `type`           | Status        | Notes                          |
+|------------------|---------------|--------------------------------|
+| `env_file`       | ✅ implemented | `path`, `create_if_missing` (default `true`) |
+| `github_actions` | parsed, rejected at runtime | Phase 2 |
+| `aws_secrets_manager` | parsed, rejected at runtime | Phase 2 |
+| `hashicorp_vault` | parsed, rejected at runtime | Phase 2 |
+| `vercel`         | parsed, rejected at runtime | Phase 2 |
+| `shell`          | parsed, rejected at runtime | Phase 2 (escape hatch) |
+
+**Relative `env_file` paths are resolved against the directory that contains
+the schema**, not the process working directory.
+
+### Stage inheritance (Phase 2)
+
+```yaml
+stages:
+  staging:
+    inherits_from: local
+    providers: [...]
+```
+
+Requirements are inherited from parent to child; `Required` wins over
+`Optional`. Cycles are rejected by `secretweaver check`. The resolver lives
+in `src/stage/resolver.rs`.
+
+## Secret definition
+
+```yaml
+secrets:
+  STRIPE_SECRET_KEY:
+    description: "Stripe API secret key"   # optional
+    required: [staging, production]        # stages where the secret MUST exist
+    optional: [local]                      # stages where it may exist
+    required_when:                         # conditional requirements
+      - condition: "ENABLE_BILLING == true"
+        stages: [staging, production]
+    format: string                         # see Formats
+    pattern: "^sk_(test|live)_"            # regex, validated at `check` time
+    example: "sk_test_0123..."             # placeholder, safe to commit
+    default:                               # per-stage defaults (not pushed)
+      local: "sk_test_1234"
+    min_length: 32                         # exclusive of nothing — inclusive bound
+    max_length: 128
+    enum_values: [debug, info]             # required iff format is `enum`
+    sensitive: true                        # default: true; masks value in `list`
+    depends_on: [STRIPE_SECRET_KEY]        # dependency for validation ordering
+    generate:                              # used by `secretweaver generate`
+      type: random                         # random | uuid | hex
+      length: 64
+      charset: alphanumeric                # alphanumeric | hex | base64
+    tags: [billing]                        # free-form labels
+    provider_options:                      # per-provider overrides (Phase 2)
+      github_actions:
+        scope: environment                 # or "repository"
+        key_name: CUSTOM_NAME              # override the provider key name
+```
+
+## Formats
+
+`string` (default), `url`, `boolean`, `integer`, `json`, `base64`,
+`enum` (requires `enum_values`), `pem`, `hex`.
+
+Validation rules by format:
+
+| Format    | Rule                                                  |
+|-----------|-------------------------------------------------------|
+| `url`     | parseable by WHATWG URL parser                        |
+| `boolean` | `true/false/1/0/yes/no` (case-insensitive)            |
+| `integer` | parses as 64-bit signed integer (no floats, no `1e5`) |
+| `json`    | parses as JSON                                        |
+| `base64`  | strict RFC 4648 standard alphabet decoding            |
+| `hex`     | non-empty, ASCII hex digits only                      |
+| `enum`    | value ∈ `enum_values`                                 |
+| `pem`     | currently permissive                                  |
+| `string`  | anything                                              |
+
+## Dependencies (`depends_on`)
+
+`depends_on` declares that a secret only makes sense when its dependencies
+are present (example: `STRIPE_WEBHOOK_SECRET` needs `STRIPE_SECRET_KEY`).
+
+During `validate`, a required secret whose dependency is absent is reported
+as a **warning** (`skipped`), not an error. Errors fail the command (exit 1);
+warnings fail only under `--strict`. The dependency graph must be acyclic;
+`secretweaver check` rejects unknown references and cycles.
+
+## Conditional requirements (`required_when`)
+
+```yaml
+required_when:
+  - condition: "ENABLE_BILLING == true"
+    stages: [staging, production]
+```
+
+Supported conditions (anything else is false):
+
+- `NAME == value` — secret present and equal to `value`
+- `NAME != value` — absent, or present and not equal
+- `NAME exists`
+- `NAME not_exists`
+
+Conditions evaluate against the secrets actually present in the stage
+(i.e. the contents of the configured provider).
+
+## Groups
+
+Groups are named sets of secrets. They do not change validation semantics;
+they exist for bulk operations and for documentation. Group members must
+reference defined secrets (enforced by `check`).
+
+## Self-validation performed by `check`
+
+1. YAML parses into the schema types (unknown `format` variants rejected).
+2. `version == "1"`.
+3. At least one stage.
+4. All stage references exist (`required`, `optional`, `required_when.stages`,
+   per-stage `default` keys, `inherits_from` — acyclic).
+5. `enum` secrets declare non-empty `enum_values`.
+6. All `pattern` regexes compile.
+7. `min_length <= max_length`.
+8. All group members reference defined secrets.
+9. Dependency references exist and the graph is acyclic.
+
+## Exit codes
+
+`0` = valid / passed, `1` = invalid / failed. Machine output formats:
+`--format json` and `--format github-actions`.
