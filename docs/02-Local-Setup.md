@@ -28,7 +28,7 @@
 | **Git** | 2.30+ | `git --version` |
 | **Rust** | 1.75+ | `rustc --version` |
 | **Cargo** | 1.75+ | `cargo --version` |
-| **OpenSSL dev headers** | 1.1+ | See [Platform Notes](#openssl) below |
+| **OpenSSL dev headers** | Phase 2 only | Not needed for Phase 1 (no `openssl-sys` in the dependency tree). Only required once Phase 2 cloud providers land. See [Platform-Specific Notes](#platform-specific-notes) |
 
 ### Platform-Specific Notes
 
@@ -38,10 +38,11 @@
 # Install Xcode Command Line Tools (if not already installed)
 xcode-select --install
 
-# Install OpenSSL via Homebrew (needed for some crypto dependencies)
+# Phase 2 only (not needed for Phase 1): OpenSSL dev headers for future
+# cloud-provider dependencies.
 brew install openssl@3 pkg-config
 
-# Tell Cargo where to find OpenSSL
+# Phase 2 onward: tell Cargo where to find OpenSSL
 export OPENSSL_DIR=$(brew --prefix openssl@3)
 # Add this to your ~/.zshrc or ~/.bash_profile to make it permanent:
 echo 'export OPENSSL_DIR=$(brew --prefix openssl@3)' >> ~/.zshrc
@@ -51,13 +52,17 @@ echo 'export OPENSSL_DIR=$(brew --prefix openssl@3)' >> ~/.zshrc
 
 ```bash
 sudo apt update
-sudo apt install -y build-essential pkg-config libssl-dev curl git
+sudo apt install -y build-essential pkg-config curl git
+# Phase 2 only (not needed for Phase 1): OpenSSL dev headers
+sudo apt install -y libssl-dev
 ```
 
 #### Fedora / RHEL
 
 ```bash
-sudo dnf install -y gcc make pkg-config openssl-devel curl git
+sudo dnf install -y gcc make pkg-config curl git
+# Phase 2 only (not needed for Phase 1): OpenSSL dev headers
+sudo dnf install -y openssl-devel
 ```
 
 #### Windows (WSL2)
@@ -65,10 +70,36 @@ sudo dnf install -y gcc make pkg-config openssl-devel curl git
 ```bash
 # Inside your WSL2 Ubuntu instance:
 sudo apt update
-sudo apt install -y build-essential pkg-config libssl-dev curl git
+sudo apt install -y build-essential pkg-config curl git
+# Phase 2 only (not needed for Phase 1): OpenSSL dev headers
+sudo apt install -y libssl-dev
 ```
 
-> **Note**: Native Windows builds are supported but WSL2 is strongly recommended for the smoothest experience, especially during Phase 2 when we add cloud provider integrations.
+#### Windows (native)
+
+WSL2 is recommended, but a fully native Windows install works too:
+
+1. Install the **Visual Studio 2022 Build Tools** with the *"Desktop
+   development with C++"* workload from
+   <https://visualstudio.microsoft.com/downloads/> — this provides the MSVC
+   compiler and linker that Rust needs on Windows.
+2. Install Git for Windows: <https://git-scm.com/download/win>
+   (or `winget install --id Git.Git`).
+3. Download and run **`rustup-init.exe`** from <https://rustup.rs> and choose
+   the default installation (it detects MSVC automatically):
+   <https://static.rust-lang.org/rustup/dist/x86_64-pc-windows-msvc/rustup-init.exe>
+   (or `winget install --id Rustlang.Rustup`).
+4. Open a new terminal and verify:
+
+   ```powershell
+   rustc --version
+   cargo --version
+   ```
+
+5. Phase 2 only (not needed for Phase 1): OpenSSL is easiest via
+   `winget install ShiningLight.OpenSSL.Dev` or vcpkg, then set `OPENSSL_DIR`.
+
+> **Note**: Native Windows builds are supported but WSL2 is strongly recommended for the smoothest experience, especially during Phase 2 when we add cloud provider integrations. With native Windows, prefer the MSVC toolchain over GNU — some crates (e.g. future AWS/Vault SDKs) link against it.
 
 ---
 
@@ -79,10 +110,13 @@ If you already have Rust 1.75+, skip to [Section 3](#3-getting-the-source-code).
 ### Install via `rustup` (recommended)
 
 ```bash
+# Linux and macOS:
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 ```
 
 When prompted, choose the **default** installation option (press `1` then `Enter`).
+
+> **Windows (native):** the curl one-liner above is for Linux/macOS. On native Windows, download and run `rustup-init.exe` instead (see [Windows (native)](#windows-native)); the rest of this section is identical.
 
 After installation completes, reload your shell:
 
@@ -119,38 +153,36 @@ rustup component add rust-analyzer
 
 ```bash
 # Clone the repository
-git clone https://github.com/your-org/secretweaver.git
-cd secretweaver
+git clone https://github.com/jtanori/SecretSurfer.git
+cd SecretSurfer
 ```
 
-> **During early development**, if the repo doesn't exist yet, you can scaffold the project:
->
-> ```bash
-> cargo new secretweaver
-> cd secretweaver
-> git init
-> ```
->
-> Then copy the `Cargo.toml` and source files from the architecture document into the project.
+> The repository already contains the complete Phase 1 implementation — no
+> scaffolding is needed. (Kept for reference: if the repo did not exist
+> yet, `cargo new secretweaver && git init` plus copying `Cargo.toml` and
+> `src/` into it would recreate the project.)
 
 ### Verify the project structure
 
 ```bash
 ls -la
-# Expected output:
+# Expected output (among others):
 # .git/
 # .gitignore
+# .github/workflows/
 # Cargo.toml
+# README.md
 # src/
 #   main.rs
 #   lib.rs
-#   cli/
 #   schema/
-#   stage/
 #   providers/
 #   engine/
+#   stage/
+#   security/
 # tests/
 # docs/
+# examples/
 ```
 
 ---
@@ -755,6 +787,11 @@ LOG_LEVEL=debug
 
 ### Problem: `cargo build` fails with OpenSSL errors
 
+> **Note**: This can only happen if something in the dependency tree links
+> `openssl-sys`. The Phase 1 build doesn't — if you hit this, your lockfile
+> or build is pulling in a Phase 2 cloud-provider dependency. The fixes
+> below apply from Phase 2 onward.
+
 **Symptoms**:
 
 ```
@@ -899,4 +936,4 @@ Debug builds include extra checks and are ~5x slower. This only matters during a
 
 ---
 
-**Next step**: Once your local setup is working, we'll move on to the [Testing Strategy](./testing-strategy.md) to ensure correctness across all providers, stages, and edge cases.
+**Next step**: Once your local setup is working, see the [Testing Strategy](./03-Testing-Strategy.md) to ensure correctness across all providers, stages, and edge cases.
