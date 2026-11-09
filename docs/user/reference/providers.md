@@ -62,7 +62,7 @@ list_keys, delete) — the `.env` provider runs it as a unit test.
 - `get`/`get_all` may return values only when the backend supports it.
   GitHub Actions secrets are write-only; the GitHub provider will expose
   `exists()`/`list_keys()` and mask values with `***` on `get_all`
-  (see `docs/01-Project.md` §2.1).
+  (see the GitHub Actions provider spec in the roadmap / FRD FR-PRV-4).
 - `list_keys` never returns values.
 - The CLI never logs values unless `--show-values` is explicitly passed to
   `list`.
@@ -74,7 +74,7 @@ list_keys, delete) — the `.env` provider runs it as a unit test.
    `create_provider`.
 3. Add the variant's serde wiring in `src/schema/types.rs` if missing.
 4. Run the conformance suite from the provider's `#[cfg(test)]` module.
-5. Document the provider in this file and in `docs/schema-reference.md`.
+5. Document the provider in this file and in [`schema-reference.md`](schema-reference.md).
 
 Phase 2 provider notes (auth, API endpoints, encryption) are in
-`docs/04-Providers-and-Distribution.md`.
+[`../engineering/distribution.md`](../engineering/distribution.md) and [`../engineering/roadmap.md`](../engineering/roadmap.md).
