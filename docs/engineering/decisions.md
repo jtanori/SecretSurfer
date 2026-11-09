@@ -110,3 +110,13 @@ require real enforcement before the first production release:
 **Consequences**: merges to `main` are socially enforced, not technically.
 Acceptable for a pre-v0.1.0 private project; unacceptable for anything
 claiming production readiness — hence the hard gate.
+
+## ADR-0005a — ADR-0005 resolved: Cargo.lock committed
+**Status**: supersedes the interim state of ADR-0005 · **Date**: 2026-11-08
+
+CI ran the crate for the first time (no local Rust toolchain available at
+creation time). A `lockfile` job auto-generated `Cargo.lock` (version = 3,
+registry git index) and committed it as `019f23a` on
+`arena/29457f79-secretsurfer`. `cargo check --locked` works; the msrv job uses
+`--locked`. ADR-0005's "not committed" clause is retired; the lockfile policy
+(binary crate → commit the lock) now holds.

@@ -119,7 +119,7 @@ generated from these.
 3. `git tag -a v0.1.0 -m "SecretWeaver v0.1.0" && git push origin v0.1.0`
 4. `gh release create v0.1.0 --notes-file RELEASE_NOTES.md` (or `--notes
    "..."` distilled from the changelog).
-5. Commit `Cargo.lock` (generate with `cargo build`).
+5. `Cargo.lock` is committed (since 019f23a); release tags build with `--locked`.
 6. Verify: clone fresh, build, smoke-test against `examples/`.
 
 ### From v0.2.0 onward
