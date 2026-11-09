@@ -92,5 +92,5 @@ fixpoint".
 ## CI
 
 `cargo build` + `cargo test` on every push/PR; advisory `fmt`, `clippy
--D warnings`, `cargo audit`, MSRV 1.75 check, `cargo doc` (see
+-D warnings`, `cargo audit`, MSRV 1.89 check, `cargo doc` (see
 `.github/workflows/ci.yml`). Flip advisory → required after first green run.

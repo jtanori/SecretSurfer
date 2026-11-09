@@ -113,7 +113,7 @@ else is false.
   Phase 2 decision (breaking for forward-compat schemas).
 - **CLI contract**: flag names, exit codes, and output-format keys are
   public API from v1.0.0; pre-1.0 they may change with a changelog note.
-- **MSRV**: Rust 1.75 (`rust-version` in Cargo.toml), CI advisory job.
+- **MSRV**: Rust 1.89 (`rust-version` in Cargo.toml), CI advisory job.
 
 ## 8. Dependencies Policy
 

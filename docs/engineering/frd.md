@@ -80,7 +80,7 @@ review), **Demo** (walkthrough on a real project).
 
 | ID | Requirement | P | Phase | Verify |
 |---|---|---|---|---|
-| FR-DIST-1 | Builds from source with stable Rust (MSRV 1.75) | P0 | 1 | Test |
+| FR-DIST-1 | Builds from source with stable Rust (MSRV 1.89) | P0 | 1 | Test |
 | FR-DIST-2 | cargo-dist release: shell/PowerShell/Homebrew/npm installers + checksums | P0 | 4 | Demo |
 | FR-DIST-3 | npm wrapper package `@secretweaver/cli` | P1 | 4 | Demo |
 | FR-DIST-4 | Docker image (distroless) on GHCR | P1 | 4 | Demo |

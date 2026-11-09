@@ -3,7 +3,7 @@
 This tutorial takes you from nothing to a validated, working secrets setup for
 a real project. Time to completion: ~15 minutes.
 
-> **Requirements**: Rust 1.75+ and the `secretweaver` binary
+> **Requirements**: Rust 1.89+ and the `secretweaver` binary
 > ([installation](../../engineering/development.md#installing-the-binary-locally)):
 > `cargo install --path .` from the repository, or `cargo run -- <args>` while
 > developing.

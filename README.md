@@ -31,7 +31,7 @@ secrets, never their values (see
 
 ## Requirements
 
-- Rust 1.75+ (`rustc --version`)
+- Rust 1.89+ (`rustc --version`)
 - For running on GitHub Actions: nothing else — the CI workflow builds and
   tests the crate on every push.
 

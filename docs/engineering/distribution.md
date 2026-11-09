@@ -7,7 +7,7 @@ release is manual; automation follows (M2/M4 issues).
 
 | Method | Status | Notes |
 |---|---|---|
-| `cargo install --path .` (from clone) | ✅ now | the auditable path; requires Rust 1.75+ |
+| `cargo install --path .` (from clone) | ✅ now | the auditable path; requires Rust 1.89+ |
 | GitHub Release binaries (manual build matrix) | 🔜 v0.1.0 | maintainer builds on Linux/macOS/Windows, attaches artifacts |
 | cargo-dist shell/PowerShell installers | 🔜 M2/M4 | `curl ... | sh` one-liners, checksums |
 | Homebrew tap (`jtanori/homebrew-secretweaver`) | 🔜 M4 | formula + CI bump on release |
@@ -74,4 +74,4 @@ validate --stage … --ci --format github-actions`.
 - SemVer crate; schema format (`version: "1"`) versioned independently.
 - Pre-1.0: breaking CLI changes → minor bump + changelog note; schema format
   changes → new `version:` (never silently).
-- MSRV 1.75 (`rust-version` in Cargo.toml); raising MSRV = minor bump + note.
+- MSRV 1.89 (`rust-version` in Cargo.toml); raising MSRV = minor bump + note.

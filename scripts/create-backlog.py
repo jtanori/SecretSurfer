@@ -27,7 +27,7 @@ M5 = "Exploratory"
 ISSUES = [
 (M1, "kind:chore,area:ci", "[P0] Verify the first clean build and fix defects",
 """## Scope
-The project has never been compiled. Run `cargo build` (fresh clone, Rust 1.75) on a clean machine or CI, fix any defects that surface (type errors, borrow issues, dead code warnings), and record the result in this issue. Dependencies called out in review: uuid Display impl, IndexMap serde, colored, base64.
+The project has never been compiled. Run `cargo build` (fresh clone, Rust 1.89) on a clean machine or CI, fix any defects that surface (type errors, borrow issues, dead code warnings), and record the result in this issue. Dependencies called out in review: uuid Display impl, IndexMap serde, colored, base64.
 
 ## Docs
 - docs/engineering/development.md
@@ -86,11 +86,11 @@ CI currently runs fmt and clippy as continue-on-error advisory gates because the
 **FRD**: FR-DEV-1"""),
 (M1, "kind:chore,area:ci", "Flip audit/MSRV/rustdoc CI gates from advisory to required",
 """## Scope
-Same treatment for the remaining advisory gates: `cargo audit` (decide on a checked-in exceptions policy first), MSRV check (`cargo check` on Rust 1.75), and `cargo doc --no-deps -D warnings`.
+Same treatment for the remaining advisory gates: `cargo audit` (decide on a checked-in exceptions policy first), MSRV check (`cargo check` on Rust 1.89), and `cargo doc --no-deps -D warnings`.
 
 ## Docs
 - .github/workflows/ci.yml
-- docs/engineering/trd.md (Compatibility Policy — MSRV 1.75)
+- docs/engineering/trd.md (Compatibility Policy — MSRV 1.89)
 
 ## Acceptance criteria
 - [ ] `cargo audit` runs and any allowed exceptions are documented

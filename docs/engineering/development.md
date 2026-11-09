@@ -10,8 +10,8 @@ developing SecretWeaver itself. For the product in use, see
 |---|---|---|
 | OS | macOS 12+, Ubuntu 20.04+, Windows 10+ | — |
 | Git | 2.30+ | `git --version` |
-| Rust | 1.75+ | `rustc --version` |
-| Cargo | 1.75+ | `cargo --version` |
+| Rust | 1.89+ | `rustc --version` |
+| Cargo | 1.89+ | `cargo --version` |
 | OpenSSL dev headers | Phase 2 only | see below |
 
 ## Platform Setup
@@ -58,8 +58,8 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 source "$HOME/.cargo/env"
 
 # Verify
-rustc --version   # ≥ 1.75
-cargo --version   # ≥ 1.75
+rustc --version   # ≥ 1.89
+cargo --version   # ≥ 1.89
 
 # Optional components
 rustup component add rustfmt clippy rust-analyzer
@@ -150,5 +150,5 @@ minor/major bumps pre-1.0 with changelog notes; schema format (`version:
 
 GitHub Actions, see `.github/workflows/ci.yml`: `build-and-test` (required),
 plus advisory gates (`fmt`, `clippy -D warnings`, `cargo audit`, MSRV
-`cargo check` on 1.75, `cargo doc`) — flip to blocking after the first green
+`cargo check` on 1.89, `cargo doc`) — flip to blocking after the first green
 run (tracked in M1). Dependabot watches Cargo + Actions weekly.

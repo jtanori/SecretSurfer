@@ -6,7 +6,7 @@ path to a landed change; deeper material lives in `docs/engineering/`.
 ## Development Setup
 
 See [docs/engineering/development.md](docs/engineering/development.md) —
-in short: Rust 1.75+ (`rustup`), then `git clone`, `cargo build`,
+in short: Rust 1.89+ (`rustup`), then `git clone`, `cargo build`,
 `cargo test`.
 
 ## Ground Rules
