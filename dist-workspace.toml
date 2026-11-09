@@ -1,5 +1,6 @@
 # cargo-dist configuration (Phase 2 release automation).
-# Docs: docs/04-Providers-and-Distribution.md
+# Docs: docs/engineering/distribution.md
+# Release procedure: docs/engineering/development.md#release-procedure
 # Generate/refresh with: cargo dist init   (or run manually after installing cargo-dist)
 # NOTE: not exercised by CI; verify with `cargo dist plan` before relying on it.
 

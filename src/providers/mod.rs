@@ -24,7 +24,7 @@ pub fn create_provider(config: &ProviderConfig) -> Result<Box<dyn SecretProvider
             *create_if_missing,
         ))),
         other => Err(ProviderError::Unsupported(format!(
-            "Provider '{}' is not available in this build. Planned for Phase 2 — see docs/04-Providers-and-Distribution.md",
+            "Provider '{}' is not available in this build. Planned for Phase 2 — see docs/engineering/roadmap.md",
             other.type_name()
         ))),
     }

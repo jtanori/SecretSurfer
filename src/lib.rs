@@ -14,7 +14,8 @@
 //! - [`stage`] — stage inheritance resolution (`inherits_from`).
 //! - [`security`] — best-effort security heuristics (Phase 3).
 //!
-//! See `docs/01-Project.md` for the full architecture and phase roadmap.
+//! See `docs/engineering/roadmap.md` for the phase plan and
+//! `docs/engineering/trd.md` for the architecture.
 
 pub mod engine;
 pub mod providers;

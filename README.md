@@ -7,12 +7,16 @@ relate — then validates, diffs, pushes and pulls them.
 
 Think of it as a contract for your secrets, enforced in your terminal and
 in CI. The schema file is safe to commit: it contains metadata about your
-secrets, never their values (see `docs/05-Followup-Strategy.md`).
+secrets, never their values (see
+[docs/user/explanation/why-schema-is-safe.md](docs/user/explanation/why-schema-is-safe.md)).
 
-> This repository implements **Phase 1 (MVP)** of the design in
-> [`docs/01-Project.md`](docs/01-Project.md), plus the Phase 2 stage
+> This repository implements **Phase 1 (MVP)** of the roadmap in
+> [`docs/engineering/roadmap.md`](docs/engineering/roadmap.md), plus the Phase 2 stage
 > inheritance resolver and the Phase 3 heuristic security scanner as
 > library modules. See [Roadmap](#roadmap).
+
+[![CI](https://github.com/jtanori/SecretSurfer/actions/workflows/ci.yml/badge.svg)](https://github.com/jtanori/SecretSurfer/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 ## Why
 
@@ -124,8 +128,9 @@ secrets:
     sensitive: true
 ```
 
-Full reference: [`docs/schema-reference.md`](docs/schema-reference.md).
+Full reference: [`docs/user/reference/schema-reference.md`](docs/user/reference/schema-reference.md).
 Example: [`examples/secretweaver.example.yaml`](examples/secretweaver.example.yaml).
+Tutorial: [`docs/user/tutorials/getting-started.md`](docs/user/tutorials/getting-started.md).
 
 ## Project layout
 
@@ -145,9 +150,12 @@ Example: [`examples/secretweaver.example.yaml`](examples/secretweaver.example.ya
 │   ├── fixtures.rs          # fixture-backed library tests
 │   └── common/              # shared test helpers
 ├── examples/                # example secretweaver.yaml
-├── docs/                    # design documents (architecture, setup, testing,
-│                            #   providers & distribution, decisions)
-└── .github/workflows/       # CI: build + test
+├── docs/
+│   ├── user/                # product documentation (Diátaxis: tutorials,
+│   │                        #   how-to guides, reference, explanation)
+│   └── engineering/           # FRD, TRD, development, testing, distribution,
+│                            #   security, decisions, roadmap
+└── .github/workflows/       # CI: build + test (+ advisory gates)
 ```
 
 ## Exit codes
@@ -168,9 +176,11 @@ Example: [`examples/secretweaver.example.yaml`](examples/secretweaver.example.ya
   hooks, audit log (`.secretweaver/`), optional AI assistant, and the
   heuristic scanner in `src/security/` wired into `validate --strict`.
 
-See [`docs/01-Project.md`](docs/01-Project.md) for the full design and
-[`docs/04-Providers-and-Distribution.md`](docs/04-Providers-and-Distribution.md)
-for packaging (cargo-dist: shell/PowerShell/Homebrew/npm/Docker).
+See [`docs/engineering/roadmap.md`](docs/engineering/roadmap.md) for the phase plan and
+[`docs/engineering/distribution.md`](docs/engineering/distribution.md)
+for packaging (cargo-dist: shell/PowerShell/Homebrew/npm/Docker), and
+[`docs/engineering/development.md`](docs/engineering/development.md) to
+set up a build machine.
 
 ## License
 
