@@ -40,8 +40,40 @@ Then open a pull request against `main`. PRs must:
 - use a Conventional Commit-style title (`feat:`, `fix:`, `docs:`, `chore:`
   …) — releases are generated from commit history.
 
-Commits on `main` are merges; branch protection requires CI to be green
-before merging.
+Commits on `main` are merges that arrive through PRs. Server-side branch
+protection is plan-gated on this private free-tier repository, so enforcement
+is soft for now — see **Branch protection (private free tier)** below.
+
+## Branch protection (private free tier)
+
+GitHub only offers protected branches / rulesets for private repos on paid
+plans (or for public repos on any plan). Until then, `main` is guarded by
+three layers instead of one server-side rule:
+
+1. **Convention**: every change lands via a PR; merges are never direct
+   pushes. Review output lives in the PR.
+2. **Local hook**: `.githooks/pre-push` rejects direct pushes to `main`.
+   Enable once per clone:
+
+   ```bash
+   git config core.hooksPath .githooks
+   ```
+
+   Emergency override: `ALLOW_DIRECT_PUSH=1 git push origin main`, with the
+   reason written into the commit message.
+3. **CI tripwire** (`.github/workflows/main-guard.yml`): on every push to
+   `main`, each commit must resolve to a merged PR, else the `main guard`
+   workflow fails loudly. Bypass: literal `[direct-push-ok]` in the commit
+   message (e.g. a verified hotfix).
+
+**Hard gate**: before the first production release, server-side enforcement
+MUST be enabled — either make the repository public (unlocks branch
+protection on the free tier) or upgrade the account to a plan that includes
+private-repo protected branches. Enforce either via the web UI (Settings →
+Branches) using `scripts/branch-protection.json` as the payload (require PR +
+one approving review + CI `build-and-test`, no force pushes, no deletions).
+This requirement is tracked in `docs/engineering/decisions.md` (ADR-0011) and
+in the M5 spike review.
 
 ## Release Process
 

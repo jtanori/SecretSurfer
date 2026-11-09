@@ -94,7 +94,7 @@ review), **Demo** (walkthrough on a real project).
 | ID | Requirement | P | Phase | Verify |
 |---|---|---|---|---|
 | FR-DEV-1 | CI builds and tests every push/PR | P0 | 1 | Inspection |
-| FR-DEV-2 | Branch protection on `main`: require CI green + PR | P1 | 1 | Inspection |
+| FR-DEV-2 | Server-side branch protection on `main` (require CI green + PR), OR documented soft guardrails with real enforcement as a hard gate before the first production release (ADR-0011, private free tier) | P1 | 1 | Inspection |
 | FR-DEV-3 | Dependency hygiene: Dependabot + `cargo audit` (advisory gate) | P1 | 1 | Inspection |
 | FR-DEV-4 | Backlog traceability: issues ↔ FRD ↔ milestones ↔ roadmap | P0 | 1 | Inspection |
 | FR-DEV-5 | User docs SHALL be published as an mdBook site on GitHub Pages (Diátaxis tree) | P1 | 4 | Demo |

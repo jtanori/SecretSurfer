@@ -19,6 +19,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Engineering documentation (`docs/engineering/`) and user documentation (`docs/user/`).
 - Repository governance: `SECURITY.md`, `CONTRIBUTING.md`, issue/PR templates,
   Dependabot, code owners.
+- Backlog bootstrap: `scripts/create-backlog.py` creates the 52-issue M1–M5
+  backlog; milestones and `area:*`/`kind:*` labels created on GitHub.
+- Soft guardrails for `main` while server-side branch protection is
+  plan-gated: committed `.githooks/pre-push` hook (blocks direct pushes) and
+  `.github/workflows/main-guard.yml` (fails when a `main` commit has no merged
+  PR). See `docs/engineering/decisions.md` (ADR-0011).
 
 ## [0.1.0] - TBD
 

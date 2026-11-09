@@ -103,6 +103,12 @@ generated from these.
 
 ## Release Procedure
 
+> **Pre-production hard gate (ADR-0011)**: before the first production
+> release, server-side branch protection on `main` MUST be enabled — make
+> the repo public (free tier) or upgrade the account plan — using
+> `scripts/branch-protection.json`. Until then, the soft guardrails in
+> CONTRIBUTING.md apply.
+
 **Standard**: annotated tag on `main`, always on CI-green, after merge.
 
 ### v0.1.0 (manual, first release)

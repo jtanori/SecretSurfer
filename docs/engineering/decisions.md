@@ -80,3 +80,33 @@ gives operators the knob.
 SecretWeaver never writes automatically (not on validate, not on check, not
 in CI). Mutation happens only via explicit `push`/`pull`/`generate`. See
 `docs/user/explanation/faq.md`.
+
+## ADR-0011 — Branch protection deferred on private free tier; soft guardrails + hard pre-production gate
+**Status**: accepted · **Phase**: 1 / until first production release · **Date**: 2026-11-08
+
+This repository is private on the GitHub Free plan. GitHub gates protected
+branches and rulesets for private repos behind a paid plan ("Upgrade to
+GitHub Pro or make this repository public to enable this feature", HTTP 403;
+same for `/rulesets`). No weaker payload relaxes this — the gate is the
+plan, not the configuration.
+
+**Decision**: do not fake enforcement. Ship soft guardrails instead and
+require real enforcement before the first production release:
+
+1. Local `.githooks/pre-push` hook blocks direct pushes to `main`
+   (opt-in per clone; `ALLOW_DIRECT_PUSH=1` emergency override with a
+   documented reason).
+2. `.github/workflows/main-guard.yml` — every push to `main` must resolve
+   each commit to a merged PR, else the job fails loudly (cannot block the
+   push; it is the alarm). `[direct-push-ok]` commit marker is the
+   documented bypass for verified hotfixes.
+3. CODEOWNERS + PR discipline as today.
+4. **Before the first production release**: enable server-side enforcement —
+   make the repository public (free) or upgrade the account plan. Payload
+   prepared at `scripts/branch-protection.json` (PR + 1 approving review +
+   `build-and-test` required, force pushes/deletions denied). Record the
+   flip as an ADR superseding this one.
+
+**Consequences**: merges to `main` are socially enforced, not technically.
+Acceptable for a pre-v0.1.0 private project; unacceptable for anything
+claiming production readiness — hence the hard gate.

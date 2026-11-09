@@ -98,18 +98,21 @@ Same treatment for the remaining advisory gates: `cargo audit` (decide on a chec
 - [ ] `cargo doc --no-deps -D warnings` passes
 
 **FRD**: FR-DEV-3"""),
-(M1, "kind:chore,area:ci", "Branch protection on main + Dependabot alerts enabled",
+(M1, "kind:chore,area:ci", "main guardrails: hook + main-guard tripwire; branch protection on plan/visibility upgrade (hard gate pre-production)",
 """## Scope
-Require PR + green `build-and-test` on `main` (GitHub flow); enable Dependabot security alerts. Attempted in-session but requires admin API scope; if 403, the operator runs the commands provided.
+Private free-tier repo: server-side branch protection and rulesets are plan-gated (HTTP 403; verified 2026-11-08). Soft guardrails are already committed (.githooks/pre-push, .github/workflows/main-guard.yml) — this issue enables Dependabot alerts, verifies the guardrails work, and hard-gates real enforcement before the first production release (make repo public OR upgrade the plan; payload: scripts/branch-protection.json). See ADR-0011.
 
 ## Docs
-- CONTRIBUTING.md
-- docs/engineering/development.md
+- CONTRIBUTING.md (Branch protection section)
+- docs/engineering/decisions.md (ADR-0011)
+- docs/engineering/development.md (Release Procedure — pre-production hard gate)
+- scripts/branch-protection.json
 
 ## Acceptance criteria
-- [ ] `main` requires PR and `build-and-test` status check to merge
 - [ ] Dependabot alerts enabled (or explicitly accepted as off)
-- [ ] Setup verified by listing protection rules
+- [ ] pre-push hook blocks direct push to main (verified by trying it once)
+- [ ] main-guard workflow fails correctly on a direct-push test (then restored)
+- [ ] Before the first production release: repo public or upgraded plan; branch protection ON with required `build-and-test` + PR; ADR-0011 superseded
 
 **FRD**: FR-DEV-2"""),
 # ---------- M2 ----------
