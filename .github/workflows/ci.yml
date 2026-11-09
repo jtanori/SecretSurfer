@@ -98,14 +98,18 @@ jobs:
 
   msrv:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        toolchain: ["1.85.0", "1.88.0", "stable"]
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.75.0
+      - uses: dtolnay/rust-toolchain@${{ matrix.toolchain }}
       - run: |
           set +e
           cargo check --locked 2>&1 | tee /tmp/msrv.log
           CODE=${PIPESTATUS[0]}
-          if [ "$CODE" -ne 0 ]; then bash scripts/ci_annotate.sh /tmp/msrv.log msrv error; fi
+          if [ "$CODE" -ne 0 ]; then bash scripts/ci_annotate.sh /tmp/msrv.log msrv-${{ matrix.toolchain }} error; fi
           exit "$CODE"
 
     continue-on-error: true

@@ -88,14 +88,15 @@ pub async fn validate_stage(
             }
         }
 
-        if def.format == SecretFormat::Enum && !def.enum_values.is_empty() {
-            if !def.enum_values.contains(value) {
-                issues.push(ValidationIssue::InvalidEnum {
-                    secret: name.clone(),
-                    allowed: def.enum_values.clone(),
-                    got: value.clone(),
-                });
-            }
+        if def.format == SecretFormat::Enum
+            && !def.enum_values.is_empty()
+            && !def.enum_values.contains(value)
+        {
+            issues.push(ValidationIssue::InvalidEnum {
+                secret: name.clone(),
+                allowed: def.enum_values.clone(),
+                got: value.clone(),
+            });
         }
     }
 
