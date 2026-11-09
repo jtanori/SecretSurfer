@@ -104,18 +104,13 @@ impl ProviderConfig {
     }
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VaultAuthMethod {
+    #[default]
     Token,
     AppRole,
     Kubernetes,
-}
-
-impl Default for VaultAuthMethod {
-    fn default() -> Self {
-        Self::Token
-    }
 }
 
 #[derive(Debug, Deserialize, Serialize)]
