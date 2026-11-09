@@ -1,0 +1,148 @@
+# Development Guide
+
+Environment setup, building, testing, and contributing workflow for
+developing SecretWeaver itself. For the product in use, see
+[getting started](../user/tutorials/getting-started.md).
+
+## Requirements
+
+| Requirement | Minimum | Check |
+|---|---|---|
+| OS | macOS 12+, Ubuntu 20.04+, Windows 10+ | — |
+| Git | 2.30+ | `git --version` |
+| Rust | 1.75+ | `rustc --version` |
+| Cargo | 1.75+ | `cargo --version` |
+| OpenSSL dev headers | Phase 2 only | see below |
+
+## Platform Setup
+
+### macOS
+
+```bash
+xcode-select --install
+# Phase 2 only (not needed for Phase 1):
+brew install openssl@3 pkg-config
+export OPENSSL_DIR=$(brew --prefix openssl@3)
+```
+
+### Ubuntu / Debian
+
+```bash
+sudo apt update
+sudo apt install -y build-essential pkg-config curl git
+# Phase 2 only: sudo apt install -y libssl-dev
+```
+
+### Fedora / RHEL
+
+```bash
+sudo dnf install -y gcc make pkg-config curl git
+# Phase 2 only: sudo dnf install -y openssl-devel
+```
+
+### Windows
+
+**WSL2 (recommended)**: same as Ubuntu inside your WSL2 instance.
+
+**Native Windows**: install MSVC Build Tools ("Desktop development with
+C++"), then `rustup-init.exe` from https://rustup.rs (or
+`winget install Rustlang.Rustup`), then new terminal and verify
+`rustc --version`. Prefer MSVC over the GNU toolchain. Phase 2:
+`winget install ShiningLight.OpenSSL.Dev` and set `OPENSSL_DIR`.
+
+## Installing the Rust Toolchain
+
+```bash
+# Linux and macOS:
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+source "$HOME/.cargo/env"
+
+# Verify
+rustc --version   # ≥ 1.75
+cargo --version   # ≥ 1.75
+
+# Optional components
+rustup component add rustfmt clippy rust-analyzer
+```
+
+## Building SecretWeaver
+
+```bash
+git clone https://github.com/jtanori/SecretSurfer.git
+cd SecretSurfer
+
+cargo build                 # debug
+cargo build --release       # optimized
+cargo run -- --help         # run the CLI
+cargo test                  # unit + integration + e2e
+```
+
+## Installing the Binary Locally
+
+```bash
+cargo install --path .
+which secretweaver        # ~/.cargo/bin/secretweaver
+
+# If not found: export PATH="$HOME/.cargo/bin:$PATH"
+```
+
+## Local Development Workflow
+
+```bash
+git checkout -b feat/my-change
+# edit code...
+cargo fmt                 # must be rustfmt-clean
+cargo clippy              # no warnings
+cargo test                # everything green
+git push origin feat/my-change
+```
+
+Commit style: [Conventional Commits](https://www.conventionalcommits.org/)
+(`feat:`, `fix:`, `docs:`, `chore:`, `test:`, `ci:`). Release notes are
+generated from these.
+
+## Release Procedure
+
+**Standard**: annotated tag on `main`, always on CI-green, after merge.
+
+### v0.1.0 (manual, first release)
+
+1. PR merged, CI green on `main`.
+2. `CHANGELOG.md`: move `[Unreleased]` notes into `## [0.1.0] - YYYY-MM-DD`,
+   set `[Unreleased]` to empty sections, commit (`chore(release): 0.1.0`).
+3. `git tag -a v0.1.0 -m "SecretWeaver v0.1.0" && git push origin v0.1.0`
+4. `gh release create v0.1.0 --notes-file RELEASE_NOTES.md` (or `--notes
+   "..."` distilled from the changelog).
+5. Commit `Cargo.lock` (generate with `cargo build`).
+6. Verify: clone fresh, build, smoke-test against `examples/`.
+
+### From v0.2.0 onward
+
+`release-plz` opens a release PR on each merge that bumps `Cargo.toml`'s
+version and rolls the changelog; merging it tags and publishes the GitHub
+Release automatically. `cargo-dist` attaches installers on the tag (see
+[distribution.md](distribution.md)). Manual checklist above remains the
+documented fallback.
+
+Rules: never tag from a branch; never retag; breaking changes only in
+minor/major bumps pre-1.0 with changelog notes; schema format (`version:
+"1"`) is versioned independently of the crate SemVer.
+
+## IDE Setup (Optional)
+
+- **VS Code**: rust-analyzer (+ `rust-analyzer.check.command: "clippy"`),
+  Even Better TOML. Settings example:
+
+  ```json
+  { "rust-analyzer.check.command": "clippy",
+    "rust-analyzer.cargo.features": "all" }
+  ```
+- **JetBrains (IntelliJ/RustRover)**: Rust plugin; enable Clippy as external
+  linter; run configurations from `Cargo.toml`.
+
+## CI/CD (this repo)
+
+GitHub Actions, see `.github/workflows/ci.yml`: `build-and-test` (required),
+plus advisory gates (`fmt`, `clippy -D warnings`, `cargo audit`, MSRV
+`cargo check` on 1.75, `cargo doc`) — flip to blocking after the first green
+run (tracked in M1). Dependabot watches Cargo + Actions weekly.
