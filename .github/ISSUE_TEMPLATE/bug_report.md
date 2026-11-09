@@ -6,7 +6,7 @@ body:
     attributes:
       value: |
         Thanks for the report. For security issues, please **do not** file here — see
-        [SECURITY.md](../SECURITY.md) instead.
+        [SECURITY.md](../../SECURITY.md) instead.
   - type: input
     id: version
     attributes:

@@ -119,4 +119,4 @@ matrix](../reference/providers.md) — those land in Phase 2.
   [schema reference](../reference/schema-reference.md)
 - **Understanding**: [why the schema is safe to commit](../explanation/why-schema-is-safe.md),
   [FAQ](../explanation/faq.md)
-- **Contributing**: [CONTRIBUTING.md](../../CONTRIBUTING.md)
+- **Contributing**: [CONTRIBUTING.md](../../../CONTRIBUTING.md)

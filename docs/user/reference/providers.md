@@ -77,4 +77,4 @@ list_keys, delete) — the `.env` provider runs it as a unit test.
 5. Document the provider in this file and in [`schema-reference.md`](schema-reference.md).
 
 Phase 2 provider notes (auth, API endpoints, encryption) are in
-[`../engineering/distribution.md`](../engineering/distribution.md) and [`../engineering/roadmap.md`](../engineering/roadmap.md).
+[`../../engineering/distribution.md`](../../engineering/distribution.md) and [`../../engineering/roadmap.md`](../../engineering/roadmap.md).
