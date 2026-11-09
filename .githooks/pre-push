@@ -1,0 +1,29 @@
+#!/bin/sh
+# SecretWeaver soft guardrail: block DIRECT pushes to the default branch.
+#
+# Why: this repository is a private free-tier GitHub repo, where server-side
+# branch protection is plan-gated (see docs/engineering/decisions.md, ADR-0011).
+# This hook is the local enforcement layer until branch protection is enabled
+# before the first production release.
+#
+# Install once per clone:
+#   git config core.hooksPath .githooks
+#
+# Emergency override (say why in the commit message):
+#   ALLOW_DIRECT_PUSH=1 git push origin main
+zero=0000000000000000000000000000000000000000
+while read -r local_ref local_sha remote_ref remote_sha; do
+  case "$remote_ref" in
+    refs/heads/main|refs/heads/master)
+      if [ "${ALLOW_DIRECT_PUSH:-}" = "1" ]; then
+        echo "WARNING: direct push to $remote_ref allowed via ALLOW_DIRECT_PUSH=1" >&2
+        continue
+      fi
+      echo "pre-push: direct pushes to $remote_ref are disabled." >&2
+      echo "Open a PR instead: push a branch and run 'gh pr create'." >&2
+      echo "Emergency override (document the reason in the commit): ALLOW_DIRECT_PUSH=1 git push origin main" >&2
+      exit 1
+      ;;
+  esac
+done
+exit 0
