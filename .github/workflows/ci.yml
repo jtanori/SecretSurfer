@@ -32,7 +32,29 @@ jobs:
         run: cargo build --verbose
 
       - name: Test
-        run: cargo test --verbose
+        # Sanitize output into ::error annotations so failures are visible
+        # in the Checks API (job logs are not downloadable from some networks).
+        run: |
+          set +e
+          OUT=$(cargo test --verbose 2>&1)
+          CODE=$?
+          echo "$OUT"
+          if [ "$CODE" -ne 0 ]; then
+            export OUT
+            python3 - << 'PYEOF'
+            import os, re, sys
+            noise = re.compile(r"\x1b\[[0-9;]*m")
+            lines = noise.sub("", os.environ["OUT"]).splitlines()
+            emit = [l for l in lines if re.search(
+                r"^(error|failures:|test result: FAILED|---- .* stdout|failures::|test .* \.\.\. FAILED)", l)]
+            if not emit:
+                emit = lines[-60:]
+            for l in emit[:80]:
+                l = l.replace("%", "%25").replace("\r", "%0D").replace("::", ": ")
+                print(f"::error title=cargo-test::{l}")
+            PYEOF
+            exit "$CODE"
+          fi
 
       - name: Smoke test the CLI
         run: |
@@ -51,7 +73,21 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
-      - run: cargo fmt --all -- --check
+      - run: |
+          set +e
+          DIFF=$(cargo fmt --all -- --check 2>&1)
+          CODE=$?
+          echo "$DIFF"
+          if [ "$CODE" -ne 0 ]; then
+            export DIFF
+            python3 - << 'PYEOF'
+            import os
+            for l in os.environ["DIFF"].splitlines()[:60]:
+                l = l.replace("%", "%25").replace("\r", "%0D").replace("::", ": ")
+                print(f"::warning title=cargo-fmt::{l}")
+            PYEOF
+            exit "$CODE"
+          fi
     continue-on-error: true
 
   clippy:
@@ -79,7 +115,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.75.0
-      - run: cargo check --locked || cargo check
+      - run: cargo generate-lockfile && cargo check --locked
     continue-on-error: true
 
   doc:
