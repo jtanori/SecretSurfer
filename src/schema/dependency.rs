@@ -227,7 +227,7 @@ pub fn evaluate_condition(condition: &str, secrets: &HashMap<String, String>) ->
     let parts: Vec<&str> = condition.split_whitespace().collect();
     match parts.as_slice() {
         [name, "==", value] => secrets.get(*name).is_some_and(|v| v.as_str() == *value),
-        [name, "!=", value] => secrets.get(*name).map_or(true, |v| v.as_str() != *value),
+        [name, "!=", value] => secrets.get(*name).is_none_or(|v| v.as_str() != *value),
         [name, "exists"] => secrets.contains_key(*name),
         [name, "not_exists"] => !secrets.contains_key(*name),
         _ => false,
