@@ -32,29 +32,15 @@ jobs:
         run: cargo build --verbose
 
       - name: Test
-        # Sanitize output into ::error annotations so failures are visible
-        # in the Checks API (job logs are not downloadable from some networks).
+        # Annotate failure details so they are visible via the Checks API.
         run: |
           set +e
-          OUT=$(cargo test --verbose 2>&1)
-          CODE=$?
-          echo "$OUT"
+          cargo test --verbose 2>&1 | tee /tmp/secretweaver-test.log
+          CODE=${PIPESTATUS[0]}
           if [ "$CODE" -ne 0 ]; then
-            export OUT
-            python3 - << 'PYEOF'
-            import os, re, sys
-            noise = re.compile(r"\x1b\[[0-9;]*m")
-            lines = noise.sub("", os.environ["OUT"]).splitlines()
-            emit = [l for l in lines if re.search(
-                r"^(error|failures:|test result: FAILED|---- .* stdout|failures::|test .* \.\.\. FAILED)", l)]
-            if not emit:
-                emit = lines[-60:]
-            for l in emit[:80]:
-                l = l.replace("%", "%25").replace("\r", "%0D").replace("::", ": ")
-                print(f"::error title=cargo-test::{l}")
-            PYEOF
-            exit "$CODE"
+            bash scripts/ci_annotate.sh /tmp/secretweaver-test.log cargo-test error
           fi
+          exit "$CODE"
 
       - name: Smoke test the CLI
         run: |
@@ -75,19 +61,13 @@ jobs:
           components: rustfmt
       - run: |
           set +e
-          DIFF=$(cargo fmt --all -- --check 2>&1)
-          CODE=$?
-          echo "$DIFF"
+          cargo fmt --all -- --check 2>&1 | tee /tmp/secretweaver-fmt.log
+          CODE=${PIPESTATUS[0]}
           if [ "$CODE" -ne 0 ]; then
-            export DIFF
-            python3 - << 'PYEOF'
-            import os
-            for l in os.environ["DIFF"].splitlines()[:60]:
-                l = l.replace("%", "%25").replace("\r", "%0D").replace("::", ": ")
-                print(f"::warning title=cargo-fmt::{l}")
-            PYEOF
-            exit "$CODE"
+            bash scripts/ci_annotate.sh /tmp/secretweaver-fmt.log cargo-fmt warning
           fi
+          exit "$CODE"
+
     continue-on-error: true
 
   clippy:
@@ -104,6 +84,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Generate Cargo.lock if missing
+        run: if [ ! -f Cargo.lock ]; then cargo generate-lockfile; fi
       - name: cargo audit
         uses: rustsec/audit-check@v2
         with:
@@ -125,3 +107,26 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
     continue-on-error: true
+
+  # Auto-commits the generated Cargo.lock for this branch (runs only on pushes
+  # to it; job-scoped as this is the one job allowed to write).
+  lockfile:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/arena/29457f79-secretsurfer'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Generate and commit Cargo.lock if absent
+        run: |
+          if [ ! -f Cargo.lock ]; then
+            cargo generate-lockfile
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add Cargo.lock
+            git commit -m "chore: commit Cargo.lock (auto-generated)"
+            git push
+          else
+            echo "Cargo.lock already committed"
+          fi
