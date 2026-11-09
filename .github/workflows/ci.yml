@@ -77,19 +77,23 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
-      - run: cargo clippy --all-targets -- -D warnings
+      - run: |
+          set +e
+          cargo clippy --all-targets -- -D warnings 2>&1 | tee /tmp/clippy.log
+          CODE=${PIPESTATUS[0]}
+          if [ "$CODE" -ne 0 ]; then bash scripts/ci_annotate.sh /tmp/clippy.log clippy error; fi
+          exit "$CODE"
+
     continue-on-error: true
 
   audit:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Generate Cargo.lock if missing
-        run: if [ ! -f Cargo.lock ]; then cargo generate-lockfile; fi
-      - name: cargo audit
-        uses: rustsec/audit-check@v2
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: cargo audit (direct install; audit-check action needs checks:write)
+        run: |
+          cargo install cargo-audit --locked --quiet
+          cargo audit
     continue-on-error: true
 
   msrv:
@@ -97,7 +101,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.75.0
-      - run: cargo generate-lockfile && cargo check --locked
+      - run: |
+          set +e
+          cargo check --locked 2>&1 | tee /tmp/msrv.log
+          CODE=${PIPESTATUS[0]}
+          if [ "$CODE" -ne 0 ]; then bash scripts/ci_annotate.sh /tmp/msrv.log msrv error; fi
+          exit "$CODE"
+
     continue-on-error: true
 
   doc:
@@ -129,4 +139,25 @@ jobs:
             git push
           else
             echo "Cargo.lock already committed"
+          fi
+
+  # Auto-commits cargo fmt output for this branch (GITHUB_TOKEN pushes do not
+  # retrigger CI). Keeps the fmt gate green without manual formatting runs.
+  fmt-fix:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/arena/29457f79-secretsurfer'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: |
+          cargo fmt --all
+          if ! git diff --quiet; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -am "style: cargo fmt (auto)"
+            git push
           fi

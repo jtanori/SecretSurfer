@@ -80,7 +80,7 @@ mod tests {
 
     fn schema_with_stages(stages_yaml: &str, secrets_yaml: &str) -> SecretWeaverSchema {
         let secrets = if secrets_yaml.is_empty() {
-            "{}".to_string()
+            " {}".to_string() // YAML requires a space after ':'
         } else {
             format!("\n{}", secrets_yaml)
         };
