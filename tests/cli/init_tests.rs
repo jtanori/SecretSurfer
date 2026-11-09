@@ -11,8 +11,7 @@ fn init_creates_schema() {
     let dir = TempDir::new().unwrap();
     let config = dir.path().join("secretweaver.yaml");
 
-    sw()
-        .arg("init")
+    sw().arg("init")
         .arg("-c")
         .arg(&config)
         .assert()
@@ -31,8 +30,7 @@ fn init_refuses_overwrite() {
     let config = dir.path().join("secretweaver.yaml");
     std::fs::write(&config, "existing").unwrap();
 
-    sw()
-        .arg("init")
+    sw().arg("init")
         .arg("-c")
         .arg(&config)
         .assert()

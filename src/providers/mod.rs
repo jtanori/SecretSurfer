@@ -10,8 +10,8 @@ pub mod traits;
 
 use std::path::{Path, PathBuf};
 
-use crate::schema::types::ProviderConfig;
 use self::traits::{ProviderError, SecretProvider};
+use crate::schema::types::ProviderConfig;
 
 /// Construct a provider from its schema configuration.
 pub fn create_provider(config: &ProviderConfig) -> Result<Box<dyn SecretProvider>, ProviderError> {
@@ -85,7 +85,10 @@ mod tests {
         };
         let resolved = resolve_against_schema_dir(Path::new("/tmp/project"), &cfg);
         match resolved {
-            ProviderConfig::EnvFile { path, create_if_missing } => {
+            ProviderConfig::EnvFile {
+                path,
+                create_if_missing,
+            } => {
                 assert_eq!(path, "/tmp/project/.env.local");
                 assert!(create_if_missing);
             }
@@ -108,7 +111,10 @@ mod tests {
 
     #[test]
     fn schema_dir_of_bare_filename_is_dot() {
-        assert_eq!(schema_dir_of(Path::new("secretweaver.yaml")), PathBuf::from("."));
+        assert_eq!(
+            schema_dir_of(Path::new("secretweaver.yaml")),
+            PathBuf::from(".")
+        );
         assert_eq!(
             schema_dir_of(Path::new("/tmp/proj/secretweaver.yaml")),
             PathBuf::from("/tmp/proj")

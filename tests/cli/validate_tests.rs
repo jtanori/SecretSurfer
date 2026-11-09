@@ -43,8 +43,7 @@ fn validate_all_pass() {
     let env = "DB_URL=postgresql://localhost/db\nAPI_KEY=long-enough-key\nLOG_LEVEL=debug\n";
     let dir = setup(SCHEMA, ".env.local", env);
 
-    sw()
-        .arg("validate")
+    sw().arg("validate")
         .arg("--stage")
         .arg("local")
         .arg("-c")
@@ -59,8 +58,7 @@ fn validate_missing_required_fails() {
     let env = "DB_URL=postgresql://localhost/db\nLOG_LEVEL=debug\n";
     let dir = setup(SCHEMA, ".env.local", env);
 
-    sw()
-        .arg("validate")
+    sw().arg("validate")
         .arg("--stage")
         .arg("local")
         .arg("-c")
@@ -77,8 +75,7 @@ fn validate_invalid_url_format() {
     let env = "DB_URL=not-a-url\nAPI_KEY=long-enough-key\nLOG_LEVEL=debug\n";
     let dir = setup(SCHEMA, ".env.local", env);
 
-    sw()
-        .arg("validate")
+    sw().arg("validate")
         .arg("--stage")
         .arg("local")
         .arg("-c")
@@ -94,8 +91,7 @@ fn validate_invalid_enum() {
     let env = "DB_URL=postgresql://localhost/db\nAPI_KEY=long-enough-key\nLOG_LEVEL=verbose\n";
     let dir = setup(SCHEMA, ".env.local", env);
 
-    sw()
-        .arg("validate")
+    sw().arg("validate")
         .arg("--stage")
         .arg("local")
         .arg("-c")
@@ -110,8 +106,7 @@ fn validate_too_short() {
     let env = "DB_URL=postgresql://localhost/db\nAPI_KEY=short\nLOG_LEVEL=debug\n";
     let dir = setup(SCHEMA, ".env.local", env);
 
-    sw()
-        .arg("validate")
+    sw().arg("validate")
         .arg("--stage")
         .arg("local")
         .arg("-c")
@@ -126,8 +121,7 @@ fn validate_optional_missing_still_passes() {
     let env = "DB_URL=postgresql://localhost/db\nAPI_KEY=long-enough-key\nLOG_LEVEL=info\n";
     let dir = setup(SCHEMA, ".env.local", env);
 
-    sw()
-        .arg("validate")
+    sw().arg("validate")
         .arg("--stage")
         .arg("local")
         .arg("-c")
@@ -155,8 +149,7 @@ secrets: {}
     )
     .unwrap();
 
-    sw()
-        .arg("validate")
+    sw().arg("validate")
         .arg("--stage")
         .arg("nonexistent")
         .arg("-c")
@@ -239,8 +232,7 @@ secrets:
     let dir = setup(schema, ".env.local", env);
 
     // Without --strict: passes (warnings allowed).
-    sw()
-        .arg("validate")
+    sw().arg("validate")
         .arg("--stage")
         .arg("local")
         .arg("-c")
@@ -249,8 +241,7 @@ secrets:
         .success();
 
     // With --strict: fails (warnings treated as errors).
-    sw()
-        .arg("validate")
+    sw().arg("validate")
         .arg("--stage")
         .arg("local")
         .arg("--strict")

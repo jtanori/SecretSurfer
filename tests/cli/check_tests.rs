@@ -26,8 +26,7 @@ fn check_valid_schema() {
     let dir = TempDir::new().unwrap();
     fs::write(dir.path().join("secretweaver.yaml"), VALID_SCHEMA).unwrap();
 
-    sw()
-        .arg("check")
+    sw().arg("check")
         .arg("-c")
         .arg(dir.path().join("secretweaver.yaml"))
         .assert()
@@ -40,8 +39,7 @@ fn check_invalid_yaml() {
     let dir = TempDir::new().unwrap();
     fs::write(dir.path().join("secretweaver.yaml"), "not: valid: [").unwrap();
 
-    sw()
-        .arg("check")
+    sw().arg("check")
         .arg("-c")
         .arg(dir.path().join("secretweaver.yaml"))
         .assert()
@@ -51,8 +49,7 @@ fn check_invalid_yaml() {
 
 #[test]
 fn check_missing_file() {
-    sw()
-        .arg("check")
+    sw().arg("check")
         .arg("-c")
         .arg("/nonexistent/path/secretweaver.yaml")
         .assert()
@@ -65,8 +62,7 @@ fn check_json_output() {
     let dir = TempDir::new().unwrap();
     fs::write(dir.path().join("secretweaver.yaml"), VALID_SCHEMA).unwrap();
 
-    sw()
-        .arg("check")
+    sw().arg("check")
         .arg("-c")
         .arg(dir.path().join("secretweaver.yaml"))
         .arg("--format")
@@ -97,8 +93,7 @@ secrets:
     )
     .unwrap();
 
-    sw()
-        .arg("check")
+    sw().arg("check")
         .arg("-c")
         .arg(dir.path().join("secretweaver.yaml"))
         .assert()

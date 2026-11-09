@@ -39,10 +39,8 @@ pub async fn validate_stage(
         .get_all()
         .await
         .map_err(|e| anyhow::anyhow!("{}", e))?;
-    let present: HashMap<String, String> = all_secrets
-        .into_iter()
-        .map(|s| (s.key, s.value))
-        .collect();
+    let present: HashMap<String, String> =
+        all_secrets.into_iter().map(|s| (s.key, s.value)).collect();
 
     let dep_graph = DependencyGraph::build(schema).map_err(|e| anyhow::anyhow!("{}", e))?;
 
@@ -153,7 +151,10 @@ fn check_format(name: &str, value: &str, format: &SecretFormat) -> Option<Valida
         }
         SecretFormat::Base64 => {
             use base64::Engine;
-            if base64::engine::general_purpose::STANDARD.decode(value).is_err() {
+            if base64::engine::general_purpose::STANDARD
+                .decode(value)
+                .is_err()
+            {
                 bad("valid base64")
             } else {
                 None
@@ -186,11 +187,19 @@ mod tests {
 
     #[test]
     fn boolean_format() {
-        for v in ["true", "false", "1", "0", "yes", "no", "True", "FALSE", "YES"] {
-            assert!(check_format("X", v, &SecretFormat::Boolean).is_none(), "should accept {v}");
+        for v in [
+            "true", "false", "1", "0", "yes", "no", "True", "FALSE", "YES",
+        ] {
+            assert!(
+                check_format("X", v, &SecretFormat::Boolean).is_none(),
+                "should accept {v}"
+            );
         }
         for v in ["maybe", "2", "tru", "", "on", "off"] {
-            assert!(check_format("X", v, &SecretFormat::Boolean).is_some(), "should reject {v}");
+            assert!(
+                check_format("X", v, &SecretFormat::Boolean).is_some(),
+                "should reject {v}"
+            );
         }
     }
 

@@ -29,8 +29,7 @@ fn push_creates_target_file() {
     fs::write(dir.path().join("secretweaver.yaml"), SCHEMA).unwrap();
     fs::write(dir.path().join("source.env"), "A=val_a\nB=val_b\n").unwrap();
 
-    sw()
-        .arg("push")
+    sw().arg("push")
         .arg("--stage")
         .arg("local")
         .arg("--from")
@@ -52,8 +51,7 @@ fn push_dry_run_does_not_write() {
     fs::write(dir.path().join("secretweaver.yaml"), SCHEMA).unwrap();
     fs::write(dir.path().join("source.env"), "A=val\n").unwrap();
 
-    sw()
-        .arg("push")
+    sw().arg("push")
         .arg("--stage")
         .arg("local")
         .arg("--from")
@@ -75,8 +73,7 @@ fn push_updates_existing_file() {
     fs::write(dir.path().join(".env.local"), "A=old\n").unwrap();
     fs::write(dir.path().join("source.env"), "A=new\nB=brand_new\n").unwrap();
 
-    sw()
-        .arg("push")
+    sw().arg("push")
         .arg("--stage")
         .arg("local")
         .arg("--from")
@@ -87,7 +84,10 @@ fn push_updates_existing_file() {
         .success();
 
     let target = fs::read_to_string(dir.path().join(".env.local")).unwrap();
-    assert!(target.contains("new"), "A should be updated to 'new': {target}");
+    assert!(
+        target.contains("new"),
+        "A should be updated to 'new': {target}"
+    );
     assert!(target.contains("B="));
     assert!(!target.contains("old"));
 }
@@ -115,8 +115,7 @@ secrets:
     fs::write(dir.path().join(".env.local"), "KEY=secret_val\n").unwrap();
 
     let out = dir.path().join("output.env");
-    sw()
-        .arg("pull")
+    sw().arg("pull")
         .arg("--stage")
         .arg("local")
         .arg("--output")
@@ -154,8 +153,7 @@ secrets:
 
     // No --output: should write .env.local-style default next to the schema.
     // (The default name is .env.<stage>, so we expect .env.local-pull target.)
-    sw()
-        .arg("pull")
+    sw().arg("pull")
         .arg("--stage")
         .arg("local")
         .arg("-c")

@@ -103,8 +103,15 @@ impl SecurityScanner {
         let mut findings = Vec::new();
 
         const WEAK_PATTERNS: [&str; 9] = [
-            "password", "secret", "123456", "admin", "test",
-            "default", "changeme", "example", "placeholder",
+            "password",
+            "secret",
+            "123456",
+            "admin",
+            "test",
+            "default",
+            "changeme",
+            "example",
+            "placeholder",
         ];
 
         let value_lower = value.to_lowercase();
@@ -180,8 +187,15 @@ impl SecurityScanner {
 
     fn looks_like_example(value: &str) -> bool {
         const MARKERS: [&str; 9] = [
-            "xxx", "your-", "replace-", "<", "todo", "changeme",
-            "example.com", "sample", "dummy",
+            "xxx",
+            "your-",
+            "replace-",
+            "<",
+            "todo",
+            "changeme",
+            "example.com",
+            "sample",
+            "dummy",
         ];
         let lower = value.to_lowercase();
         MARKERS.iter().any(|m| lower.contains(*m))
@@ -204,10 +218,12 @@ impl SecurityScanner {
     fn generate_recommendations(findings: &[SecurityFinding]) -> Vec<String> {
         let mut recommendations = Vec::new();
 
-        if findings.iter().any(|f| f.severity == SecuritySeverity::Critical) {
-            recommendations.push(
-                "Critical security findings present — resolve them before deploying.".into(),
-            );
+        if findings
+            .iter()
+            .any(|f| f.severity == SecuritySeverity::Critical)
+        {
+            recommendations
+                .push("Critical security findings present — resolve them before deploying.".into());
         }
 
         let weak = findings
@@ -261,20 +277,32 @@ secrets:
     fn weak_short_secret_is_flagged() {
         let secrets = HashMap::from([("API_KEY".to_string(), "abc".to_string())]);
         let report = SecurityScanner::scan(&schema(), &secrets, "production");
-        assert!(report.findings.iter().any(|f| f.category == SecurityCategory::WeakSecret));
+        assert!(report
+            .findings
+            .iter()
+            .any(|f| f.category == SecurityCategory::WeakSecret));
         assert!(report.score < 100);
     }
 
     #[test]
     fn weak_pattern_is_critical() {
-        let secrets = HashMap::from([("API_KEY".to_string(), "this-contains-password-inside".to_string())]);
+        let secrets = HashMap::from([(
+            "API_KEY".to_string(),
+            "this-contains-password-inside".to_string(),
+        )]);
         let report = SecurityScanner::scan(&schema(), &secrets, "production");
-        assert!(report.findings.iter().any(|f| f.severity == SecuritySeverity::Critical));
+        assert!(report
+            .findings
+            .iter()
+            .any(|f| f.severity == SecuritySeverity::Critical));
     }
 
     #[test]
     fn test_stripe_key_in_production_is_critical() {
-        let secrets = HashMap::from([("API_KEY".to_string(), "sk_test_4eC39HqLyjWDarjtT1zdp7dc".to_string())]);
+        let secrets = HashMap::from([(
+            "API_KEY".to_string(),
+            "sk_test_4eC39HqLyjWDarjtT1zdp7dc".to_string(),
+        )]);
         let report = SecurityScanner::scan(&schema(), &secrets, "production");
         assert!(report
             .findings
@@ -285,7 +313,10 @@ secrets:
 
     #[test]
     fn localhost_in_production_is_high() {
-        let secrets = HashMap::from([("API_KEY".to_string(), "http://localhost:5432/db-connect".to_string())]);
+        let secrets = HashMap::from([(
+            "API_KEY".to_string(),
+            "http://localhost:5432/db-connect".to_string(),
+        )]);
         let report = SecurityScanner::scan(&schema(), &secrets, "production");
         // value is 30 chars: not short, not a weak pattern, but localhost.
         assert!(report
@@ -297,19 +328,32 @@ secrets:
 
     #[test]
     fn example_value_is_flagged() {
-        let secrets = HashMap::from([("API_KEY".to_string(), "your-api-key-here-xxxxxxxxxxxxxxxxxxxx".to_string())]);
+        let secrets = HashMap::from([(
+            "API_KEY".to_string(),
+            "your-api-key-here-xxxxxxxxxxxxxxxxxxxx".to_string(),
+        )]);
         let report = SecurityScanner::scan(&schema(), &secrets, "production");
-        assert!(report.findings.iter().any(|f| f.category == SecurityCategory::DefaultValue));
+        assert!(report
+            .findings
+            .iter()
+            .any(|f| f.category == SecurityCategory::DefaultValue));
     }
 
     #[test]
     fn clean_values_score_100() {
         let secrets = HashMap::from([
-            ("API_KEY".to_string(), "kX9mQ2vL8nR4wF6jH1pT3yB7cA0eI5sD9gK2mN4qR6tU8xW1zJ3vP7bY5".to_string()),
+            (
+                "API_KEY".to_string(),
+                "kX9mQ2vL8nR4wF6jH1pT3yB7cA0eI5sD9gK2mN4qR6tU8xW1zJ3vP7bY5".to_string(),
+            ),
             ("LOG_LEVEL".to_string(), "info".to_string()),
         ]);
         let report = SecurityScanner::scan(&schema(), &secrets, "production");
-        assert!(report.findings.is_empty(), "unexpected findings: {:?}", report.findings);
+        assert!(
+            report.findings.is_empty(),
+            "unexpected findings: {:?}",
+            report.findings
+        );
         assert_eq!(report.score, 100);
     }
 }

@@ -6,7 +6,7 @@ mod common;
 use secretweaver::engine::checker::validate_stage;
 use secretweaver::providers::env_file::EnvFileProvider;
 use secretweaver::providers::traits::SecretProvider;
-use secretweaver::schema::dependency::{DependencyGraph, DependencyError};
+use secretweaver::schema::dependency::{DependencyError, DependencyGraph};
 use secretweaver::schema::parser::parse_schema;
 
 #[test]

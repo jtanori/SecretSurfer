@@ -54,8 +54,7 @@ secrets:
 
     // 4. Validate local with an empty env — missing secrets, must fail
     fs::write(dir.path().join(".env.local"), "").unwrap();
-    sw()
-        .arg("validate")
+    sw().arg("validate")
         .arg("--stage")
         .arg("local")
         .arg("-c")
@@ -69,8 +68,7 @@ secrets:
         "DB_URL=postgresql://localhost/test\nAPI_KEY=abcdefghijklmnop\nDEBUG=true\n",
     )
     .unwrap();
-    sw()
-        .arg("validate")
+    sw().arg("validate")
         .arg("--stage")
         .arg("local")
         .arg("-c")
@@ -84,8 +82,7 @@ secrets:
         "DB_URL=postgresql://staging-host/db\nAPI_KEY=staging-key-1234567890\nDEBUG=false\n",
     )
     .unwrap();
-    sw()
-        .arg("push")
+    sw().arg("push")
         .arg("--stage")
         .arg("staging")
         .arg("--from")
@@ -97,8 +94,7 @@ secrets:
         .stdout(predicate::str::contains("pushed"));
 
     // 7. Staging validates clean
-    sw()
-        .arg("validate")
+    sw().arg("validate")
         .arg("--stage")
         .arg("staging")
         .arg("-c")
@@ -108,8 +104,7 @@ secrets:
 
     // 8. Pull staging into a fresh file and inspect it
     let pull_out = dir.path().join("pulled.env");
-    sw()
-        .arg("pull")
+    sw().arg("pull")
         .arg("--stage")
         .arg("staging")
         .arg("--output")
@@ -124,8 +119,7 @@ secrets:
     assert!(pulled.contains("DEBUG"));
 
     // 9. Diff staging — everything in sync
-    sw()
-        .arg("diff")
+    sw().arg("diff")
         .arg("--stage")
         .arg("staging")
         .arg("-c")
@@ -135,8 +129,7 @@ secrets:
         .stdout(predicate::str::contains("in sync"));
 
     // 10. Info renders the schema summary
-    sw()
-        .arg("info")
+    sw().arg("info")
         .arg("-c")
         .arg(&config)
         .assert()

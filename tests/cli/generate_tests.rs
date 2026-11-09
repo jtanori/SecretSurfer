@@ -121,8 +121,7 @@ fn generate_unknown_key_fails() {
 "#,
     );
 
-    sw()
-        .arg("generate")
+    sw().arg("generate")
         .arg("--key")
         .arg("NONEXISTENT")
         .arg("-c")

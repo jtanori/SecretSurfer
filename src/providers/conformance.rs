@@ -40,7 +40,11 @@ async fn conformance_set_get_update(p: &dyn SecretProvider) {
     assert_eq!(value.value, "hello");
 
     let updated = p.set(&key, "world").await.expect("update should succeed");
-    assert_eq!(updated, WriteResult::Updated, "second set should be Updated");
+    assert_eq!(
+        updated,
+        WriteResult::Updated,
+        "second set should be Updated"
+    );
     assert_eq!(p.get(&key).await.unwrap().unwrap().value, "world");
 
     let _ = p.delete(&key).await;
@@ -48,9 +52,15 @@ async fn conformance_set_get_update(p: &dyn SecretProvider) {
 
 async fn conformance_exists(p: &dyn SecretProvider) {
     let key = test_key("EXS");
-    assert!(!p.exists(&key).await.unwrap(), "absent key must report false");
+    assert!(
+        !p.exists(&key).await.unwrap(),
+        "absent key must report false"
+    );
     p.set(&key, "value").await.unwrap();
-    assert!(p.exists(&key).await.unwrap(), "present key must report true");
+    assert!(
+        p.exists(&key).await.unwrap(),
+        "present key must report true"
+    );
     let _ = p.delete(&key).await;
 }
 
@@ -66,7 +76,10 @@ async fn conformance_delete(p: &dyn SecretProvider) {
     let key = test_key("DEL");
     p.set(&key, "value").await.unwrap();
     assert_eq!(p.delete(&key).await.unwrap(), DeleteResult::Deleted);
-    assert!(!p.exists(&key).await.unwrap(), "key must be gone after delete");
+    assert!(
+        !p.exists(&key).await.unwrap(),
+        "key must be gone after delete"
+    );
     assert_eq!(p.delete(&key).await.unwrap(), DeleteResult::NotFound);
 }
 

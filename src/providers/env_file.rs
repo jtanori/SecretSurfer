@@ -318,7 +318,10 @@ mod tests {
     #[tokio::test]
     async fn value_with_equals() {
         let (_d, p) = setup("URL=\"postgres://u:p@h/d?opt=1\"\n");
-        assert_eq!(p.get("URL").await.unwrap().unwrap().value, "postgres://u:p@h/d?opt=1");
+        assert_eq!(
+            p.get("URL").await.unwrap().unwrap().value,
+            "postgres://u:p@h/d?opt=1"
+        );
     }
 
     #[tokio::test]

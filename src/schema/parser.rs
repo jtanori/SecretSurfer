@@ -43,7 +43,8 @@ fn validate_schema(schema: &SecretWeaverSchema) -> Result<()> {
         anyhow::bail!("Schema must define at least one stage");
     }
 
-    let known_stages = || -> String { schema.stages.keys().cloned().collect::<Vec<_>>().join(", ") };
+    let known_stages =
+        || -> String { schema.stages.keys().cloned().collect::<Vec<_>>().join(", ") };
 
     // Validate stage references on secret definitions.
     for (secret_name, def) in &schema.secrets {
@@ -459,6 +460,9 @@ secrets:
     required: [local]
 "#;
         let schema = parse_schema(yaml).unwrap();
-        assert_eq!(schema.stages["local"].providers[0].type_name(), "github_actions");
+        assert_eq!(
+            schema.stages["local"].providers[0].type_name(),
+            "github_actions"
+        );
     }
 }

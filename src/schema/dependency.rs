@@ -107,7 +107,10 @@ impl DependencyGraph {
                         dependency: dep.clone(),
                     });
                 }
-                reverse_edges.entry(dep.clone()).or_default().insert(name.clone());
+                reverse_edges
+                    .entry(dep.clone())
+                    .or_default()
+                    .insert(name.clone());
             }
             edges.insert(name.clone(), deps);
         }
@@ -320,7 +323,9 @@ secrets:
         let g = DependencyGraph::build(&schema).unwrap();
         let present = HashMap::from([("A".into(), "v".into())]);
         let issues = g.evaluate_requirements(&present, &schema, "local");
-        assert!(issues.iter().any(|i| matches!(i, ValidationIssue::Missing { secret, .. } if secret.as_str() == "B")));
+        assert!(issues.iter().any(
+            |i| matches!(i, ValidationIssue::Missing { secret, .. } if secret.as_str() == "B")
+        ));
     }
 
     #[test]
@@ -331,7 +336,9 @@ secrets:
         let g = DependencyGraph::build(&schema).unwrap();
         let present = HashMap::new();
         let issues = g.evaluate_requirements(&present, &schema, "local");
-        assert!(issues.iter().any(|i| matches!(i, ValidationIssue::Missing { secret, .. } if secret.as_str() == "P")));
+        assert!(issues.iter().any(
+            |i| matches!(i, ValidationIssue::Missing { secret, .. } if secret.as_str() == "P")
+        ));
         assert!(issues.iter().any(|i| matches!(i, ValidationIssue::SkippedDueToDependency { secret, .. } if secret.as_str() == "C")));
     }
 

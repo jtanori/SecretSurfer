@@ -149,9 +149,11 @@ async fn run(cli: Cli) -> Result<i32> {
         Commands::Validate { stage, strict } => {
             cmd_validate(&cli.config, &stage, strict, &cli.format).await
         }
-        Commands::Push { stage, from, dry_run } => {
-            cmd_push(&cli.config, &stage, from, dry_run).await
-        }
+        Commands::Push {
+            stage,
+            from,
+            dry_run,
+        } => cmd_push(&cli.config, &stage, from, dry_run).await,
         Commands::Pull { stage, output } => cmd_pull(&cli.config, &stage, output).await,
         Commands::List { stage, show_values } => cmd_list(&cli.config, &stage, show_values).await,
         Commands::Generate { key, stdout } => cmd_generate(&cli.config, &key, stdout),
@@ -292,7 +294,10 @@ fn cmd_check(config: &str, format: &OutputFormat) -> Result<i32> {
 
                     match DependencyGraph::build(&schema) {
                         Ok(g) => {
-                            println!("  Deps:     {} nodes, no cycles", g.topological_sort().len());
+                            println!(
+                                "  Deps:     {} nodes, no cycles",
+                                g.topological_sort().len()
+                            );
                         }
                         Err(e) => {
                             println!("  Deps:     {} {}", "⚠".yellow(), e);
@@ -320,7 +325,12 @@ fn cmd_check(config: &str, format: &OutputFormat) -> Result<i32> {
 
 // ─── validate ────────────────────────────────────────────────
 
-async fn cmd_validate(config: &str, stage: &str, strict: bool, format: &OutputFormat) -> Result<i32> {
+async fn cmd_validate(
+    config: &str,
+    stage: &str,
+    strict: bool,
+    format: &OutputFormat,
+) -> Result<i32> {
     let schema = load_schema(config)?;
     let provider = get_provider_for_stage(&schema, &schema_dir(config), stage)?;
     let report = checker::validate_stage(&schema, stage, provider.as_ref()).await?;
@@ -361,7 +371,10 @@ async fn cmd_validate(config: &str, stage: &str, strict: bool, format: &OutputFo
             }
         }
         OutputFormat::Human => {
-            println!("{}", format!("Validation Report: {}", stage).bold().underline());
+            println!(
+                "{}",
+                format!("Validation Report: {}", stage).bold().underline()
+            );
             println!();
 
             for (name, def) in &schema.secrets {
@@ -371,7 +384,10 @@ async fn cmd_validate(config: &str, stage: &str, strict: bool, format: &OutputFo
                     continue;
                 }
 
-                let issue = report.issues.iter().find(|i| i.secret_name() == name.as_str());
+                let issue = report
+                    .issues
+                    .iter()
+                    .find(|i| i.secret_name() == name.as_str());
                 match issue {
                     Some(i) if i.is_error() => {
                         println!("  {} {:<25} {}", "✗".red(), name, format_issue(i));
@@ -574,8 +590,8 @@ async fn cmd_list(config: &str, stage: &str, show_values: bool) -> Result<i32> {
     println!("{}", "─".repeat(70));
 
     for (name, def) in &schema.secrets {
-        let is_relevant =
-            def.required.iter().any(|s| s.as_str() == stage) || def.optional.iter().any(|s| s.as_str() == stage);
+        let is_relevant = def.required.iter().any(|s| s.as_str() == stage)
+            || def.optional.iter().any(|s| s.as_str() == stage);
         if !is_relevant {
             continue;
         }
@@ -626,9 +642,7 @@ fn cmd_generate(config: &str, key: &str, stdout: bool) -> Result<i32> {
                 let charset = gen.charset.as_deref().unwrap_or("alphanumeric");
                 let chars = match charset {
                     "hex" => "0123456789abcdef",
-                    "base64" => {
-                        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+/"
-                    }
+                    "base64" => "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+/",
                     _ => "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
                 };
                 generate_random(gen.length, chars)
@@ -679,8 +693,8 @@ async fn cmd_diff(config: &str, stage: &str) -> Result<i32> {
     let mut extras = Vec::new();
 
     for (name, def) in &schema.secrets {
-        let relevant =
-            def.required.iter().any(|s| s.as_str() == stage) || def.optional.iter().any(|s| s.as_str() == stage);
+        let relevant = def.required.iter().any(|s| s.as_str() == stage)
+            || def.optional.iter().any(|s| s.as_str() == stage);
         if relevant && !keys.contains(name) {
             let tag = if def.required.iter().any(|s| s.as_str() == stage) {
                 "required"
@@ -792,7 +806,12 @@ fn cmd_info(config: &str) -> Result<i32> {
         println!();
         println!("  {}", "Groups:".bold());
         for (name, grp) in &schema.groups {
-            println!("    {} {} ({} secrets)", "•".cyan(), name, grp.secrets.len());
+            println!(
+                "    {} {} ({} secrets)",
+                "•".cyan(),
+                name,
+                grp.secrets.len()
+            );
         }
     }
 
