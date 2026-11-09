@@ -104,7 +104,13 @@ jobs:
         toolchain: ["1.85.0", "1.88.0", "stable"]
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@${{ matrix.toolchain }}
+      - name: Install toolchain ${{ matrix.toolchain }}
+        run: |
+          if [ "${{ matrix.toolchain }}" = "stable" ]; then
+            rustup default stable
+          else
+            rustup default "${{ matrix.toolchain }}"
+          fi
       - run: |
           set +e
           cargo check --locked 2>&1 | tee /tmp/msrv.log
