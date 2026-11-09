@@ -9,6 +9,7 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # The only *required* check (also the name wired into branch protection).
   build-and-test:
     runs-on: ubuntu-latest
     steps:
@@ -16,8 +17,6 @@ jobs:
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
 
       - name: Cache cargo registry and target
         uses: actions/cache@v4
@@ -41,6 +40,52 @@ jobs:
           cargo run -- init -c /tmp/ci-secretweaver.yaml
           cargo run -- check -c /tmp/ci-secretweaver.yaml
 
-      - name: Clippy (non-blocking)
-        run: cargo clippy -- -W clippy::all
-        continue-on-error: true
+  # ── Advisory gates ──────────────────────────────────────────────
+  # These are intentionally non-blocking until the first green run is
+  # confirmed; flip continue-on-error to false afterwards (tracked in M1).
+
+  fmt:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: cargo fmt --all -- --check
+    continue-on-error: true
+
+  clippy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - run: cargo clippy --all-targets -- -D warnings
+    continue-on-error: true
+
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: cargo audit
+        uses: rustsec/audit-check@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+    continue-on-error: true
+
+  msrv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.75.0
+      - run: cargo check --locked || cargo check
+    continue-on-error: true
+
+  doc:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
+    continue-on-error: true
