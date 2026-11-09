@@ -1,0 +1,12 @@
+{
+  "required_status_checks": {"strict": true, "contexts": ["build-and-test"]},
+  "enforce_admins": false,
+  "required_pull_request_reviews": {
+    "required_approving_review_count": 1,
+    "dismiss_stale_reviews": true
+  },
+  "restrictions": null,
+  "required_linear_history": false,
+  "allow_force_pushes": false,
+  "allow_deletions": false
+}
