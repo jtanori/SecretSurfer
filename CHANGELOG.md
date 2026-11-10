@@ -7,6 +7,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Property-based tests (`tests/property`, proptest — #27): the dependency
+  graph, the requirement evaluator and the `.env` provider are now checked
+  against independent oracles. A cyclic graph is never reported as acyclic (or
+  vice versa), a topological order respects every edge and is a fixpoint,
+  `read(write(x)) == x` for generated keys and values, dependency skips stay
+  warnings (FR-VAL-6), and unsupported condition shapes fail safe. Failures
+  shrink automatically and replay from committed `proptest-regressions/` files.
+- Schema fuzzing (`fuzz/`, cargo-fuzz — #53): `parse_schema` drives arbitrary
+  bytes through the parser and asserts a serialize → parse fixpoint;
+  `graph_model` drives an `arbitrary`-derived graph model through the
+  dependency-graph invariants. The seed corpus is committed and fixture-derived
+  (`scripts/fuzz_seed.sh`), and CI fails if it drifts from `tests/fixtures`.
+- `scripts/fuzz.sh` (runs against a scratch copy of the corpus, so the
+  committed seeds stay clean) and `.github/workflows/fuzz.yml`: weekly short
+  run, dispatchable long run, and a smoke run when `fuzz/**` or `src/schema/**`
+  change. Building the targets is blocking; running them is advisory, with
+  annotations, a job summary and uploaded crash artifacts.
+- Docs: `docs/engineering/testing.md` gained "Property-Based Testing" and
+  "Fuzzing" sections; `CONTRIBUTING.md`, `docs/engineering/development.md`,
+  `docs/README.md` and `fuzz/README.md` point at them.
+
+### Fixed
+
+- `DependencyGraph::topological_sort` no longer depends on `HashMap`/`HashSet`
+  iteration order, which Rust randomizes: among the secrets whose dependencies
+  are satisfied, the earliest declared one is emitted first. The order is now
+  reproducible across runs (found by the property tests above).
+
+### Changed
+
+- CI: the `lockfile` and `fmt-fix` auto-commit jobs run on any `arena/**`
+  working branch instead of one hard-coded branch name, and `lockfile` now also
+  refreshes a `Cargo.lock` that no longer satisfies `Cargo.toml` — otherwise
+  the `--locked` jobs (MSRV, release) fail on any dependency change.
+- `proptest` is held at `~1.6` deliberately: it is the last release built on
+  the rand 0.8 line this crate already uses. 1.7+ moved to rand 0.9/0.10 and
+  would add a second rand tree to the dev-dependency graph.
+
 ## [0.1.0] - 2026-11-10
 
 Initial public release: Phase 1 (MVP) validated and CI-enforced.

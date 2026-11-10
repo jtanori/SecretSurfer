@@ -26,7 +26,7 @@ git checkout -b feat/my-change
 # edit, test, format
 cargo fmt            # code must be rustfmt-clean
 cargo clippy         # no warnings
-cargo test           # all green
+cargo test           # all green (includes the property tests)
 git push origin feat/my-change
 ```
 
@@ -39,6 +39,17 @@ Then open a pull request against `main`. PRs must:
 - add a `CHANGELOG.md` entry under `[Unreleased]`;
 - use a Conventional Commit-style title (`feat:`, `fix:`, `docs:`, `chore:`
   …) — releases are generated from commit history.
+
+Two extra habits that CI checks for you:
+
+- **Invariant changes deserve a property.** If you touch the dependency graph,
+  the requirement evaluator or the `.env` provider, add or extend a property in
+  `tests/property/` (see `docs/engineering/testing.md`) — and commit any
+  `proptest-regressions/` file it produces.
+- **Changing a fixture changes the fuzz corpus.** Run `scripts/fuzz_seed.sh`
+  after adding or editing anything in `tests/fixtures/schemas/`; the fuzz
+  workflow fails if `fuzz/corpus/` is stale. Fuzzing itself is opt-in locally
+  (`scripts/fuzz.sh`, nightly + `cargo-fuzz`).
 
 Commits on `main` are merges that arrive through PRs. Server-side branch
 protection is plan-gated on this private free-tier repository, so enforcement

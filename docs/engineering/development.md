@@ -93,9 +93,29 @@ git checkout -b feat/my-change
 # edit code...
 cargo fmt                 # must be rustfmt-clean
 cargo clippy              # no warnings
-cargo test                # everything green
+cargo test                # everything green (unit + integration + e2e + property)
 git push origin feat/my-change
 ```
+
+Property tests (`tests/property`) run as part of `cargo test`; to run only
+those, or many more cases than the default:
+
+```bash
+cargo test --test property
+PROPTEST_CASES=8192 cargo test --test property
+```
+
+Schema fuzzing (`fuzz/`) is opt-in — it needs a nightly toolchain and
+`cargo-fuzz`, and it is a separate cargo workspace:
+
+```bash
+rustup toolchain install nightly && cargo install cargo-fuzz   # once
+scripts/fuzz_seed.sh                                           # refresh the committed corpus
+scripts/fuzz.sh parse_schema 300                               # fuzz one target for 5 min
+```
+
+See [testing.md](testing.md) for what the properties and fuzz targets assert,
+and what to do with a crash or a `proptest-regressions` file (commit it).
 
 Commit style: [Conventional Commits](https://www.conventionalcommits.org/)
 (`feat:`, `fix:`, `docs:`, `chore:`, `test:`, `ci:`). Release notes are
@@ -154,4 +174,6 @@ plus blocking gates (`fmt`, `clippy -D warnings`, `cargo audit`, MSRV
 `cargo check` on 1.89, `cargo doc`). A `release` job runs **only on pushes to
 `main`** — `cargo build --release --locked`, `cargo test --release --locked`,
 and a smoke test of the release binary — this is the shipped code path, not a
-PR gate. Dependabot watches Cargo + Actions weekly.
+PR gate. `.github/workflows/fuzz.yml` adds advisory schema fuzzing (weekly,
+plus a smoke run when `fuzz/**` or `src/schema/**` change). Dependabot watches
+Cargo + Actions weekly.

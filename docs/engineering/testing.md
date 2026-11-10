@@ -13,7 +13,9 @@ SecretWeaver's own YAML twice.
    `tests/fixtures/` and are exercised by `tests/fixtures.rs`.
 4. **What we do NOT test**: YAML/serde internals, colored output styling,
    tokio behavior, rand quality, and failure modes that cannot occur
-   (e.g. filesystem disappears mid-test).
+   (e.g. filesystem disappears mid-test). The fuzz targets do drive
+   `serde_yaml` hard, but only to assert *our* invariants — whatever parses
+   must satisfy them — never to test serde_yaml itself.
 5. **No network in tests.** Providers are faked or local (`.env` in tempdirs).
 
 ## Test Pyramid
@@ -22,6 +24,10 @@ SecretWeaver's own YAML twice.
         ▲  e2e (tests/e2e)          ~1 test: full lifecycle
        ▲▲▲ integration (tests/cli)  CLI binary, assert_cmd, tempdirs
       ▲▲▲▲▲▲ unit (src/**/#[cfg(test)])  parser, graph, checker, env_file, scanner, resolver
+
+  cutting across the pyramid:
+      ◆◆◆ property (tests/property)  generated graphs/states vs. independent oracles
+      ◇◇◇ fuzz (fuzz/)               corpus-driven, nightly toolchain, advisory in CI
 ```
 
 ## Layout
@@ -36,10 +42,24 @@ tests/
 ├── e2e/
 │   ├── main.rs          # shim
 │   └── full_cycle.rs    # init → check → validate → push → pull → diff → info
+├── property/
+│   ├── main.rs          # shim + how to run/replay
+│   ├── model.rs         # generators and the oracles they are checked against
+│   ├── graph.rs         # cycle detection, topological order, fixpoint
+│   ├── evaluator.rs     # requirement evaluation, condition evaluator
+│   └── env_roundtrip.rs # .env read(write(x)) == x, engine report counts
 ├── fixtures.rs          # library-level tests over tests/fixtures
 └── fixtures/            # schemas/{minimal,full_featured,with_dependencies,
                          #          with_cycle,with_conditionals,invalid_unknown_stage}.yaml
                          # env_files/{valid_local,missing_required,invalid_format}.env
+
+fuzz/                    # separate cargo workspace, nightly only (issue #53)
+├── Cargo.toml           # libfuzzer-sys + arbitrary; own workspace, own lockfile
+├── fuzz_targets/
+│   ├── parse_schema.rs  # bytes → YAML → parse_schema → invariants
+│   └── graph_model.rs   # Arbitrary model → schema → dependency-graph invariants
+├── common/mod.rs        # schema renderer + cycle/order oracles (shared)
+└── corpus/              # COMMITTED seed corpus (parse_schema/, graph_model/)
 ```
 
 ## Unit Tests (in-module)
@@ -84,13 +104,105 @@ idempotency), not internals.
 
 ## Property-Based Testing
 
-Deferred (proptest was dropped from Phase 1). The dependency-graph and
-evaluator are the best candidates when we add it (M2 hardening) — e.g.
-"no input produces a cycle reported as acyclic", "topological order is a
-fixpoint".
+`tests/property` (issue #27) generates inputs and checks the result against an
+**independent oracle** — a deliberately naive second implementation of the same
+question, so a bug is unlikely to be mirrored on both sides. proptest draws a
+fresh random seed per run and shrinks a failure to a minimal counterexample.
+
+```bash
+cargo test --test property                  # ~256 cases per property (64 for the I/O-bound ones)
+PROPTEST_CASES=8192 cargo test --test property   # a long run before a release
+cargo test --test property -- --nocapture   # watch the cases go by
+```
+
+**Seeds and replay.** proptest's seed is random by design; what is *not* random
+is the replay of past failures. Every shrunk counterexample is written to
+`tests/property/proptest-regressions/<module>.txt`. **Commit those files**: they
+are re-run before the random cases on every subsequent run, so a bug that was
+fixed once cannot come back silently. (There are none today — that is the
+point.)
+
+| Area | Properties |
+|---|---|
+| `graph.rs` | generated models always parse; `build` reports a cycle **iff** a DFS oracle finds one (no cyclic graph passes as acyclic, and no acyclic graph is rejected); a topological order lists every secret once and respects every edge; sorting is a **fixpoint** (same graph twice → same order, and re-declaring secrets in topological order returns that order); acyclic-by-construction models always sort completely; an edge to an undeclared secret is reported as `UnknownDependency` naming both ends |
+| `evaluator.rs` | exactly one presence issue per absent secret, and it is the predicted kind — `Missing` (error) when every dependency is present, a `skipped` warning naming the *first* absent dependency otherwise (FR-VAL-6); present secrets are never reported; the four condition forms match an oracle; `==`/`!=` and `exists`/`not_exists` are exact complements; unsupported condition shapes fail safe (false); `required_when` gates exactly what the condition selects |
+| `env_roundtrip.rs` | `read(write(x)) == x` for generated keys/values through `get`, `get_all` and `list_keys` (FR-PRV-2); rewriting identical values is byte-identical and reports `Created` then `Updated`; `delete` removes exactly one key and is idempotent; `validate_stage` over a real `.env` file reports exactly the oracle's error/warning counts |
+
+**What the generators assume** (both documented limitations, not bugs):
+
+- Values never contain `\n`/`\r`. Multi-line values are out of scope for the
+  MVP provider — see `src/providers/env_file.rs` and issue #17.
+- Keys are `[A-Za-z0-9_]{1,16}`. A key containing `=`, starting with `#`, or
+  carrying leading/trailing whitespace cannot round-trip through a dotenv file
+  by construction.
+- Secret names are `S`-prefixed, so YAML can never read a generated name as a
+  number/bool/null instead of a string.
+
+Property tests found one real defect on the way in: `topological_sort` walked
+`HashMap`/`HashSet` iteration order, which Rust randomizes, so two runs of the
+same graph could produce different (both valid) orders. It now walks
+declaration indices through a min-heap — dependencies still come first, and
+ties break on schema declaration order. That is what makes the fixpoint
+property true and `secretweaver`'s resolution order reproducible.
+
+## Fuzzing
+
+`fuzz/` (issue #53) is a **separate cargo workspace** — nightly only, its own
+lockfile, never touched by `cargo build`/`cargo test` at the root.
+
+| Target | Input | Checks |
+|---|---|---|
+| `parse_schema` | arbitrary bytes → UTF-8 → `secretweaver.yaml` | whatever parses must serialize → parse to an identical schema (compared as sorted JSON, so `HashMap`-backed fields are stable); then all graph invariants |
+| `graph_model` | `arbitrary`-derived graph model rendered to YAML | random bytes almost never parse, so this target *builds* documents that do: cyclic, acyclic, self-looping, duplicate-edge and unknown-dependency shapes, then asserts the graph invariants |
+
+Shared invariants (`fuzz/common/mod.rs`): `build` reports a cycle **iff** an
+independent DFS oracle finds one; `UnknownDependency` names a declared secret
+and an undeclared dependency; a successful order covers every secret, respects
+every edge, is stable when sorted twice, and is a fixpoint under re-declaration;
+`evaluate_requirements` never invents a secret name.
+
+```bash
+rustup toolchain install nightly            # once
+cargo install cargo-fuzz                    # once
+scripts/fuzz_seed.sh                        # refresh the committed corpus (idempotent)
+scripts/fuzz.sh                             # every target, 60 s each
+scripts/fuzz.sh parse_schema 300            # one target, 5 minutes
+cargo +nightly fuzz cmin parse_schema       # minify the corpus
+cargo +nightly fuzz run parse_schema fuzz/artifacts/parse_schema/crash-<…>   # reproduce
+```
+
+**Corpus.** `fuzz/corpus/parse_schema/` is fixture-derived: every document in
+`tests/fixtures/schemas`, the template `secretweaver init` writes (extracted
+from `src/main.rs` so it cannot drift), plus hand-written edge cases — empty
+input, document markers, anchors/aliases/merge keys, alias expansion (the
+"billion laughs" shape), 60 levels of nesting, tabs and flow style, invalid
+UTF-8, deterministic binary noise. `fuzz/corpus/graph_model/` holds byte seeds
+of increasing length for the `arbitrary` driver. `scripts/fuzz_seed.sh`
+regenerates all of it deterministically, and CI fails if the committed corpus
+drifts from what the script produces. This deviates from the `cargo fuzz init`
+template, which gitignores `corpus/` — the corpus is reviewed like code here.
+
+`scripts/fuzz.sh` runs against a scratch **copy** of the corpus, so the
+committed seeds stay clean; interesting inputs it discovers are left in the
+scratch directory (path printed at the end) for you to minify and promote by
+hand.
+
+**A crash is a bug report.** Reproduce it with the command above, minimize it
+(`cargo +nightly fuzz tmin <target> <artifact>`), then open an issue with the
+artifact attached — never commit artifacts (`fuzz/artifacts/` is gitignored).
+
+**CI** (`.github/workflows/fuzz.yml`): weekly short run (Mondays, 300 s per
+target), `workflow_dispatch` for a longer or targeted run, and a 60 s smoke run
+on pushes/PRs that touch `fuzz/**` or `src/schema/**` so the targets cannot rot.
+Building the targets is blocking; *running* them is advisory
+(`continue-on-error`) — findings are emitted as annotations, written to the job
+summary, and uploaded as a `fuzz-artifacts` artifact. It is not a required
+check.
 
 ## CI
 
-`cargo build` + `cargo test` on every push/PR; advisory `fmt`, `clippy
--D warnings`, `cargo audit`, MSRV 1.89 check, `cargo doc` (see
-`.github/workflows/ci.yml`). Flip advisory → required after first green run.
+`cargo build` + `cargo test` on every push/PR — which includes the property
+tests; blocking `fmt`, `clippy -D warnings`, `cargo audit`, MSRV 1.89 check,
+`cargo doc` (see `.github/workflows/ci.yml`). Advisory fuzzing lives in
+`.github/workflows/fuzz.yml` (above). Flip advisory → required after first
+green run.

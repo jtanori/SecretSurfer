@@ -25,7 +25,7 @@ tutorial (learning) · how-to (tasks) · reference (lookup) · explanation (unde
 | [engineering/frd.md](engineering/frd.md) | Functional requirements (FRD) with stable IDs + verification methods |
 | [engineering/trd.md](engineering/trd.md) | Technical design (TRD): architecture, contracts, policies, known limits |
 | [engineering/development.md](engineering/development.md) | Environment setup, build, test, dev workflow, release procedure |
-| [engineering/testing.md](engineering/testing.md) | Test pyramid, layout, conformance suite, "what we don't test" |
+| [engineering/testing.md](engineering/testing.md) | Test pyramid, layout, conformance suite, property tests, fuzzing, "what we don't test" |
 | [engineering/distribution.md](engineering/distribution.md) | Packaging, installers, release checklist |
 | [engineering/security.md](engineering/security.md) | Threat model, `.env` handling, rotation/policies (Phase 3) |
 | [engineering/roadmap.md](engineering/roadmap.md) | Phases ↔ milestones ↔ backlog issue mapping (live, verified) |

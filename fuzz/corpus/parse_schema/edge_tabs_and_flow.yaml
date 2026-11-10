@@ -1,0 +1,10 @@
+version: "1"
+project:
+	name: "tabbed"
+stages:
+  local:
+    providers: [{type: env_file, path: ".env.local"}]
+secrets:
+  KEY:
+    required:
+      - local

@@ -1,0 +1,241 @@
+//! Shared helpers for the fuzz targets (issue #53).
+//!
+//! cargo-fuzz builds every target as its own binary crate, so this file is
+//! pulled in from each target with `#[path = "../common/mod.rs"] mod common;`.
+//!
+//! The cycle oracle below is a deliberate duplicate of the one in
+//! `tests/property/model.rs`: the fuzz workspace must not depend on the test
+//! harness (which pulls in proptest), and an *independent* implementation is
+//! the whole point — a bug shared by the oracle and the code under test would
+//! make the check worthless.
+
+#![allow(dead_code)]
+
+use std::collections::{HashMap, HashSet};
+
+use secretweaver::schema::dependency::{DependencyError, DependencyGraph};
+use secretweaver::schema::parser::parse_schema;
+use secretweaver::schema::types::SecretWeaverSchema;
+
+/// Everything before `secrets:` in a generated schema document.
+const SCHEMA_PREAMBLE: &str = r#"version: "1"
+project:
+  name: "fuzz"
+stages:
+  local:
+    providers:
+      - type: env_file
+        path: ".env.fuzz"
+secrets:
+"#;
+
+/// Render a schema document from `(secret name, depends_on)` pairs.
+///
+/// Names are emitted unquoted, so callers must only pass YAML-safe scalars
+/// (`[A-Za-z][A-Za-z0-9_]*`): the point of this helper is to produce documents
+/// that parse, so the graph code underneath gets covered.
+pub fn schema_yaml(secrets: &[(String, Vec<String>)]) -> String {
+    let mut yaml = String::from(SCHEMA_PREAMBLE);
+    if secrets.is_empty() {
+        yaml.push_str("  {}\n");
+    }
+    for (name, depends_on) in secrets {
+        yaml.push_str(&format!("  {name}:\n    required: [local]\n"));
+        if !depends_on.is_empty() {
+            yaml.push_str(&format!("    depends_on: [{}]\n", depends_on.join(", ")));
+        }
+    }
+    yaml
+}
+
+/// Everything that must hold for a schema that parsed.
+///
+/// A violation panics, which libFuzzer records as a crash in
+/// `fuzz/artifacts/<target>/` — that file is the bug report.
+pub fn assert_graph_invariants(schema: &SecretWeaverSchema) {
+    let names: Vec<String> = schema.secrets.keys().cloned().collect();
+    let deps: Vec<Vec<String>> = schema
+        .secrets
+        .values()
+        .map(|definition| definition.depends_on.clone())
+        .collect();
+
+    match DependencyGraph::build(schema) {
+        Ok(graph) => {
+            assert!(!has_cycle(&names, &deps), "accepted a cyclic graph: {deps:?}");
+
+            let order = graph.topological_sort();
+            assert_eq!(
+                order.len(),
+                names.len(),
+                "topological order dropped secrets: {order:?}"
+            );
+            assert!(
+                is_topological_order(&names, &deps, &order),
+                "topological order violates an edge: {order:?} over {deps:?}"
+            );
+            assert_eq!(
+                graph.topological_sort(),
+                order,
+                "sorting the same graph twice gave different orders"
+            );
+
+            // Re-declaring the secrets in topological order must not move any
+            // of them: the order is a fixpoint.
+            let reordered = schema_yaml(&secrets_in_order(&names, &deps, &order));
+            let reparsed = parse_schema(&reordered).expect("a re-ordered schema must parse");
+            let rebuilt =
+                DependencyGraph::build(&reparsed).expect("re-ordering cannot create a cycle");
+            assert_eq!(
+                rebuilt.topological_sort(),
+                order,
+                "topological order is not a fixpoint: {reordered}"
+            );
+
+            // Every declared stage must produce issues for declared secrets
+            // only — never a panic, never an invented name.
+            let present: HashMap<String, String> = HashMap::new();
+            for stage in schema.stages.keys() {
+                for issue in graph.evaluate_requirements(&present, schema, stage) {
+                    assert!(
+                        schema.secrets.contains_key(issue.secret_name()),
+                        "issue names an undeclared secret: {}",
+                        issue.secret_name()
+                    );
+                }
+            }
+        }
+        Err(DependencyError::CyclicDependency) => {
+            assert!(
+                has_cycle(&names, &deps),
+                "reported a cycle the oracle cannot find: {deps:?}"
+            );
+        }
+        Err(DependencyError::UnknownDependency { secret, dependency }) => {
+            assert!(
+                schema.secrets.contains_key(&secret),
+                "unknown-dependency error names an undeclared secret: {secret}"
+            );
+            assert!(
+                !schema.secrets.contains_key(&dependency),
+                "dependency {dependency} of {secret} is declared after all"
+            );
+        }
+    }
+}
+
+/// `(name, depends_on)` pairs re-ordered to follow `order`.
+fn secrets_in_order(
+    names: &[String],
+    deps: &[Vec<String>],
+    order: &[String],
+) -> Vec<(String, Vec<String>)> {
+    order
+        .iter()
+        .map(|name| {
+            let index = names
+                .iter()
+                .position(|candidate| candidate == name)
+                .unwrap_or_else(|| panic!("order names an undeclared secret: {name}"));
+            (name.clone(), deps[index].clone())
+        })
+        .collect()
+}
+
+/// True iff the dependency graph contains a cycle (self-loops count), decided
+/// by an iterative three-colour DFS. Dependencies on undeclared names are
+/// ignored: `build` reports those before it looks for cycles.
+pub fn has_cycle(names: &[String], deps: &[Vec<String>]) -> bool {
+    let index_of: HashMap<&str, usize> = names
+        .iter()
+        .enumerate()
+        .map(|(index, name)| (name.as_str(), index))
+        .collect();
+
+    let adjacency: Vec<Vec<usize>> = names
+        .iter()
+        .enumerate()
+        .map(|(index, _)| {
+            let mut targets: Vec<usize> = deps
+                .get(index)
+                .map(|depends_on| {
+                    depends_on
+                        .iter()
+                        .filter_map(|dep| index_of.get(dep.as_str()).copied())
+                        .collect()
+                })
+                .unwrap_or_default();
+            targets.sort_unstable();
+            targets.dedup();
+            targets
+        })
+        .collect();
+
+    // 0 = unseen, 1 = on the current DFS stack, 2 = finished.
+    let mut colour = vec![0u8; adjacency.len()];
+    for start in 0..adjacency.len() {
+        if colour[start] != 0 {
+            continue;
+        }
+        colour[start] = 1;
+        let mut stack: Vec<(usize, usize)> = vec![(start, 0)];
+        loop {
+            let (node, next) = match stack.last() {
+                Some(&top) => top,
+                None => break,
+            };
+            if next < adjacency[node].len() {
+                let child = adjacency[node][next];
+                if let Some(top) = stack.last_mut() {
+                    top.1 += 1;
+                }
+                match colour[child] {
+                    0 => {
+                        colour[child] = 1;
+                        stack.push((child, 0));
+                    }
+                    // Back edge to a node still on the stack.
+                    1 => return true,
+                    _ => {}
+                }
+            } else {
+                colour[node] = 2;
+                stack.pop();
+            }
+        }
+    }
+    false
+}
+
+/// True iff `order` lists every declared secret exactly once and every
+/// dependency appears before its dependent.
+pub fn is_topological_order(names: &[String], deps: &[Vec<String>], order: &[String]) -> bool {
+    let mut seen: HashSet<&str> = HashSet::new();
+    for name in order {
+        if !seen.insert(name.as_str()) {
+            return false;
+        }
+    }
+    if seen.len() != names.len() || !names.iter().all(|name| seen.contains(name.as_str())) {
+        return false;
+    }
+
+    let position: HashMap<&str, usize> = order
+        .iter()
+        .enumerate()
+        .map(|(index, name)| (name.as_str(), index))
+        .collect();
+
+    names.iter().enumerate().all(|(index, name)| {
+        deps.get(index)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+            .iter()
+            .all(|dep| match (position.get(name.as_str()), position.get(dep.as_str())) {
+                (Some(&dependent), Some(&dependency)) => dependency < dependent,
+                // An undeclared dependency cannot be positioned; `build`
+                // rejects it before an order is ever produced.
+                _ => true,
+            })
+    })
+}
