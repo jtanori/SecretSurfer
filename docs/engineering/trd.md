@@ -21,8 +21,9 @@ src/
 ├── providers/
 │   ├── traits.rs        # SecretProvider, SecretValue, WriteResult, ProviderError
 │   ├── mod.rs           # create_provider factory + resolve_against_schema_dir
-│   ├── env_file.rs      # .env implementation (MVP)
-│   └── conformance.rs   # shared behavioral suite for all providers
+│   ├── env_file.rs      # .env implementation
+│   ├── github_actions.rs # GitHub Actions secrets (Phase 2)
+│   └── conformance.rs   # shared behavioral suite (write-only exemption — see §6A)
 ├── engine/
 │   └── checker.rs       # validate_stage → ValidationReport (format-independent)
 ├── stage/
@@ -53,7 +54,10 @@ Design rules:
   `is_error()` is true for everything except `SkippedDueToDependency`.
 - `SecretProvider` (async trait): `health_check`, `get`, `get_all`, `set`,
   `delete`, `exists`, `list_keys`, `set_many` (default: sequential set).
-  `list_keys` never returns values.
+  `list_keys` never returns values. `values_readable()` defaults to `true`;
+  write-only providers (GitHub Actions) return `false` — presence is still
+  enforced, format/pattern/length checks are skipped, and `pull` is
+  refused before any network call.
 
 ## 3. Validation Pipeline
 
@@ -111,6 +115,44 @@ else is false.
   revisit with a lockfile (`.secretweaver.lock`) in Phase 3 for concurrent
   writers.
 
+## 6A. GitHub Actions Provider Semantics
+
+- Token from the environment variable named by `token_env_var`
+  (default `GITHUB_TOKEN`) — never from the schema. Missing/empty →
+  actionable `ProviderError::Auth` (CI example included).
+- `repository: "owner/repo"` validated at construction; `SW_GITHUB_API_URL`
+  overrides the API base (GitHub Enterprise Server, e.g.
+  `https://ghe.example.com/api/v3`).
+- Values are **write-only** (sealed-box encryption, `crypto_box_seal`,
+  keypair fetched from the `public-key` endpoint per scope). `get`/`get_all`
+  return `****` placeholders with `write_only`/`masked` metadata;
+  `values_readable()` is `false`; the conformance suite is not wired up
+  (see `conformance.rs` docs) — wire-level tests use a mock HTTP server.
+- Scope resolution (ADR-0013): per-secret
+  `provider_options.github_actions.scope` ∈ {`repository`, `environment`}.
+  Default: `environment` when the stage provider sets `environment:`,
+  else `repository`. `scope: environment` without a stage-level
+  `environment:` fails fast with an actionable error (before any HTTP
+  call). `key_name` overrides the provider-facing name; `list_keys`
+  reverse-maps back to schema keys, and `diff` compares schema keys.
+  Duplicate effective names across secrets are a construction-time error.
+  Secret names must match `[A-Za-z_][A-Za-z0-9_]*` and must not start with
+  `GITHUB_` (validated at construction and on the wire).
+- `WriteResult`: 201 → `Created`, 204 → `Updated` (PUT).
+- `exists` → GET returns 200/404. `delete` → 204/404. `list_keys` merges
+  the scopes actually in use (repository + environment when mixed).
+- Error mapping (all actionable): 401 → `Auth` (token validity, CI
+  `env:` hint); 403 → `Auth` (permission remediation — fine-grained PAT
+  *Secrets (read and write)*, classic PAT `repo` scope, Actions
+  `permissions: secrets: write`; rate-limit message detected and called
+  out); 404 → `NotFound` (repository/environment spelling, hidden
+  resources, token visibility); 422 → `Validation` (secret-name rules).
+- `validate` on a github_actions stage makes HTTP calls (`list` endpoint)
+  and needs a working token; presence/dependency logic applies, value
+  checks are skipped. `push --dry-run` performs **no** provider calls and
+  needs no credentials; its plan prints effective scope and key name.
+  `pull` is refused up front with guidance.
+
 ## 7. Compatibility Policy
 
 - **Schema format version (`version: "1"`) is versioned independently of the
@@ -152,13 +194,16 @@ See [testing.md](testing.md). Unit tests live next to the code
 (`#[cfg(test)]`), CLI integration in `tests/cli/` (one binary per stage via
 `main.rs` shims), end-to-end in `tests/e2e/`, fixtures under `tests/fixtures/`.
 The provider conformance suite (`src/providers/conformance.rs`) is shared
+(write-only providers are exempt — see §6A)
 and must pass for every provider.
 
 ## 11. Known Limitations (honest list)
 
 - env_file: not atomic via rename (read-modify-write); locking is Phase 3.
-- Phase 1 providers: GitHub Actions/AWS/Vault/Vercel/Shell parse but are
-  rejected at runtime (Phase 2).
+- GitHub Actions: supported since Phase 2 (write-only; presence semantics
+  only). AWS/Vault/Vercel/Shell parse but are rejected at runtime.
+- GitHub Actions `validate` needs network + token; presence-only, values
+  are never read (they cannot be).
 - Stage inheritance is wired into `validate`, `list` and `diff` (base-first
   effective requirements; `required_when` stages expanded through the chain).
 - Scanner: heuristic only — flags patterns, proves nothing; advisory until

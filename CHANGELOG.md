@@ -27,10 +27,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   double-quoted blocks (raw newlines and `\n` escapes), quoted values with
   trailing comments. Conformance suite gained a special-characters round
   trip.
+- **GitHub Actions provider** (#9 (consumer) + #8, ADR-0014, FR-PRV-4,
+  FR-PRV-1): repository and environment secret scopes, client-side sealed-box
+  encryption (`crypto_box_seal` via libsodium), `exists()` probe, masked
+  write-only `get_all()`, `list_keys()` reverse-mapping `key_name` overrides,
+  and mixed-scope listing. `push --dry-run` prints the effective plan
+  (`scope · KEY`) without credentials. Token from `GITHUB_TOKEN` (or
+  `token_env_var`); `SW_GITHUB_API_URL` selects an enterprise endpoint.
+  Scope resolution: per-secret `provider_options.github_actions.scope`,
+  defaulting to the stage provider's `environment:` (repository otherwise);
+  `scope: environment` without a stage-level `environment:` fails fast.
+  `validate` on a github_actions stage needs a working token (presence
+  semantics; value checks skipped); `pull` is refused with guidance.
+  Wire-level tests run against a mock HTTP server that decrypts the
+  sealed box; errors for 401/403/404/422 carry remediation hints.
 
 ### Changed
 
-- FRD/TRD/schema-reference updated for the above; ADR-0012 and ADR-0013.
+- FRD/TRD/schema-reference updated for the above; ADR-0012, ADR-0013 and ADR-0014.
 
 ### Fixed
 

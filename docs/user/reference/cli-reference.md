@@ -74,7 +74,13 @@ secretweaver push --stage <STAGE> [--from <FILE>] [--dry-run]
 Pushes every secret from a dotenv file into the stage's provider.
 Default source: the stage's configured `env_file` path (schema-relative).
 Creates/updates keys, leaves others untouched. `--dry-run` prints what
-would be pushed and changes nothing. Prints `Done! N secrets pushed.`
+would be pushed and changes nothing; for `github_actions` stages the plan
+shows the effective scope and provider-facing key name (`scope · KEY`) and
+needs **no credentials** — construction of the provider is skipped entirely.
+Prints `Done! N secrets pushed.`
+
+For `github_actions` stages, authenticate via `GITHUB_TOKEN` (or the
+provider's `token_env_var`); see [providers](../reference/providers.md#github_actions-details).
 
 Exit 0 always on successful push (per design), 1 on error.
 
@@ -84,7 +90,9 @@ Exit 0 always on successful push (per design), 1 on error.
 secretweaver pull --stage <STAGE> [--output <FILE>]
 ```
 
-Writes the stage provider's secrets to a file. Default output:
+Writes the stage provider's secrets to a file. Not supported for
+write-only providers (`github_actions`) — refuses up front with guidance.
+Default output:
 `.env.<stage>` next to the schema. For `env_file` providers the default
 rewrites the provider's own file (idempotent, quoting normalized).
 

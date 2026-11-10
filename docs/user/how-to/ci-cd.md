@@ -40,7 +40,7 @@ jobs:
         run: secretweaver validate --stage production --ci --format github-actions
         env:
           # Provider credentials go here, e.g. GITHUB_TOKEN for the
-          # github_actions provider (Phase 2).
+          # github_actions provider.
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 ```
 
@@ -101,3 +101,29 @@ secretweaver validate --stage local --ci --format json
 - The schema is safe to commit: it contains metadata, not values.
 - `--ci` enables non-interactive behavior; it is also enabled automatically
   when the `CI` environment variable is set (e.g. on GitHub Actions).
+
+## GitHub Actions (pushing secrets)
+
+With the `github_actions` provider, `push` encrypts values client-side with
+the repository/environment public key and uploads them to GitHub — values
+never transit or persist unencrypted:
+
+```yaml
+permissions:
+  secrets: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - run: secretweaver push --stage production --ci
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+```
+
+`push --dry-run` prints the effective plan (`scope · KEY` per secret) without
+any credentials. Scope defaults to the stage provider's `environment` when
+set (repository otherwise) — see
+[providers](../reference/providers.md#github_actions-details). For GitHub
+Enterprise Server, set `SW_GITHUB_API_URL` (e.g.
+`https://ghe.example.com/api/v3`). `validate` on a github_actions stage
+needs a working token (it lists secret names; values are never read).

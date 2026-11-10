@@ -220,7 +220,7 @@ fn get_provider_for_stage(
         .first()
         .ok_or_else(|| anyhow::anyhow!("Stage '{}' has no providers configured", stage))?;
     let resolved = providers::resolve_against_schema_dir(schema_dir, provider_cfg);
-    providers::create_provider(&resolved).map_err(|e| anyhow::anyhow!("{}", e))
+    providers::create_provider(&resolved, &schema.secrets).map_err(|e| anyhow::anyhow!("{}", e))
 }
 
 // ─── init ────────────────────────────────────────────────────
@@ -490,7 +490,13 @@ fn format_issue(issue: &ValidationIssue) -> String {
 async fn cmd_push(config: &str, stage: &str, from: Option<String>, dry_run: bool) -> Result<i32> {
     let schema = load_schema(config)?;
     let schema_dir = schema_dir(config);
-    let provider = get_provider_for_stage(&schema, &schema_dir, stage)?;
+    // Dry-run never touches the provider — construct it lazily so a plan
+    // can be printed without credentials.
+    let provider = if dry_run {
+        None
+    } else {
+        Some(get_provider_for_stage(&schema, &schema_dir, stage)?)
+    };
 
     // `--from` is resolved against the caller's CWD; the schema's own
     // provider path is resolved against the schema directory.
@@ -526,6 +532,12 @@ async fn cmd_push(config: &str, stage: &str, from: Option<String>, dry_run: bool
         return Ok(0);
     }
 
+    let provider_label = schema
+        .stages
+        .get(stage)
+        .and_then(|s| s.providers.first())
+        .map(|c| c.type_name().to_string())
+        .unwrap_or_else(|| "provider".to_string());
     println!(
         "{} {} secrets to {} ({})...",
         if dry_run {
@@ -534,15 +546,52 @@ async fn cmd_push(config: &str, stage: &str, from: Option<String>, dry_run: bool
             "Pushing"
         },
         secrets.len(),
-        provider.name(),
+        provider_label,
         stage
     );
 
+    // For github_actions stages, compute the effective provider target
+    // (scope + key_name) for each secret to print a truthful dry-run plan.
+    let gha_target = |key: &str| -> Option<String> {
+        let stage_cfg = schema.stages.get(stage)?;
+        let def = schema.secrets.get(key);
+        match stage_cfg.providers.first() {
+            Some(ProviderConfig::GitHubActions { environment, .. }) => {
+                let opts = def.and_then(|d| d.provider_options.get("github_actions"));
+                let scope = match (opts.and_then(|o| o.scope.as_deref()), environment.as_deref()) {
+                    (Some("repository"), _) => "repository".to_string(),
+                    (Some("environment"), Some(env)) => format!("environment '{env}'"),
+                    (Some("environment"), None) => "environment (unconfigured — will fail)".to_string(),
+                    (_, Some(env)) => format!("environment '{env}'"),
+                    (_, None) => "repository".to_string(),
+                };
+                let key_name = opts
+                    .and_then(|o| o.key_name.clone())
+                    .unwrap_or_else(|| key.to_string());
+                Some(format!("{scope} · {key_name}"))
+            }
+            _ => None,
+        }
+    };
+
     for s in &secrets {
+        let plan = gha_target(&s.key);
         if dry_run {
-            println!("  {} {} [{}]", "→".cyan(), s.key, "dry run".dimmed());
+            match &plan {
+                Some(target) => println!(
+                    "  {} {} {} [{}]",
+                    "→".cyan(),
+                    s.key,
+                    format!("→ {target}").dimmed(),
+                    "dry run".dimmed()
+                ),
+                None => println!("  {} {} [{}]", "→".cyan(), s.key, "dry run".dimmed()),
+            }
             continue;
         }
+        let Some(provider) = provider.as_ref() else {
+            anyhow::bail!("internal error: provider not constructed for non-dry-run push");
+        };
         let result = provider
             .set(&s.key, &s.value)
             .await
@@ -552,7 +601,16 @@ async fn cmd_push(config: &str, stage: &str, from: Option<String>, dry_run: bool
             providers::traits::WriteResult::Updated => "updated".yellow(),
             providers::traits::WriteResult::Unchanged => "unchanged".dimmed(),
         };
-        println!("  {} {} [{}]", "✓".green(), s.key, tag);
+        match &plan {
+            Some(target) => println!(
+                "  {} {} {} [{}]",
+                "✓".green(),
+                s.key,
+                format!("→ {target}").dimmed(),
+                tag
+            ),
+            None => println!("  {} {} [{}]", "✓".green(), s.key, tag),
+        }
     }
 
     if !dry_run {
@@ -567,6 +625,14 @@ async fn cmd_pull(config: &str, stage: &str, output: Option<String>) -> Result<i
     let schema = load_schema(config)?;
     let schema_dir = schema_dir(config);
     let provider = get_provider_for_stage(&schema, &schema_dir, stage)?;
+    if !provider.values_readable() {
+        anyhow::bail!(
+            "pull is not supported for the '{}' provider: secret values are write-only and can \
+             never be read back. Seed local files from your team's `.env.<stage>` instead — e.g. \
+             `secretweaver push --from .env.{} --stage {}`.",
+            provider.name(), stage, stage
+        );
+    }
     let secrets = provider
         .get_all()
         .await

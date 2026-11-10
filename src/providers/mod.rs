@@ -1,20 +1,31 @@
 //! Provider abstraction and implementations.
 //!
-//! MVP ships the `.env` file provider. All other provider types parse in
-//! the schema (so `secretweaver check` can validate forward-looking files)
-//! but the factory rejects them at runtime until Phase 2 lands.
+//! Phase 2 ships the `.env` file provider and the GitHub Actions provider;
+//! the remaining provider types parse in the schema but the factory
+//! rejects them at runtime until their phase lands.
 
 pub mod conformance;
 pub mod env_file;
+pub mod github_actions;
 pub mod traits;
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use indexmap::IndexMap;
+
 use self::traits::{ProviderError, SecretProvider};
-use crate::schema::types::ProviderConfig;
+use crate::schema::types::{ProviderConfig, ProviderSecretOptions, SecretDefinition};
 
 /// Construct a provider from its schema configuration.
-pub fn create_provider(config: &ProviderConfig) -> Result<Box<dyn SecretProvider>, ProviderError> {
+///
+/// `secrets` carries the schema's secret definitions so providers that
+/// honor per-secret `provider_options` (e.g. `github_actions`) can resolve
+/// effective names and scopes; other providers ignore it.
+pub fn create_provider(
+    config: &ProviderConfig,
+    secrets: &IndexMap<String, SecretDefinition>,
+) -> Result<Box<dyn SecretProvider>, ProviderError> {
     match config {
         ProviderConfig::EnvFile {
             path,
@@ -23,6 +34,41 @@ pub fn create_provider(config: &ProviderConfig) -> Result<Box<dyn SecretProvider
             path.clone(),
             *create_if_missing,
         ))),
+        ProviderConfig::GitHubActions {
+            repository,
+            environment,
+            token_env_var,
+        } => {
+            let var = token_env_var.clone().unwrap_or_else(|| "GITHUB_TOKEN".to_string());
+            let token = std::env::var(&var).map_err(|_| {
+                ProviderError::Auth(format!(
+                    "environment variable '{var}' is not set. GitHub Actions secrets need a token: \
+                     in GitHub Actions, pass `env: GITHUB_TOKEN: ${{{{ secrets.GITHUB_TOKEN }}}}` and job-level \
+                     `permissions: secrets: write`; elsewhere, export a fine-grained PAT with \
+                     *Repository permissions → Secrets (read and write)* or a classic PAT with \
+                     `repo` scope as '{var}'."
+                ))
+            })?;
+            let options: HashMap<String, ProviderSecretOptions> = secrets
+                .iter()
+                .map(|(name, def)| {
+                    (
+                        name.clone(),
+                        def.provider_options
+                            .get("github_actions")
+                            .cloned()
+                            .unwrap_or_default(),
+                    )
+                })
+                .collect();
+            let provider = github_actions::GitHubActionsProvider::new(repository, environment.clone(), &token)?
+                .with_options(options)?;
+            let provider = match std::env::var("SW_GITHUB_API_URL") {
+                Ok(base) if !base.trim().is_empty() => provider.with_api_base(&base),
+                _ => provider,
+            };
+            Ok(Box::new(provider))
+        }
         other => Err(ProviderError::Unsupported(format!(
             "Provider '{}' is not available in this build. Planned for Phase 2 — see docs/engineering/roadmap.md",
             other.type_name()
@@ -122,13 +168,44 @@ mod tests {
     }
 
     #[test]
+    fn github_actions_requires_token_env_var() {
+        let cfg = ProviderConfig::GitHubActions {
+            repository: "octocat/hello-world".to_string(),
+            environment: None,
+            token_env_var: Some("SW_TEST_DEFINITELY_MISSING_TOKEN".to_string()),
+        };
+        match create_provider(&cfg, &IndexMap::new()) {
+            Err(e) => {
+                let msg = e.to_string();
+                assert!(msg.contains("SW_TEST_DEFINITELY_MISSING_TOKEN"), "{msg}");
+                assert!(msg.contains("secrets: write"), "{msg}");
+            }
+            Ok(_) => panic!("missing token must be an error"),
+        }
+    }
+
+    #[test]
+    fn github_actions_constructs_with_token() {
+        std::env::set_var("SW_TEST_GHA_TOKEN", "test-token-value");
+        let cfg = ProviderConfig::GitHubActions {
+            repository: "octocat/hello-world".to_string(),
+            environment: Some("production".to_string()),
+            token_env_var: Some("SW_TEST_GHA_TOKEN".to_string()),
+        };
+        let provider = create_provider(&cfg, &IndexMap::new()).expect("provider should construct");
+        assert_eq!(provider.name(), "github_actions");
+        assert!(!provider.values_readable());
+        std::env::remove_var("SW_TEST_GHA_TOKEN");
+    }
+
+    #[test]
     fn unsupported_providers_are_rejected() {
         let cfg = ProviderConfig::Shell {
             push_command: "echo push".to_string(),
             pull_command: "echo pull".to_string(),
             check_command: None,
         };
-        let result = create_provider(&cfg);
+        let result = create_provider(&cfg, &IndexMap::new());
         match result {
             Err(e) => assert!(matches!(e, ProviderError::Unsupported(_))),
             Ok(_) => panic!("shell provider should be unsupported in this build"),

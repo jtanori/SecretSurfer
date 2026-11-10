@@ -4,6 +4,13 @@
 //! behave identically no matter the backend. Call [`run_suite`] from each
 //! provider's `#[cfg(test)]` module.
 //!
+//! Write-only providers (GitHub Actions, `values_readable() == false`) do
+//! **not** implement this suite: `get` returns a masked placeholder by
+//! design, so value round-trip assertions cannot hold. They must instead
+//! prove presence semantics (`exists`, `list_keys`, `delete`) and
+//! encryption-on-the-wire with a mock HTTP layer — see
+//! `src/providers/github_actions.rs` tests.
+//!
 //! ```ignore
 //! #[tokio::test]
 //! async fn passes_conformance_suite() {
