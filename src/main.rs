@@ -387,7 +387,7 @@ async fn cmd_validate(
             }
         }
         OutputFormat::Human => {
-            let effective = effective_for(&schema, &stage);
+            let effective = effective_for(&schema, stage);
 
             println!(
                 "{}",
@@ -610,7 +610,7 @@ async fn cmd_list(config: &str, stage: &str, show_values: bool) -> Result<i32> {
     );
     println!("{}", "─".repeat(70));
 
-    let effective = effective_for(&schema, &stage);
+    let effective = effective_for(&schema, stage);
 
     for (name, def) in &schema.secrets {
         let is_relevant = effective.contains_key(name);
@@ -714,7 +714,7 @@ async fn cmd_diff(config: &str, stage: &str) -> Result<i32> {
     let mut missing = Vec::new();
     let mut extras = Vec::new();
 
-    let effective = effective_for(&schema, &stage);
+    let effective = effective_for(&schema, stage);
 
     for name in schema.secrets.keys() {
         if !effective.contains_key(name) {

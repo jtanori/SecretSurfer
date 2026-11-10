@@ -132,6 +132,23 @@ fn escape_double(s: &str) -> String {
     out
 }
 
+/// Find the closing quote in `s`. With `escape_aware` (double quotes), a
+/// backslash escapes the following character so an escaped quote does not
+/// terminate the value. Single-quoted values are literal.
+fn find_closing_quote(s: &str, quote: char, escape_aware: bool) -> Option<usize> {
+    let mut chars = s.char_indices();
+    while let Some((i, c)) = chars.next() {
+        if escape_aware && c == '\\' {
+            chars.next();
+            continue;
+        }
+        if c == quote {
+            return Some(i);
+        }
+    }
+    None
+}
+
 /// Does `raw_val` (the text after `KEY=`, trimmed) start with a quote?
 fn opening_quote_of(raw_val: &str) -> Option<char> {
     let first = raw_val.trim_start().chars().next()?;
@@ -186,11 +203,12 @@ fn parse_entries(content: &str) -> Vec<Entry> {
         let raw_val = body[eq + 1..].trim();
 
         if let Some(quote) = opening_quote_of(raw_val) {
+            let escape_aware = quote == '"';
             let mut buf = String::new();
             let mut rest = raw_val[1..].to_string();
             let mut j = i;
             loop {
-                match rest.find(quote) {
+                match find_closing_quote(&rest, quote, escape_aware) {
                     Some(pos) => {
                         buf.push_str(&rest[..pos]);
                         break;
