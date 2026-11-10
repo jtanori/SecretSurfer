@@ -55,7 +55,7 @@ See [the provider matrix](../reference/providers.md) and
 
 `.env` is the universal format your app already drinks. SecretWeaver writes
 its own quoting layer on top so values with spaces/hashes survive round-trips.
-Multi-line values are out of scope for the env_file provider.
+Multi-line values are supported: raw double-quoted blocks on disk and `\n` escapes round-trip losslessly (writes always emit the escaped form).
 
 ### Where does it store state?
 

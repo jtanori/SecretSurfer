@@ -117,11 +117,18 @@ fn field<'m>(mapping: &'m serde_yaml::Mapping, key: &str) -> Option<&'m serde_ya
     mapping.get(serde_yaml::Value::String(key.to_string()))
 }
 
-fn iter_entries(mapping: &serde_yaml::Mapping) -> Vec<(&str, &serde_yaml::Value)> {
-    mapping
-        .iter()
-        .filter_map(|(k, v)| k.as_str().map(|s| (s, v)))
-        .collect()
+fn iter_entries<'m>(
+    mapping: &'m serde_yaml::Mapping,
+    path: &str,
+) -> Result<Vec<(&'m str, &'m serde_yaml::Value)>> {
+    let mut out = Vec::with_capacity(mapping.len());
+    for (k, v) in mapping {
+        let key = k.as_str().ok_or_else(|| {
+            anyhow::anyhow!("{}: keys must be strings (got a non-string key)", path)
+        })?;
+        out.push((key, v));
+    }
+    Ok(out)
 }
 
 fn reject_unknown_fields(yaml_str: &str) -> Result<()> {
@@ -134,7 +141,7 @@ fn reject_unknown_fields(yaml_str: &str) -> Result<()> {
     }
 
     if let Some(stages) = field(root_map, "stages") {
-        for (stage_name, stage_cfg) in iter_entries(mapping_any(stages, "stages")?) {
+        for (stage_name, stage_cfg) in iter_entries(mapping_any(stages, "stages")?, "stages")? {
             let path = format!("stages.{}", stage_name);
             let sm = checked_mapping(stage_cfg, KNOWN_STAGE, &path)?;
             if let Some(providers) = field(sm, "providers") {
@@ -162,7 +169,7 @@ fn reject_unknown_fields(yaml_str: &str) -> Result<()> {
     }
 
     if let Some(secrets) = field(root_map, "secrets") {
-        for (secret_name, sdef) in iter_entries(mapping_any(secrets, "secrets")?) {
+        for (secret_name, sdef) in iter_entries(mapping_any(secrets, "secrets")?, "secrets")? {
             let path = format!("secrets.{}", secret_name);
             let sm = checked_mapping(sdef, KNOWN_SECRET, &path)?;
 
@@ -187,7 +194,7 @@ fn reject_unknown_fields(yaml_str: &str) -> Result<()> {
 
             if let Some(po) = field(sm, "provider_options") {
                 let popath = format!("{}.provider_options", path);
-                for (provider, opts) in iter_entries(mapping_any(po, &popath)?) {
+                for (provider, opts) in iter_entries(mapping_any(po, &popath)?, &popath)? {
                     if !KNOWN_PROVIDERS.contains(&provider) {
                         anyhow::bail!(
                             "{}: unknown provider '{}' (supported: {})",
@@ -198,7 +205,7 @@ fn reject_unknown_fields(yaml_str: &str) -> Result<()> {
                     }
                     let opath = format!("{}.{}", popath, provider);
                     let om = checked_mapping(opts, KNOWN_PROVIDER_OPTION, &opath)?;
-                    if let Some(scope) = field(om, "scope") {
+                    if let Some(scope) = field(om, "scope").filter(|v| !v.is_null()) {
                         let scope = scope
                             .as_str()
                             .ok_or_else(|| anyhow::anyhow!("{}.scope: expected a string", opath))?;
@@ -212,7 +219,7 @@ fn reject_unknown_fields(yaml_str: &str) -> Result<()> {
                             );
                         }
                     }
-                    if let Some(key_name) = field(om, "key_name") {
+                    if let Some(key_name) = field(om, "key_name").filter(|v| !v.is_null()) {
                         let key_name = key_name.as_str().ok_or_else(|| {
                             anyhow::anyhow!("{}.key_name: expected a string", opath)
                         })?;
@@ -226,7 +233,7 @@ fn reject_unknown_fields(yaml_str: &str) -> Result<()> {
     }
 
     if let Some(groups) = field(root_map, "groups") {
-        for (group_name, gdef) in iter_entries(mapping_any(groups, "groups")?) {
+        for (group_name, gdef) in iter_entries(mapping_any(groups, "groups")?, "groups")? {
             let path = format!("groups.{}", group_name);
             checked_mapping(gdef, KNOWN_GROUP, &path)?;
         }

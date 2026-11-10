@@ -32,6 +32,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - FRD/TRD/schema-reference updated for the above; ADR-0012 and ADR-0013.
 
+### Fixed
+
+- `.env` parser no longer panics on multi-byte UTF-8 lines (e.g. `# ────`
+  dividers) — `strip_export_prefix` slices only at char boundaries.
+- Empty values before an inline comment (`KEY= # placeholder`) read as `""`;
+  inline comments also split on tabs (`KEY=value\t# note`).
+- `iter_entries` in the unknown-key walker rejects non-string map keys
+  instead of silently skipping them; explicit `null` `scope`/`key_name` in
+  `provider_options` are treated as absent.
+- `info` prints `provider_options` deterministically (sorted); `validate`
+  human output shows `required_when`-gated secrets that have findings
+  (tagged `conditional`); `list` honors inherited per-stage `default`
+  values (child wins, else nearest parent); `info` shows effective
+  provider keys (`key=…`, `scope=…`).
+- Docs: Scenario D GitHub Actions example corrected (`environment` lives on
+  the stage provider, not in `provider_options`); stale `.env` limitations
+  updated (TRD §6, providers.md, cli-reference.md, faq.md).
+
 ## [0.1.0] - 2026-11-10
 
 Initial public release: Phase 1 (MVP) validated and CI-enforced.

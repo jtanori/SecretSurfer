@@ -88,3 +88,50 @@ fn diff_reports_missing_inherited_secret() {
         .success()
         .stdout(predicate::str::contains("BASE_ONLY"));
 }
+
+#[test]
+fn list_includes_inherited_requirements() {
+    let dir = TempDir::new().unwrap();
+    fs::write(dir.path().join("secretweaver.yaml"), SCHEMA).unwrap();
+    fs::write(dir.path().join(".env.staging"), "LEAF_ONLY=x\n").unwrap();
+
+    sw().arg("list")
+        .arg("--stage")
+        .arg("staging")
+        .arg("-c")
+        .arg(dir.path().join("secretweaver.yaml"))
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("BASE_ONLY"));
+}
+
+#[test]
+fn info_prints_effective_provider_options() {
+    let schema = r#"
+version: "1"
+project:
+  name: "test"
+stages:
+  local:
+    providers:
+      - type: github_actions
+        repository: "org/repo"
+secrets:
+  PROD_DATABASE_URL:
+    required: [local]
+    provider_options:
+      github_actions:
+        scope: environment
+        key_name: PROD_DB_URL
+"#;
+    let dir = TempDir::new().unwrap();
+    fs::write(dir.path().join("secretweaver.yaml"), schema).unwrap();
+
+    sw().arg("info")
+        .arg("-c")
+        .arg(dir.path().join("secretweaver.yaml"))
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("PROD_DB_URL"))
+        .stdout(predicate::str::contains("scope=environment"));
+}

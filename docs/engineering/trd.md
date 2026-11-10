@@ -95,11 +95,18 @@ else is false.
 
 - Lines `KEY=value`; `#` comments and blanks skipped; optional matching
   surrounding quotes.
-- Values containing whitespace, `#`, `=`, quotes, or empty get written
-  double-quoted with `\\` → `\\\\` and `"` → `\\"` escapes; reads unescape.
+- `export KEY=value` prefix honored on read and preserved on write.
+- Unquoted values cannot contain a `#` preceded by whitespace — it starts an
+  inline comment (`KEY= # note` reads as empty). A `#` not preceded by
+  whitespace (or at position 0) is part of the value.
+- Double-quoted values unescape `\`, `\"`, `\n`, `\t`, `\r` on read; writes
+  escape identically and always emit single-line entries. Raw multiline
+  double-quoted blocks on disk are read (Phase 2 hardening).
+- Values containing whitespace, `#`, `=`, quotes, or control characters are
+  written double-quoted with escapes; reads unescape (escape-aware
+  closing-quote scan).
 - Writers always emit `# Managed by SecretWeaver` header + entries; parents
-  created as needed; **single-line values only** (no multiline, no inline
-  comments — inline comment text is part of the value).
+  created as needed.
 - Read-modify-write per `set` — not atomic via rename; acceptable for MVP,
   revisit with a lockfile (`.secretweaver.lock`) in Phase 3 for concurrent
   writers.

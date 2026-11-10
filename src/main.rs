@@ -15,7 +15,7 @@ use secretweaver::providers;
 use secretweaver::providers::traits::SecretProvider;
 use secretweaver::schema::dependency::{DependencyGraph, ValidationIssue};
 use secretweaver::schema::parser;
-use secretweaver::schema::types::{ProviderConfig, SecretWeaverSchema};
+use secretweaver::schema::types::{ProviderConfig, SecretDefinition, SecretWeaverSchema};
 use secretweaver::stage::resolver::{self, SecretRequirement};
 
 // ─── CLI Definition ──────────────────────────────────────────
@@ -170,6 +170,18 @@ async fn run(cli: Cli) -> Result<i32> {
 /// — the provider lookup for the stage will surface the error.
 fn effective_for(schema: &SecretWeaverSchema, stage: &str) -> HashMap<String, SecretRequirement> {
     resolver::effective_requirements(schema, stage).unwrap_or_default()
+}
+
+/// Effective `default:` for a secret on `stage`: child-stage defaults win,
+/// then parents base-first. Returns None when no default applies anywhere
+/// in the chain.
+fn effective_default<'m>(def: &'m SecretDefinition, chain: &[String]) -> Option<&'m String> {
+    for chain_stage in chain.iter().rev() {
+        if let Some(value) = def.default.get(chain_stage) {
+            return Some(value);
+        }
+    }
+    None
 }
 
 /// The effective requirement (required/optional) of `def` for `stage`.
@@ -401,14 +413,14 @@ async fn cmd_validate(
                     .unwrap_or(false);
                 let is_optional =
                     requirement_for(&effective, name) == Some(&SecretRequirement::Optional);
-                if !is_required && !is_optional {
-                    continue;
-                }
 
                 let issue = report
                     .issues
                     .iter()
                     .find(|i| i.secret_name() == name.as_str());
+                if !is_required && !is_optional && issue.is_none() {
+                    continue;
+                }
                 match issue {
                     Some(i) if i.is_error() => {
                         println!("  {} {:<25} {}", "✗".red(), name, format_issue(i));
@@ -417,7 +429,13 @@ async fn cmd_validate(
                         println!("  {} {:<25} {}", "○".yellow(), name, format_issue(i));
                     }
                     None => {
-                        let tag = if is_required { "required" } else { "optional" };
+                        let tag = if is_required {
+                            "required"
+                        } else if is_optional {
+                            "optional"
+                        } else {
+                            "conditional"
+                        };
                         println!("  {} {:<25} present ({})", "✓".green(), name, tag);
                     }
                 }
@@ -611,6 +629,8 @@ async fn cmd_list(config: &str, stage: &str, show_values: bool) -> Result<i32> {
     println!("{}", "─".repeat(70));
 
     let effective = effective_for(&schema, stage);
+    let chain = resolver::resolve_inheritance(&schema, stage)
+        .unwrap_or_else(|_| vec![stage.to_string()]);
 
     for (name, def) in &schema.secrets {
         let is_relevant = effective.contains_key(name);
@@ -627,7 +647,7 @@ async fn cmd_list(config: &str, stage: &str, show_values: bool) -> Result<i32> {
                 val.clone()
             };
             ("✓ set".green().to_string(), shown)
-        } else if let Some(default) = def.default.get(stage) {
+        } else if let Some(default) = effective_default(def, &chain) {
             ("○ default".dimmed().to_string(), format!("({})", default))
         } else {
             ("○ unset".dimmed().to_string(), "—".to_string())
@@ -817,7 +837,9 @@ fn cmd_info(config: &str) -> Result<i32> {
             stages.join(", "),
             sens
         );
-        for (provider, opts) in &def.provider_options {
+        let mut provider_opts: Vec<_> = def.provider_options.iter().collect();
+        provider_opts.sort_by(|a, b| a.0.cmp(b.0));
+        for (provider, opts) in provider_opts {
             let mut subopts: Vec<String> = Vec::new();
             if let Some(key_name) = &opts.key_name {
                 subopts.push(format!("key={}", key_name));

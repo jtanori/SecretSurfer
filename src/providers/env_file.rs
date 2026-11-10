@@ -80,14 +80,35 @@ struct Entry {
 }
 
 /// Strip a leading `export ` (ASCII case-insensitive) from a trimmed line.
+///
+/// `body.get(..6)` instead of slicing: byte index 6 may fall inside a
+/// multi-byte UTF-8 character (e.g. `# ────` comment lines), and slicing at
+/// a non-char-boundary would panic at runtime.
 fn strip_export_prefix(body: &str) -> Option<&str> {
-    if body.len() > 6 && body[..6].eq_ignore_ascii_case("export") {
+    let head = body.get(..6)?;
+    if head.eq_ignore_ascii_case("export") {
         let rest = &body[6..];
         if rest.starts_with(char::is_whitespace) {
             return Some(rest.trim_start());
         }
     }
     None
+}
+
+/// Split an unquoted `KEY=...` right-hand side at the first `#` that is
+/// preceded by whitespace (ASCII). The comment part is dropped. `#` at the
+/// start or not preceded by whitespace is part of the value.
+///
+/// Operates on bytes (finds `#` anyway) and only slices at `#` positions,
+/// which are always char boundaries.
+fn split_inline_comment(raw_rhs: &str) -> &str {
+    let bytes = raw_rhs.as_bytes();
+    for (i, &b) in bytes.iter().enumerate() {
+        if b == b'#' && i > 0 && bytes[i - 1].is_ascii_whitespace() {
+            return &raw_rhs[..i];
+        }
+    }
+    raw_rhs
 }
 
 /// Unescape `\\`, `\"` and `\n` (plus \t and \r) inside a double-quoted
@@ -236,11 +257,10 @@ fn parse_entries(content: &str) -> Vec<Entry> {
             });
             i = j + 1;
         } else {
-            // Unquoted value: ` #` starts an inline comment.
-            let value = match raw_val.find(" #") {
-                Some(pos) => raw_val[..pos].trim_end().to_string(),
-                None => raw_val.to_string(),
-            };
+            // Unquoted value: a `#` preceded by whitespace starts an inline
+            // comment (empty values included: `KEY= # note` → value "").
+            let rhs = &body[eq + 1..];
+            let value = split_inline_comment(rhs).trim().to_string();
             entries.push(Entry {
                 key: key.to_string(),
                 value,
@@ -556,6 +576,39 @@ mod tests {
         let (_d, p) = setup("");
         p.set("EMPTY", "").await.unwrap();
         assert_eq!(p.get("EMPTY").await.unwrap().unwrap().value, "");
+    }
+
+    #[tokio::test]
+    async fn utf8_divider_comments_do_not_panic() {
+        // Review regression: `# ────` must not panic strip_export_prefix.
+        let (_d, p) = setup("# ────────────────\n# 日本語コメント\n# 🎉 done\nKEY=val\n");
+        assert_eq!(p.get("KEY").await.unwrap().unwrap().value, "val");
+    }
+
+    #[tokio::test]
+    async fn empty_value_with_inline_comment_reads_empty() {
+        let (_d, p) = setup("KEY= # set me\nPLAIN=x\n");
+        assert_eq!(p.get("KEY").await.unwrap().unwrap().value, "");
+    }
+
+    #[tokio::test]
+    async fn tab_before_inline_comment_is_stripped() {
+        let (_d, p) = setup("KEY=value\t# tab comment\nBARE=a#b\n");
+        assert_eq!(p.get("KEY").await.unwrap().unwrap().value, "value");
+        assert_eq!(p.get("BARE").await.unwrap().unwrap().value, "a#b");
+    }
+
+    #[tokio::test]
+    async fn exportlike_key_is_not_an_export() {
+        let (_d, p) = setup("exportsauce=x\nexport REAL=y\n");
+        assert_eq!(p.get("exportsauce").await.unwrap().unwrap().value, "x");
+        assert_eq!(p.get("REAL").await.unwrap().unwrap().value, "y");
+    }
+
+    #[tokio::test]
+    async fn whitespace_only_after_equals_is_empty() {
+        let (_d, p) = setup("KEY=   \n");
+        assert_eq!(p.get("KEY").await.unwrap().unwrap().value, "");
     }
 
     #[tokio::test]

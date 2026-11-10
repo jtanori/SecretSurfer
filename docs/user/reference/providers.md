@@ -50,8 +50,9 @@ Behavior:
   written double-quoted with `\\` and `\"` escapes; other values are written
   bare. Parent directories are created as needed.
 - **Round-tripping**: double-quoted values are unescaped on read.
-- **Known limitations**: inline comments after values are not stripped;
-  multi-line values are unsupported.
+- **Supported constructs**: `export KEY=value` round-trips; unquoted inline
+  ` #` comments are stripped; multiline values via raw double-quoted blocks
+  or `\n` escapes round-trip losslessly.
 
 Every provider must pass the shared conformance suite in
 `src/providers/conformance.rs` (health check, set/get/update, exists,
