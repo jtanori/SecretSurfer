@@ -144,7 +144,7 @@ Tutorial: [`docs/user/tutorials/getting-started.md`](docs/user/tutorials/getting
 │   ├── main.rs              # CLI entry point (clap), command handlers
 │   ├── lib.rs               # library root (usable as a crate)
 │   ├── schema/              # types, parser/self-validation, dependency graph
-│   ├── providers/           # SecretProvider trait, .env + GitHub Actions providers, conformance suite
+│   ├── providers/           # SecretProvider trait, .env provider, conformance suite
 │   ├── engine/              # validation engine (formats, patterns, enums, lengths)
 │   ├── stage/               # stage inheritance resolution (Phase 2)
 │   └── security/            # heuristic security scanner (Phase 3)
@@ -174,10 +174,9 @@ Tutorial: [`docs/user/tutorials/getting-started.md`](docs/user/tutorials/getting
 
 - **Phase 1 — MVP (this repo)** — schema, `.env` provider, validation,
   dependency graph, CI mode, `init|check|validate|push|pull|list|generate|diff|info`.
-- **Phase 2 — Environments** — GitHub Actions provider (repository and
-  environment scopes — shipped), AWS Secrets Manager, Vault and Vercel
-  providers, stage inheritance (`inherits_from` — shipped), richer `diff`,
-  `.env` quoting hardening (shipped).
+- **Phase 2 — Environments** — GitHub Actions, AWS Secrets Manager, Vault and
+  Vercel providers, stage inheritance (`inherits_from` — resolver already
+  implemented in `src/stage/`), richer `diff`, `.env` quoting hardening.
 - **Phase 3 — Security** — rotation tracking, policy enforcement, pre-commit
   hooks, audit log (`.secretweaver/`), optional AI assistant, and the
   heuristic scanner in `src/security/` wired into `validate --strict`.

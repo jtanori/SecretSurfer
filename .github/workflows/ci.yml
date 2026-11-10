@@ -292,26 +292,24 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-      # Registry only: `cargo fetch` never writes to target/.
+      # Registry only: `cargo generate-lockfile` never writes to target/.
       - name: Restore cargo cache (registry only)
         uses: Swatinem/rust-cache@v2
         with:
           shared-key: debug
           cache-targets: "false"
           save-if: "false"
-      - name: Sync Cargo.lock, commit if it changed
+      - name: Generate and commit Cargo.lock if absent
         run: |
-          # `cargo fetch` performs a *minimal* lockfile update: it keeps
-          # existing pins wherever they still satisfy Cargo.toml.
-          cargo fetch
-          if [ ! -f Cargo.lock ] || ! git diff --quiet Cargo.lock; then
+          if [ ! -f Cargo.lock ]; then
+            cargo generate-lockfile
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git add Cargo.lock
-            git commit -m "chore: update Cargo.lock (auto)"
+            git commit -m "chore: commit Cargo.lock (auto-generated)"
             git push
           else
-            echo "Cargo.lock up to date"
+            echo "Cargo.lock already committed"
           fi
 
   # Auto-commits cargo fmt output on arena/* branches (GITHUB_TOKEN pushes

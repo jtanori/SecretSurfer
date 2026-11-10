@@ -169,8 +169,9 @@ is intentionally no "allow unknown" escape hatch.
 STAGING_DB_URL }`), not stage-scoped and not free-form. The schema key stays
 stable (dependencies, `.env` files, defaults); only the provider-facing name
 and placement change. `secretweaver info` prints the effective overrides.
-The GitHub Actions provider (#8, ADR-0017) consumes these — parse/validate/
-`info` plumbing shipped first, the provider lands with ADR-0017.
+The GitHub Actions provider consumes these when it lands (#8); the plumbing
+(`SecretDefinition::options_for` / `provider_key_name`) and validation ship
+now.
 
 ## ADR-0014 — CI caching via Swatinem/rust-cache, one writer per shared key
 **Status**: accepted · **Phase**: 2 · **Date**: 2026-11-10 · **Issue**: #26
@@ -272,44 +273,3 @@ record to `ignore` or removing the dependency. The `audit` job joins
 `build-and-test` in the required-check list (`scripts/branch-protection.json`);
 it needs network access to fetch the advisory database, so a fetch failure is
 re-run, not excused.
-
-## ADR-0017 — GitHub Actions provider: write-only values, scope resolution, wiring
-
-**Status**: accepted · **Date**: 2026-11-10 · relates: ADR-0013, FR-PRV-4, FR-PRV-6, #8
-
-Decided in the #8 implementation:
-
-1. **Values are write-only.** GitHub never returns secret plaintext over
-   the API. `get`/`get_all` return `****` placeholders;
-   `SecretProvider::values_readable()` (default `true`) returns `false` for
-   this provider. The validation engine skips format/pattern/length checks
-   on write-only providers (presence/dependencies still enforced); `pull`
-   refuses up front with guidance; the shared conformance suite is not
-   wired up — wire-level tests use a mock HTTP server (`wiremock`) that
-   decrypts the captured sealed box with the generated keypair.
-2. **Scope resolution.** Per-secret `provider_options.github_actions.scope`;
-   default is `environment` when the stage provider sets `environment:`,
-   else `repository`. `scope: environment` without a stage-level
-   `environment:` fails fast (before any HTTP call). `list_keys`/`diff`
-   reverse-map provider-facing names back to schema keys; mixed-scope
-   stages query both endpoints and merge. Duplicate effective
-   `key_name`s across secrets are a provider-construction error.
-3. **Token from the environment, never the schema.** `token_env_var`
-   (default `GITHUB_TOKEN`). The automatic `GITHUB_TOKEN` cannot manage
-   Actions secrets (no `secrets` job permission exists) — in Actions use a
-   fine-grained PAT (*Repository permissions → Secrets (read and write)*)
-   or classic PAT (`repo` scope) stored as a repository secret and exposed
-   via `env:`.
-4. **`SW_GITHUB_API_URL`** overrides the API base (GitHub Enterprise
-   Server); default `https://api.github.com`.
-5. **`push --dry-run` constructs no provider** — plans print effective
-   `scope · key_name` and never need credentials.
-6. **Secret names** must match `[A-Za-z_][A-Za-z0-9_]*`, no case-insensitive
-   `GITHUB_` prefix — validated at provider construction and surfaced in
-   422 hints.
-7. Encryption is NaCl `crypto_box_seal` via libsodium
-   (`sodiumoxide`); HTTP via `reqwest` (rustls). No system OpenSSL needed.
-8. **Environment endpoints have no `/actions` segment**: repository secrets
-   live at `/repos/{}/actions/secrets`, environment secrets at
-   `/repos/{}/environments/{name}/secrets`. List endpoints paginate via
-   RFC 5988 `Link` headers (`per_page=100`, followed to exhaustion).

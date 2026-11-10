@@ -60,14 +60,6 @@ pub trait SecretProvider: Send + Sync {
     /// Human-readable provider name (used in output and reports).
     fn name(&self) -> &str;
 
-    /// Whether secret **values** can be read back. Write-only providers
-    /// (GitHub Actions) return `false`: `get`/`get_all` yield masked
-    /// placeholders, and value-dependent validation (format/pattern/length)
-    /// is skipped — presence is still enforced.
-    fn values_readable(&self) -> bool {
-        true
-    }
-
     /// Check the provider is reachable and usable.
     async fn health_check(&self) -> Result<(), ProviderError>;
 

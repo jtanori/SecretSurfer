@@ -41,9 +41,6 @@ pub async fn validate_stage(
         .map_err(|e| anyhow::anyhow!("{}", e))?;
     let present: HashMap<String, String> =
         all_secrets.into_iter().map(|s| (s.key, s.value)).collect();
-    // Write-only providers (GitHub Actions) report presence with masked
-    // placeholder values — never run format/pattern/length checks on them.
-    let values_readable = provider.values_readable();
 
     let dep_graph = DependencyGraph::build(schema).map_err(|e| anyhow::anyhow!("{}", e))?;
 
@@ -55,9 +52,6 @@ pub async fn validate_stage(
             Some(v) => v,
             None => continue,
         };
-        if !values_readable {
-            continue;
-        }
 
         if let Some(issue) = check_format(name, value, &def.format) {
             issues.push(issue);

@@ -36,7 +36,7 @@ Supported providers in this build:
 | `type`           | Status        | Notes                          |
 |------------------|---------------|--------------------------------|
 | `env_file`       | ✅ implemented | `path`, `create_if_missing` (default `true`) |
-| `github_actions` | ✅ implemented | `repository`, `environment` (optional), `token_env_var` (default `GITHUB_TOKEN`); write-only |
+| `github_actions` | parsed, rejected at runtime | Phase 2 |
 | `aws_secrets_manager` | parsed, rejected at runtime | Phase 2 |
 | `hashicorp_vault` | parsed, rejected at runtime | Phase 2 |
 | `vercel`         | parsed, rejected at runtime | Phase 2 |
@@ -120,12 +120,11 @@ secrets:
 `provider_options` is keyed by **provider type** (e.g. `github_actions`),
 not by stage; each entry accepts only `scope` and `key_name` (anything else
 is a parse error — see [Schema strictness](#schema-strictness)). For
-`github_actions`, `scope` must be `repository` or `environment`; when unset,
-the secret lands in `environment` if the stage provider sets one, else in
-`repository`. The schema key stays stable for your `.env` files and
-dependents; the provider uses `key_name` (e.g. `STAGING_DB_URL`) when
-talking to the backend — `push --dry-run` and `info` show the effective
-target, and `list_keys`/`diff` map provider names back to schema keys.
+`github_actions`, `scope` must be `repository` or `environment`. The schema
+key stays stable for your `.env` files and dependents; the provider uses
+`key_name` (e.g. `STAGING_DB_URL`) when talking to the backend. The GitHub
+Actions provider (issue #8) honors these; `info` prints the effective
+overrides today.
 
 ## Formats
 

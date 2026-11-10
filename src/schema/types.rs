@@ -240,7 +240,7 @@ pub struct GroupDefinition {
     pub secrets: Vec<String>,
 }
 
-#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct ProviderSecretOptions {
     #[serde(default)]
     pub scope: Option<String>,
