@@ -54,7 +54,8 @@ proptest! {
         prop_assert_eq!(
             issues.len(),
             m.names.len() - present.len(),
-            "one presence issue per absent secret, got {issues:?}"
+            "one presence issue per absent secret, got {:?}",
+            issues
         );
 
         for (index, name) in m.names.iter().enumerate() {
@@ -71,7 +72,7 @@ proptest! {
                     );
                 }
                 ExpectedIssue::Missing => {
-                    prop_assert_eq!(reported.len(), 1, "expected one issue for {name}");
+                    prop_assert_eq!(reported.len(), 1, "expected one issue for {}", name);
                     prop_assert!(
                         matches!(reported[0], ValidationIssue::Missing { .. }),
                         "expected Missing for {name}, got {:?}",
@@ -83,7 +84,7 @@ proptest! {
                     );
                 }
                 ExpectedIssue::Skipped(absent_dep) => {
-                    prop_assert_eq!(reported.len(), 1, "expected one issue for {name}");
+                    prop_assert_eq!(reported.len(), 1, "expected one issue for {}", name);
                     match reported[0] {
                         ValidationIssue::SkippedDueToDependency {
                             missing_dep, stage, ..
@@ -185,7 +186,7 @@ proptest! {
                 "unexpected conditional issue: {conditional:?}"
             );
         } else {
-            prop_assert_eq!(conditional.len(), 1, "conditional issues: {conditional:?}");
+            prop_assert_eq!(conditional.len(), 1, "conditional issues: {:?}", conditional);
         }
 
         // FLAG is required and has no dependencies: absent means `Missing`.

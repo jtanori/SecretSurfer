@@ -73,11 +73,24 @@ jobs:
 
       # The committed corpus is fixture-derived, so it must not drift from
       # tests/fixtures or from the edge cases the seeding script writes.
+      # `git status --porcelain` rather than `git diff --quiet`: the latter
+      # says nothing about untracked files, and a newly added fixture would
+      # otherwise produce a seed that no diff can see.
       - name: Verify the seed corpus is up to date
         run: |
           bash scripts/fuzz_seed.sh
-          if [ -n "$(git status --porcelain -- fuzz/corpus)" ]; then
-            git status --porcelain -- fuzz/corpus
+          stale="$(git status --porcelain -- fuzz/corpus)"
+          if [ -n "$stale" ]; then
+            echo "$stale"
+            echo
+            echo "Checksums and sizes of what the script just wrote:"
+            find fuzz/corpus -type f | LC_ALL=C sort \
+              | xargs sha256sum
+            echo
+            echo "Generator/tool versions (the corpus must not depend on these):"
+            bash --version | head -1
+            awk -W version 2>&1 | head -1 || awk --version 2>&1 | head -1 || true
+            locale
             echo "::error title=fuzz-corpus::fuzz/corpus is stale - run scripts/fuzz_seed.sh and commit the result"
             exit 1
           fi

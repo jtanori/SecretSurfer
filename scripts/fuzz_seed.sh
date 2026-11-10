@@ -132,17 +132,24 @@ printf 'version: "1"\nproject:\n\tname: "tabbed"\nstages:\n  local:\n    provide
 # honest (it must never reach the YAML parser).
 printf '\xff\xfe\x80\x81\x00\x41' > "$PARSER_CORPUS/edge_invalid_utf8.bin"
 
-# Deterministic binary noise. Park–Miller LCG in awk: no rand()/srand(), so
-# the bytes are identical on every platform (the corpus must not churn).
+# Deterministic binary noise: a Park–Miller LCG, with each byte emitted by the
+# shell's own printf as an octal escape.
+#
+# Deliberately *not* awk. `printf "%c", n` means "the byte n" in mawk but "the
+# digits of n" in gawk, and mawk's answer also depends on the locale — so an
+# awk version of this made the committed corpus depend on which awk the machine
+# had, and CI (gawk) disagreed with a mawk workstation. Bash arithmetic is
+# exactly 64-bit signed on every platform, and 48271 * 2147483646 never
+# overflows it.
 write_noise() { # write_noise <path> <length> <seed>
-  awk -v len="$2" -v seed="$3" 'BEGIN {
-    state = seed % 2147483647
-    if (state <= 0) { state += 2147483646 }
-    for (i = 0; i < len; i++) {
-      state = (state * 48271) % 2147483647
-      printf "%c", (state % 255) + 1
-    }
-  }' > "$1"
+  local path="$1" length="$2" state=$(( $3 % 2147483647 )) i byte escapes=""
+  if [ "$state" -le 0 ]; then state=$(( state + 2147483646 )); fi
+  for ((i = 0; i < length; i++)); do
+    state=$(( (state * 48271) % 2147483647 ))
+    byte=$(( (state % 255) + 1 ))
+    escapes+="$(printf '\\%03o' "$byte")"
+  done
+  printf '%b' "$escapes" > "$path"
 }
 
 write_noise "$PARSER_CORPUS/edge_binary_noise.bin" 64 1

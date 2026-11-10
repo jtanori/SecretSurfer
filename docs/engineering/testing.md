@@ -176,11 +176,19 @@ cargo +nightly fuzz run parse_schema fuzz/artifacts/parse_schema/crash-<…>   #
 from `src/main.rs` so it cannot drift), plus hand-written edge cases — empty
 input, document markers, anchors/aliases/merge keys, alias expansion (the
 "billion laughs" shape), 60 levels of nesting, tabs and flow style, invalid
-UTF-8, deterministic binary noise. `fuzz/corpus/graph_model/` holds byte seeds
-of increasing length for the `arbitrary` driver. `scripts/fuzz_seed.sh`
-regenerates all of it deterministically, and CI fails if the committed corpus
-drifts from what the script produces. This deviates from the `cargo fuzz init`
-template, which gitignores `corpus/` — the corpus is reviewed like code here.
+ UTF-8, deterministic binary noise. `fuzz/corpus/graph_model/` holds byte seeds
+ of increasing length for the `arbitrary` driver. `scripts/fuzz_seed.sh`
+ regenerates all of it, and CI fails if the committed corpus drifts from what
+ the script produces. This deviates from the `cargo fuzz init` template, which
+ gitignores `corpus/` — the corpus is reviewed like code here.
+
+ "Regenerates" has to mean *byte-identically on any machine*, or that CI gate
+ fails for reasons nobody changed. The script therefore generates bytes with a
+ Park–Miller LCG in pure bash arithmetic, emitted through the shell's own
+ `printf` octal escapes. Do not reach for `awk` here: `printf "%c", n` means
+ "the byte `n`" in mawk but "the decimal digits of `n`" in gawk, and mawk's
+ answer additionally depends on the locale — so an awk-based generator produced
+ a corpus that differed between a mawk workstation and CI.
 
 `scripts/fuzz.sh` runs against a scratch **copy** of the corpus, so the
 committed seeds stay clean; interesting inputs it discovers are left in the

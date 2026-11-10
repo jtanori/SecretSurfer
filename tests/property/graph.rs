@@ -85,7 +85,8 @@ proptest! {
             prop_assert_eq!(
                 &re_sorted,
                 &order,
-                "re-declaring secrets in topological order moved them:\n{reordered}"
+                "re-declaring secrets in topological order moved them:\n{}",
+                reordered
             );
         }
     }
