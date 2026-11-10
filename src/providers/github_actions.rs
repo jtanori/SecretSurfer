@@ -662,7 +662,7 @@ mod tests {
             .await
             .unwrap_or_default()
             .into_iter()
-            .filter(|r| r.method.to_string() == "PUT")
+            .filter(|r| r.method == "PUT")
             .collect()
     }
 
