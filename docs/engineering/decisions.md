@@ -135,3 +135,40 @@ development.md / distribution.md). From v0.2.0, release-plz routes release
 commits through a merged PR, so this marker is only needed for manual
 releases. The v0.1.0 tripwire failure is accepted as the expected signal, not
 a defect; history is not rewritten (the tag points at that commit).
+
+## ADR-0012 — Unknown schema keys are a hard parse error
+**Status**: accepted · **Date**: 2026-11-10
+
+Earlier, serde silently ignored unknown keys in `secretweaver.yaml`
+(forward-compat habit, but hostile to typos: `requied:` would parse and do
+nothing, leaving a required secret unenforced in CI).
+
+**Decision**: reject unknown keys at every level, before serde sees the
+document, via a YAML tree walk in `parse_schema` (`reject_unknown_fields`).
+serde's own `deny_unknown_fields` was rejected as the mechanism because it
+is not supported on the internally-tagged `ProviderConfig` enum
+(`tag = "type"`) and would produce two divergent enforcement paths.
+
+Covered levels: document root, `project`, `stages` (key set), per-provider
+configuration (fields valid for that provider `type`), secret definitions,
+`required_when[]`, `generate`, `provider_options` (provider name + `scope`
+(`repository`/`environment` for `github_actions`) and `key_name` non-empty),
+`groups`.
+
+**Consequences**: typo'd or stale keys fail `secretweaver check` with a
+precise path (`secrets.DATABASE_URL: unknown field 'requied'`). Schemas using
+future-format keys error on old binaries — acceptable pre-1.0; the
+`version` field remains the format-evolution signal. Known keys only; there
+is intentionally no "allow unknown" escape hatch.
+
+## ADR-0013 — `provider_options` keyed by provider type
+**Status**: accepted · **Date**: 2026-11-10 · relates: FR-PRV-6
+
+`secrets.<NAME>.provider_options` is a map of **provider type** →
+`{ scope?, key_name? }` (e.g. `github_actions: { scope: environment, key_name:
+STAGING_DB_URL }`), not stage-scoped and not free-form. The schema key stays
+stable (dependencies, `.env` files, defaults); only the provider-facing name
+and placement change. `secretweaver info` prints the effective overrides.
+The GitHub Actions provider consumes these when it lands (#8); the plumbing
+(`SecretDefinition::options_for` / `provider_key_name`) and validation ship
+now.

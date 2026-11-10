@@ -16,6 +16,7 @@ use secretweaver::providers::traits::SecretProvider;
 use secretweaver::schema::dependency::{DependencyGraph, ValidationIssue};
 use secretweaver::schema::parser;
 use secretweaver::schema::types::{ProviderConfig, SecretWeaverSchema};
+use secretweaver::stage::resolver::{self, SecretRequirement};
 
 // ─── CLI Definition ──────────────────────────────────────────
 
@@ -163,6 +164,21 @@ async fn run(cli: Cli) -> Result<i32> {
 }
 
 // ─── Helpers ─────────────────────────────────────────────────
+
+/// Effective requirements for a stage, including inherited stages
+/// (`inherits_from`, resolved base-first). Unknown stages yield an empty map
+/// — the provider lookup for the stage will surface the error.
+fn effective_for(schema: &SecretWeaverSchema, stage: &str) -> HashMap<String, SecretRequirement> {
+    resolver::effective_requirements(schema, stage).unwrap_or_default()
+}
+
+/// The effective requirement (required/optional) of `def` for `stage`.
+fn requirement_for<'a>(
+    effective: &'a HashMap<String, SecretRequirement>,
+    name: &str,
+) -> Option<&'a SecretRequirement> {
+    effective.get(name)
+}
 
 fn config_path(path: &str) -> &Path {
     Path::new(path)
@@ -371,6 +387,8 @@ async fn cmd_validate(
             }
         }
         OutputFormat::Human => {
+            let effective = effective_for(&schema, &stage);
+
             println!(
                 "{}",
                 format!("Validation Report: {}", stage).bold().underline()
@@ -378,8 +396,10 @@ async fn cmd_validate(
             println!();
 
             for (name, def) in &schema.secrets {
-                let is_required = def.required.iter().any(|s| s.as_str() == stage);
-                let is_optional = def.optional.iter().any(|s| s.as_str() == stage);
+                let is_required = requirement_for(&effective, name)
+                    .map(|r| r.is_required())
+                    .unwrap_or(false);
+                let is_optional = requirement_for(&effective, name) == Some(&SecretRequirement::Optional);
                 if !is_required && !is_optional {
                     continue;
                 }
@@ -589,9 +609,10 @@ async fn cmd_list(config: &str, stage: &str, show_values: bool) -> Result<i32> {
     );
     println!("{}", "─".repeat(70));
 
+    let effective = effective_for(&schema, &stage);
+
     for (name, def) in &schema.secrets {
-        let is_relevant = def.required.iter().any(|s| s.as_str() == stage)
-            || def.optional.iter().any(|s| s.as_str() == stage);
+        let is_relevant = effective.contains_key(name);
         if !is_relevant {
             continue;
         }
@@ -692,17 +713,21 @@ async fn cmd_diff(config: &str, stage: &str) -> Result<i32> {
     let mut missing = Vec::new();
     let mut extras = Vec::new();
 
+    let effective = effective_for(&schema, &stage);
+
     for (name, def) in &schema.secrets {
-        let relevant = def.required.iter().any(|s| s.as_str() == stage)
-            || def.optional.iter().any(|s| s.as_str() == stage);
-        if relevant && !keys.contains(name) {
-            let tag = if def.required.iter().any(|s| s.as_str() == stage) {
-                "required"
-            } else {
-                "optional"
-            };
-            missing.push(format!("  + {} [MISSING ({})]", name, tag));
+        if !effective.contains_key(name) {
+            continue;
         }
+        if keys.contains(name) {
+            continue;
+        }
+        let tag = if effective.get(name).map(|r| r.is_required()).unwrap_or(false) {
+            "required"
+        } else {
+            "optional"
+        };
+        missing.push(format!("  + {} [MISSING ({})]", name, tag));
     }
 
     for key in &keys {
@@ -787,6 +812,18 @@ fn cmd_info(config: &str) -> Result<i32> {
             stages.join(", "),
             sens
         );
+        for (provider, opts) in &def.provider_options {
+            let mut subopts: Vec<String> = Vec::new();
+            if let Some(key_name) = &opts.key_name {
+                subopts.push(format!("key={}", key_name));
+            }
+            if let Some(scope) = &opts.scope {
+                subopts.push(format!("scope={}", scope));
+            }
+            if !subopts.is_empty() {
+                println!("      {} provider_options: {}", "↳".dimmed(), format!("{}({})", provider, subopts.join(", ")).dimmed());
+            }
+        }
         required_count += def.required.len();
         optional_count += def.optional.len();
         if def.sensitive {

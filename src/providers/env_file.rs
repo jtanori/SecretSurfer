@@ -5,12 +5,18 @@
 //! file level (write-through to the target path) and always re-quote values
 //! that could be misparsed.
 //!
-//! Known limitations (acceptable for the MVP, documented for users):
+//! Supported constructs (Phase 2 hardening):
 //!
-//! - inline comments after values are not stripped (`KEY=value # note`
-//!   reads the value as `value # note`),
-//! - multi-line values are not supported.
-
+//! - `export KEY=value` lines — the `export ` prefix is preserved on
+//!   round-trip writes,
+//! - unquoted ` #` starts an inline comment (`KEY=value # note` reads
+//!   `value`; a `#` not preceded by whitespace is part of the value),
+//! - multiline values via double-quoted blocks containing escaped newlines
+//!   (`\n`) or raw newlines inside quotes (read; writes always emit the
+//!   escaped form),
+//! - quoted values keep an optional trailing `# comment` line tail,
+//!   which is ignored.
+//!
 use async_trait::async_trait;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -35,7 +41,7 @@ impl EnvFileProvider {
         &self.path
     }
 
-    async fn read_entries(&self) -> Result<Vec<(String, String)>, ProviderError> {
+    async fn read_entries(&self) -> Result<Vec<Entry>, ProviderError> {
         if !self.path.exists() {
             if self.create_if_missing {
                 return Ok(Vec::new());
@@ -47,27 +53,10 @@ impl EnvFileProvider {
         }
 
         let content = fs::read_to_string(&self.path).await?;
-        let mut entries = Vec::new();
-
-        for line in content.lines() {
-            let trimmed = line.trim();
-            if trimmed.is_empty() || trimmed.starts_with('#') {
-                continue;
-            }
-            if let Some(eq) = trimmed.find('=') {
-                let key = trimmed[..eq].trim().to_string();
-                if key.is_empty() {
-                    continue;
-                }
-                let raw_val = trimmed[eq + 1..].trim();
-                let value = unquote(raw_val).into_owned();
-                entries.push((key, value));
-            }
-        }
-        Ok(entries)
+        Ok(parse_entries(&content))
     }
 
-    async fn write_entries(&self, entries: &[(String, String)]) -> Result<(), ProviderError> {
+    async fn write_entries(&self, entries: &[Entry]) -> Result<(), ProviderError> {
         if let Some(parent) = self.path.parent() {
             if !parent.as_os_str().is_empty() {
                 fs::create_dir_all(parent).await?;
@@ -75,8 +64,8 @@ impl EnvFileProvider {
         }
 
         let mut content = String::from("# Managed by SecretWeaver\n\n");
-        for (k, v) in entries {
-            content.push_str(&format_line(k, v));
+        for entry in entries {
+            content.push_str(&format_line(&entry.key, &entry.value, entry.exported));
             content.push('\n');
         }
         fs::write(&self.path, content).await?;
@@ -84,61 +73,185 @@ impl EnvFileProvider {
     }
 }
 
-/// Strip one layer of matching surrounding quotes, if present.
-///
-/// Double-quoted values are additionally unescaped (`\"` → `"`, `\\` → `\`),
-/// mirroring [`format_line`]. Single-quoted values are literal.
-fn unquote(raw: &str) -> std::borrow::Cow<'_, str> {
-    use std::borrow::Cow;
+struct Entry {
+    key: String,
+    value: String,
+    exported: bool,
+}
 
-    if raw.len() >= 2 {
-        let first = raw.as_bytes()[0] as char;
-        let last = raw.as_bytes()[raw.len() - 1] as char;
 
-        if first == '"' && last == '"' {
-            let inner = &raw[1..raw.len() - 1];
-            if inner.contains('\\') {
-                let mut out = String::with_capacity(inner.len());
-                let mut chars = inner.chars();
-                while let Some(c) = chars.next() {
-                    if c == '\\' {
-                        match chars.next() {
-                            Some('"') => out.push('"'),
-                            Some('\\') => out.push('\\'),
-                            Some(other) => {
-                                out.push('\\');
-                                out.push(other);
-                            }
-                            None => out.push('\\'),
-                        }
-                    } else {
-                        out.push(c);
-                    }
-                }
-                return Cow::Owned(out);
-            }
-            return Cow::Borrowed(inner);
-        }
-
-        if first == '\'' && last == '\'' {
-            return Cow::Borrowed(&raw[1..raw.len() - 1]);
+/// Strip a leading `export ` (ASCII case-insensitive) from a trimmed line.
+fn strip_export_prefix(body: &str) -> Option<&str> {
+    if body.len() > 6 && body[..6].eq_ignore_ascii_case("export") {
+        let rest = &body[6..];
+        if rest.starts_with(char::is_whitespace) {
+            return Some(rest.trim_start());
         }
     }
-    Cow::Borrowed(raw)
+    None
+}
+
+/// Unescape `\\`, `\"` and `\n` (plus \t and \r) inside a double-quoted
+/// dotenv value. Unknown escapes keep their backslash.
+fn unescape_double(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('\\') => out.push('\\'),
+            Some('"') => out.push('"'),
+            Some('n') => out.push('\n'),
+            Some('t') => out.push('\t'),
+            Some('r') => out.push('\r'),
+            Some(other) => {
+                out.push('\\');
+                out.push(other);
+            }
+            None => out.push('\\'),
+        }
+    }
+    out
+}
+
+/// Escape a value for a single-line double-quoted dotenv entry.
+fn escape_double(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 8);
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\t' => out.push_str("\\t"),
+            '\r' => out.push_str("\\r"),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// Does `raw_val` (the text after `KEY=`, trimmed) start with a quote?
+fn opening_quote_of(raw_val: &str) -> Option<char> {
+    let first = raw_val.trim_start().chars().next()?;
+    if first == '"' || first == '\'' {
+        Some(first)
+    } else {
+        None
+    }
+}
+
+/// Parse dotenv content into ordered entries.
+///
+/// Recognized constructs: `KEY=value`, `export KEY=value`, `# comments`,
+/// single/double-quoted values (spanning multiple lines, raw), inline
+/// ` # comment` after unquoted values, and `\n`-escapes inside double
+/// quotes. An unterminated quote consumes the rest of the input as the
+/// value (best effort).
+fn parse_entries(content: &str) -> Vec<Entry> {
+    let raw: Vec<&str> = content.lines().collect();
+    let mut entries = Vec::new();
+    let mut i = 0;
+
+    while i < raw.len() {
+        let mut body = raw[i].trim();
+
+        let exported = match strip_export_prefix(body) {
+            Some(rest) => {
+                body = rest;
+                true
+            }
+            None => false,
+        };
+
+        if body.is_empty() || body.starts_with('#') {
+            i += 1;
+            continue;
+        }
+
+        let eq = match body.find('=') {
+            Some(p) => p,
+            None => {
+                i += 1;
+                continue;
+            }
+        };
+
+        let key = body[..eq].trim();
+        if key.is_empty() {
+            i += 1;
+            continue;
+        }
+        let raw_val = body[eq + 1..].trim();
+
+        if let Some(quote) = opening_quote_of(raw_val) {
+            let mut buf = String::new();
+            let mut rest = raw_val[1..].to_string();
+            let mut j = i;
+            loop {
+                match rest.find(quote) {
+                    Some(pos) => {
+                        buf.push_str(&rest[..pos]);
+                        break;
+                    }
+                    None => {
+                        buf.push_str(&rest);
+                        j += 1;
+                        if j >= raw.len() {
+                            break;
+                        }
+                        buf.push('\n');
+                        rest = raw[j].to_string();
+                    }
+                }
+            }
+            let value = if quote == '"' {
+                unescape_double(&buf)
+            } else {
+                buf
+            };
+            entries.push(Entry {
+                key: key.to_string(),
+                value,
+                exported,
+            });
+            i = j + 1;
+        } else {
+            // Unquoted value: ` #` starts an inline comment.
+            let value = match raw_val.find(" #") {
+                Some(pos) => raw_val[..pos].trim_end().to_string(),
+                None => raw_val.to_string(),
+            };
+            entries.push(Entry {
+                key: key.to_string(),
+                value,
+                exported,
+            });
+            i += 1;
+        }
+    }
+
+    entries
 }
 
 /// Quote a value when it could be misparsed by a naive dotenv reader.
-fn format_line(key: &str, value: &str) -> String {
+fn format_line(key: &str, value: &str, exported: bool) -> String {
     let needs_quotes = value.is_empty()
-        || value
-            .chars()
-            .any(|c| c.is_whitespace() || matches!(c, '#' | '=' | '"' | '\''));
+        || value.chars().any(|c| {
+            c.is_whitespace() || matches!(c, '#' | '=' | '"' | '\'') || (c as u32) < 0x20
+        });
 
-    if needs_quotes {
-        let escaped = value.replace('\\', "\\\\").replace('"', "\\\"");
-        format!("{}=\"{}\"", key, escaped)
+    let line = if needs_quotes {
+        format!("{}=\"{}\"", key, escape_double(value))
     } else {
         format!("{}={}", key, value)
+    };
+    if exported {
+        format!("export {}", line)
+    } else {
+        line
     }
 }
 
@@ -163,10 +276,10 @@ impl SecretProvider for EnvFileProvider {
         let entries = self.read_entries().await?;
         Ok(entries
             .into_iter()
-            .find(|(k, _)| k.as_str() == key)
-            .map(|(k, v)| SecretValue {
-                key: k,
-                value: v,
+            .find(|e| e.key.as_str() == key)
+            .map(|e| SecretValue {
+                key: e.key,
+                value: e.value,
                 metadata: HashMap::new(),
             }))
     }
@@ -175,9 +288,9 @@ impl SecretProvider for EnvFileProvider {
         let entries = self.read_entries().await?;
         Ok(entries
             .into_iter()
-            .map(|(k, v)| SecretValue {
-                key: k,
-                value: v,
+            .map(|e| SecretValue {
+                key: e.key,
+                value: e.value,
                 metadata: HashMap::new(),
             })
             .collect())
@@ -188,15 +301,19 @@ impl SecretProvider for EnvFileProvider {
         let mut found = false;
 
         for entry in &mut entries {
-            if entry.0 == key {
-                entry.1 = value.to_string();
+            if entry.key == key {
+                entry.value = value.to_string();
                 found = true;
                 break;
             }
         }
 
         if !found {
-            entries.push((key.to_string(), value.to_string()));
+            entries.push(Entry {
+                key: key.to_string(),
+                value: value.to_string(),
+                exported: false,
+            });
         }
 
         self.write_entries(&entries).await?;
@@ -210,7 +327,7 @@ impl SecretProvider for EnvFileProvider {
     async fn delete(&self, key: &str) -> Result<DeleteResult, ProviderError> {
         let mut entries = self.read_entries().await?;
         let before = entries.len();
-        entries.retain(|(k, _)| k.as_str() != key);
+        entries.retain(|e| e.key.as_str() != key);
 
         if entries.len() < before {
             self.write_entries(&entries).await?;
@@ -222,12 +339,12 @@ impl SecretProvider for EnvFileProvider {
 
     async fn exists(&self, key: &str) -> Result<bool, ProviderError> {
         let entries = self.read_entries().await?;
-        Ok(entries.iter().any(|(k, _)| k.as_str() == key))
+        Ok(entries.iter().any(|e| e.key.as_str() == key))
     }
 
     async fn list_keys(&self) -> Result<Vec<String>, ProviderError> {
         let entries = self.read_entries().await?;
-        Ok(entries.into_iter().map(|(k, _)| k).collect())
+        Ok(entries.into_iter().map(|e| e.key).collect())
     }
 }
 
@@ -347,6 +464,64 @@ mod tests {
         let p = EnvFileProvider::new(path.to_str().unwrap().to_string(), true);
         p.set("KEY", "val").await.unwrap();
         assert!(path.exists());
+    }
+
+    #[tokio::test]
+    async fn export_prefix_is_read_and_preserved() {
+        let (_d, p) = setup("export KEY=val\nPLAIN=other\n");
+        assert_eq!(p.get("KEY").await.unwrap().unwrap().value, "val");
+        // Round-trip: update an unrelated key, the export prefix survives.
+        p.set("PLAIN", "changed").await.unwrap();
+        let raw = std::fs::read_to_string(p.path()).unwrap();
+        assert!(raw.contains("export KEY=val"), "lost export prefix:\n{}", raw);
+    }
+
+    #[tokio::test]
+    async fn export_with_single_quotes() {
+        let (_d, p) = setup("export TOKEN='abc123'\n");
+        assert_eq!(p.get("TOKEN").await.unwrap().unwrap().value, "abc123");
+        p.set("NEWKEY", "x").await.unwrap();
+        let raw = std::fs::read_to_string(p.path()).unwrap();
+        assert!(raw.contains("export TOKEN=abc123"));
+    }
+
+    #[tokio::test]
+    async fn inline_comment_after_unquoted_value() {
+        let (_d, p) = setup("KEY=value # a comment\nBARE=plain#notcomment\n");
+        assert_eq!(p.get("KEY").await.unwrap().unwrap().value, "value");
+        assert_eq!(p.get("BARE").await.unwrap().unwrap().value, "plain#notcomment");
+    }
+
+    #[tokio::test]
+    async fn quoted_value_with_trailing_comment() {
+        let (_d, p) = setup("KEY=\"a # not a comment\" # real comment\n");
+        assert_eq!(p.get("KEY").await.unwrap().unwrap().value, "a # not a comment");
+    }
+
+    #[tokio::test]
+    async fn multiline_double_quoted_block() {
+        let (_d, p) = setup("MULTILINE=\"line one\nline two\"\nNEXT=after\n");
+        assert_eq!(
+            p.get("MULTILINE").await.unwrap().unwrap().value,
+            "line one\nline two"
+        );
+        assert_eq!(p.get("NEXT").await.unwrap().unwrap().value, "after");
+    }
+
+    #[tokio::test]
+    async fn escaped_newline_in_double_quotes_roundtrips() {
+        let (_d, p) = setup("");
+        p.set("MULTI", "first\nsecond").await.unwrap();
+        let raw = std::fs::read_to_string(p.path()).unwrap();
+        assert!(raw.contains("\\n"), "expected escaped newline, got:\n{}", raw);
+        assert_eq!(p.get("MULTI").await.unwrap().unwrap().value, "first\nsecond");
+    }
+
+    #[tokio::test]
+    async fn empty_values_roundtrip() {
+        let (_d, p) = setup("");
+        p.set("EMPTY", "").await.unwrap();
+        assert_eq!(p.get("EMPTY").await.unwrap().unwrap().value, "");
     }
 
     #[tokio::test]

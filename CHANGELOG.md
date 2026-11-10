@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Schema strictness** (#24, ADR-0012): unknown keys anywhere in
+  `secretweaver.yaml` are a hard parse error with a precise path
+  (`secrets.DATABASE_URL: unknown field 'requied'`). Covers root, `project`,
+  `stages`, per-provider config, `required_when`, `generate`,
+  `provider_options`, `groups`.
+- **`provider_options`** (#9, ADR-0013, FR-PRV-6): `scope` (`repository` /
+  `environment` for `github_actions`) and `key_name` overrides per secret,
+  keyed by provider type; validated at parse; `info` prints effective
+  overrides; `SecretDefinition::options_for` / `provider_key_name` helpers.
+- **Stage inheritance wired into the CLI** (#10, FR-SCH-6): `validate`,
+  `list` and `diff` resolve `inherits_from` chains base-first; dependency
+  evaluation and `required_when` expand through the chain. Integration tests
+  cover a 2-level chain.
+- **`.env` provider hardening** (#17, FR-PRV-8, FR-PRV-2): `export KEY=value`
+  read+round-trip, unquoted inline ` #` comments, multiline values via
+  double-quoted blocks (raw newlines and `\n` escapes), quoted values with
+  trailing comments. Conformance suite gained a special-characters round
+  trip.
+
+### Changed
+
+- FRD/TRD/schema-reference updated for the above; ADR-0012 and ADR-0013.
+
 ## [0.1.0] - 2026-11-10
 
 Initial public release: Phase 1 (MVP) validated and CI-enforced.
