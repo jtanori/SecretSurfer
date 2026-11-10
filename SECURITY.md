@@ -78,6 +78,8 @@ The two files must agree. `scripts/check_audit_exceptions.py` (run by the
 - a record is malformed (bad ID, missing owner/rationale, unknown action);
 - a record is **expired** — exceptions are renewed, never permanent (max 180
   days, with a warning 30 days before they lapse);
+- a record is dated in the future, or its window exceeds 180 days measured
+  from today as well as from `added` (a backdated `added` cannot buy time);
 - the registry and `.cargo/audit.toml` drift apart in either direction;
 - a required `.cargo/audit.toml` field is missing (`[output].quiet`,
   `[database].stale` have no default in cargo-audit, so a table that omits

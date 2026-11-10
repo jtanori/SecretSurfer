@@ -16,10 +16,6 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  # Pinned so `cargo audit` results are reproducible. The name starts with
-  # `CARGO_`, which rust-cache hashes into its cache key — bumping the version
-  # therefore invalidates the cached cargo-audit binary on its own.
-  CARGO_AUDIT_VERSION: "0.22.2"
 
 # ── Caching ───────────────────────────────────────────────────────────────
 # Every job that invokes cargo restores a cache through Swatinem/rust-cache.
@@ -183,6 +179,13 @@ jobs:
 
   audit:
     runs-on: ubuntu-latest
+    env:
+      # Pinned so results are reproducible. Job-scoped on purpose: rust-cache
+      # hashes every CARGO_* variable into its key, so a workflow-level pin
+      # would invalidate the build/clippy/msrv/release caches whenever the
+      # audit tool is bumped. Here it only rotates the `audit` cache, which is
+      # exactly the one holding the compiled cargo-audit binary.
+      CARGO_AUDIT_VERSION: "0.22.2"
     steps:
       - uses: actions/checkout@v7
       # Restores $CARGO_HOME/bin (the cargo-audit binary compiled by a previous
@@ -207,7 +210,8 @@ jobs:
           cargo install cargo-audit --locked --quiet --version "${CARGO_AUDIT_VERSION}"
 
       # Issue #29: an exception is only valid while its record is well formed,
-      # unexpired, and mirrored into .cargo/audit.toml.
+      # dated in the past, unexpired (<= 180 days), and mirrored into
+      # .cargo/audit.toml.
       - name: Audit exceptions are well formed and unexpired
         run: python3 scripts/check_audit_exceptions.py
 

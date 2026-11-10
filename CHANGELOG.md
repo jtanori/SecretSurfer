@@ -53,9 +53,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   now default to `contents: read`.
 - `audit` is a required status check next to `build-and-test`
   (`scripts/branch-protection.json`), and `cargo audit` is pinned to
-  `CARGO_AUDIT_VERSION` 0.22.2 so results are reproducible. The single live
-  informational advisory (RUSTSEC-2024-0449, `unsafe-libyaml` unmaintained via
-  `serde_yaml`) is acknowledged, not suppressed: no advisory is ignored today.
+  `CARGO_AUDIT_VERSION` 0.22.2 (declared on the `audit` job, not the workflow,
+  so bumping it rotates only that job's cache) for reproducible results. The
+  single live informational advisory (RUSTSEC-2024-0449, `unsafe-libyaml`
+  unmaintained via `serde_yaml`) is acknowledged, not suppressed: no advisory
+  is ignored today.
 
 ### Fixed
 

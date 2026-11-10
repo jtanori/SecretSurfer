@@ -199,7 +199,10 @@ so they cannot overwrite a good `target/` snapshot with an empty one
 `clippy`, `check-<toolchain>`, `release`, `audit` each own their key).
 
 **Consequences**: warm runs skip dependency compilation entirely; the `audit`
-job reuses the compiled `cargo-audit` binary. Two properties are relied on and
+job reuses the compiled `cargo-audit` binary — pinned through a job-scoped
+`CARGO_AUDIT_VERSION`, because rust-cache hashes every `CARGO_*` variable into
+its key and a workflow-level pin would invalidate the other jobs' caches on
+every audit-tool bump. Two properties are relied on and
 documented: GitHub scopes caches to the writing branch (a PR cannot read or
 poison another PR's cache, and no PR cache is visible to `main`), and the
 lockfile/toolchain hashes in the key prevent cross-dependency-set restores.
@@ -254,8 +257,9 @@ CI failure.
   (`[advisories].ignore`).
 
 `scripts/check_audit_exceptions.py` (same script locally and in the `audit`
-job) fails on malformed records, expired records, and any drift between the two
-files; it warns 30 days before expiry, when a suppression has no tracking link,
+job) fails on malformed records, expired records, records dated in the future,
+windows longer than 180 days measured from today as well as from `added`, and
+any drift between the two files; it warns 30 days before expiry, when a suppression has no tracking link,
 and when a record's crate is no longer in `Cargo.lock`. Exceptions are capped
 at 180 days: an exception is renewed with a fresh justification, not granted
 once.

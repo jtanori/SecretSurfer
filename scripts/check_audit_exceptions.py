@@ -200,12 +200,28 @@ def main() -> int:
         status = "ok"
 
         if added and expires:
+            if added > today:
+                status = "invalid"
+                error(
+                    f"{ident}: `added` ({added}) is in the future — a record is dated when it is "
+                    f"approved, and backdating it is how a suppression outlives its review",
+                    errors,
+                )
             if expires <= added:
                 error(f"{ident}: `expires` ({expires}) must be after `added` ({added})", errors)
             elif (expires - added).days > MAX_DURATION_DAYS:
                 error(
                     f"{ident}: `expires` is more than {MAX_DURATION_DAYS} days after `added` "
                     f"({(expires - added).days} days) — exceptions are renewed, not granted forever",
+                    errors,
+                )
+            # Belt and braces: the window is capped from `added` *and* from
+            # today, so a future-dated `added` cannot buy extra time.
+            if (expires - today).days > MAX_DURATION_DAYS:
+                error(
+                    f"{ident}: `expires` ({expires}) is more than {MAX_DURATION_DAYS} days from "
+                    f"today ({(expires - today).days} days) — the clock starts when the record is "
+                    f"approved, not when it was written",
                     errors,
                 )
             if expires < today:

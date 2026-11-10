@@ -21,8 +21,9 @@
 #              renewing or retiring it                         required
 #   rationale  why the advisory does not (yet) block this build, including the
 #              concrete path to removal; ≥ 60 characters      required
-#   added      YYYY-MM-DD                                      required
-#   expires    YYYY-MM-DD, after `added`, at most 180 days out  required
+#   added      YYYY-MM-DD, never in the future                  required
+#   expires    YYYY-MM-DD, after `added`; at most 180 days from
+#              `added` *and* from today                         required
 #   tracking   issue/PR/ADR URL for the removal work; required when
 #              action = "ignore", recommended otherwise
 #
@@ -32,7 +33,9 @@
 #   2. Open a tracking issue for the removal work and put its URL in
 #      `tracking` (required when `action = "ignore"`, recommended otherwise).
 #      A suppression without removal work tracked is just deferred risk.
-#   3. Add the record with `expires` at most 180 days out. CI fails the day
+#   3. Add the record with `expires` at most 180 days out — measured both from
+#      `added` and from today, so a backdated record cannot buy extra time.
+#      CI fails the day
 #      after it lapses, and warns 30 days before, so renewal is a deliberate
 #      act (re-justify, or remove the record and fix the dependency).
 #   4. If `action = "ignore"`, add the ID to `.cargo/audit.toml` in the same

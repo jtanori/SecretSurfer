@@ -293,11 +293,14 @@ Policy and editor setup: [CONTRIBUTING.md](../../CONTRIBUTING.md#code-style-and-
 
 ### Dependency audit
 
-`audit` restores a pinned `cargo-audit` binary (`CARGO_AUDIT_VERSION` in the
-workflow — pinned so results are reproducible and so the cached binary is
-keyed by version), verifies every exception record in
+`audit` restores a pinned `cargo-audit` binary (`CARGO_AUDIT_VERSION`, declared
+on the job rather than the workflow: rust-cache hashes every `CARGO_*` variable
+into its key, so a workflow-level pin would invalidate the build, clippy, MSRV
+and release caches every time the audit tool is bumped), verifies every
+exception record in
 [`security/audit-exceptions.toml`](../../security/audit-exceptions.toml) is
-well formed, unexpired and mirrored into `.cargo/audit.toml`, then runs
+well formed, dated in the past, unexpired and mirrored into
+`.cargo/audit.toml`, then runs
 `cargo audit`. Vulnerabilities fail; informational advisories warn. Policy:
 [SECURITY.md](../../SECURITY.md#dependency-advisories-cargo-audit) (ADR-0016).
 
