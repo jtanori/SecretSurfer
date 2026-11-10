@@ -2,10 +2,16 @@ name: Fuzz
 
 # Advisory schema fuzzing (issue #53). This is deliberately NOT a required
 # check — only `build-and-test` gates a merge (see CONTRIBUTING.md). What *is*
-# enforced here is that the fuzz targets still compile and that the committed
-# corpus still matches the fixtures: a target that does not build is a
-# regression, whereas a crash found by a long run is a finding to triage
-# (annotated, summarized, and uploaded as an artifact).
+# enforced here is that the harness works: the targets compile, the requested
+# target exists, and the committed corpus still matches the fixtures. Those are
+# regressions, so they fail the job.
+#
+# A crash found by a run is different — that is a *finding* to triage, not a
+# broken build, so it is annotated, summarized and uploaded as an artifact
+# without blocking. The step tells the two apart by whether libFuzzer wrote an
+# artifact: a non-zero exit with nothing in fuzz/artifacts means the harness
+# itself failed. That distinction is load-bearing — `continue-on-error` would
+# otherwise let a run that never fuzzed anything report success.
 
 on:
   # Weekly short run.
@@ -98,6 +104,21 @@ jobs:
       - name: Build fuzz targets
         run: cargo +nightly fuzz build
 
+      # Validated here rather than inside the advisory step, so a typo in the
+      # dispatch input fails the job instead of being quietly tolerated.
+      - name: Check the requested target exists
+        env:
+          FUZZ_TARGET: ${{ github.event.inputs.target }}
+        run: |
+          if [ -z "$FUZZ_TARGET" ]; then
+            echo "No target requested; fuzzing every target in fuzz/fuzz_targets"
+            ls -1 fuzz/fuzz_targets
+          elif [ ! -f "fuzz/fuzz_targets/${FUZZ_TARGET}.rs" ]; then
+            echo "::error title=fuzz-target::no such fuzz target: ${FUZZ_TARGET}"
+            ls -1 fuzz/fuzz_targets
+            exit 1
+          fi
+
       - name: Run fuzz targets
         id: run
         continue-on-error: true
@@ -111,17 +132,33 @@ jobs:
             schedule)          BUDGET=300 ;;
             *)                 BUDGET=60 ;; # push / pull_request smoke run
           esac
-          echo "Budget: ${BUDGET}s per target (${FUZZ_TARGET:-all targets})"
-          # Word-split on purpose: `$1` of fuzz.sh is the target and `$2` the
-          # budget, and `${VAR:+...}` drops the word entirely when VAR is
-          # empty - which would slide the budget into the target position.
-          args=()
-          if [ -n "$FUZZ_TARGET" ]; then args+=("$FUZZ_TARGET"); fi
-          args+=("$BUDGET")
-          bash scripts/fuzz.sh "${args[@]}" 2>&1 | tee /tmp/fuzz.log
+          # The budget goes in through FUZZ_SECONDS, not as `$2`: fuzz.sh takes
+          # the target as `$1` and the seconds as `$2`, and there is no way to
+          # pass `$2` while leaving `$1` unset. Passing "$BUDGET" alone made the
+          # script read it as a target name and abort with "no such fuzz target:
+          # 60" - which the advisory step then reported as a passing job.
+          export FUZZ_SECONDS="$BUDGET"
+          echo "Budget: ${FUZZ_SECONDS}s per target (${FUZZ_TARGET:-all targets})"
+          if [ -n "$FUZZ_TARGET" ]; then
+            bash scripts/fuzz.sh "$FUZZ_TARGET" 2>&1 | tee /tmp/fuzz.log
+          else
+            bash scripts/fuzz.sh 2>&1 | tee /tmp/fuzz.log
+          fi
           CODE=${PIPESTATUS[0]}
           if [ "$CODE" -ne 0 ]; then
             bash scripts/ci_annotate.sh /tmp/fuzz.log cargo-fuzz error
+            # A real libFuzzer finding (crash, timeout, OOM) always writes to
+            # fuzz/artifacts/<target>/ - cargo-fuzz sets -artifact_prefix for
+            # us. A non-zero exit with *no* artifact means the harness itself
+            # broke: a wrong target name, a missing nightly, a build failure.
+            # That must not be waved through as "advisory", or a job that never
+            # fuzzed anything at all looks exactly like a clean run - which is
+            # what happened when the budget was passed as fuzz.sh's `$1`.
+            if [ -z "$(find fuzz/artifacts -type f 2>/dev/null)" ]; then
+              echo "::error title=fuzz-harness::fuzz.sh exited ${CODE} without producing an artifact - the harness failed, this is not a fuzzing finding"
+              exit 1
+            fi
+            echo "::warning title=fuzz-finding::fuzz.sh exited ${CODE}; crash artifacts uploaded for triage"
           fi
           exit "$CODE"
 
