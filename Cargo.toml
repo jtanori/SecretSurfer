@@ -65,3 +65,5 @@ tempfile = "3"
 assert_cmd = "2"
 predicates = "3"
 wiremock = "0.6"
+# Property-based tests (issue #27); review dependency and MSRV impact before widening.
+proptest = "~1.6"

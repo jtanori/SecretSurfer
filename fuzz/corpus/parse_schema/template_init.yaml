@@ -1,0 +1,51 @@
+version: "1"
+
+project:
+  name: "my-project"
+  description: "Managed by SecretWeaver"
+
+stages:
+  local:
+    description: "Local development"
+    providers:
+      - type: env_file
+        path: ".env.local"
+
+  staging:
+    description: "Staging environment"
+    providers:
+      - type: env_file
+        path: ".env.staging"
+
+  production:
+    description: "Production environment"
+    providers:
+      - type: env_file
+        path: ".env.production"
+
+secrets:
+  DATABASE_URL:
+    description: "Database connection string"
+    required: [local, staging, production]
+    format: url
+    sensitive: true
+
+  API_SECRET_KEY:
+    description: "API signing key"
+    required: [local, staging, production]
+    min_length: 32
+    sensitive: true
+    generate:
+      type: random
+      length: 64
+
+  LOG_LEVEL:
+    description: "Application log level"
+    required: [local, staging, production]
+    format: enum
+    enum_values: [debug, info, warn, error]
+    default:
+      local: debug
+      staging: info
+      production: warn
+    sensitive: false

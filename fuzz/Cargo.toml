@@ -1,0 +1,42 @@
+[package]
+name = "secretweaver-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+
+# Structured fuzzing: `fuzz_targets/graph_model.rs` derives `Arbitrary` for a
+# dependency-graph model instead of hoping that random bytes form valid YAML.
+arbitrary = { version = "1", features = ["derive"] }
+
+# The `parse_schema` target re-serializes what it parsed and compares the two
+# through serde_json (whose maps are sorted, so the comparison is stable).
+serde_json = "1"
+serde_yaml = "0.9"
+
+[dependencies.secretweaver]
+path = ".."
+
+# Independent workspace: cargo-fuzz builds with a nightly toolchain and
+# sanitizers, which must never leak into the root `cargo build`/`cargo test`.
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "parse_schema"
+path = "fuzz_targets/parse_schema.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "graph_model"
+path = "fuzz_targets/graph_model.rs"
+test = false
+doc = false
+bench = false

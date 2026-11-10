@@ -65,6 +65,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   owner, rationale, added/expires, tracking), the machine-readable
   `.cargo/audit.toml`, and `scripts/check_audit_exceptions.py`, which fails on
   malformed or expired records and on drift between the two files.
+- Property-based tests (`tests/property`, proptest — #27): the dependency
+  graph, the requirement evaluator and the `.env` provider are now checked
+  against independent oracles. A cyclic graph is never reported as acyclic (or
+  vice versa), a topological order respects every edge and is a fixpoint,
+  `read(write(x)) == x` for generated keys and values, dependency skips stay
+  warnings (FR-VAL-6), and unsupported condition shapes fail safe. Failures
+  shrink automatically and replay from committed `proptest-regressions/` files.
+- Schema fuzzing (`fuzz/`, cargo-fuzz — #53): `parse_schema` drives arbitrary
+  bytes through the parser and asserts a serialize → parse fixpoint;
+  `graph_model` drives an `arbitrary`-derived graph model through the
+  dependency-graph invariants. The seed corpus is committed and fixture-derived
+  (`scripts/fuzz_seed.sh`), and CI fails if it drifts from `tests/fixtures`.
+- `scripts/fuzz.sh` (runs against a scratch copy of the corpus, so the
+  committed seeds stay clean) and `.github/workflows/fuzz.yml`: weekly short
+  run, dispatchable long run, and a smoke run when `fuzz/**` or `src/schema/**`
+  change. Building the targets is blocking; running them is advisory, with
+  annotations, a job summary and uploaded crash artifacts.
+- Docs: `docs/engineering/testing.md` gained "Property-Based Testing" and
+  "Fuzzing" sections; `CONTRIBUTING.md`, `docs/engineering/development.md`,
+  `docs/README.md` and `fuzz/README.md` point at them.
 
 ### Changed
 
@@ -81,6 +101,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   single live informational advisory (RUSTSEC-2024-0449, `unsafe-libyaml`
   unmaintained via `serde_yaml`) is acknowledged, not suppressed: no advisory
   is ignored today.
+- CI: the `lockfile` job now re-resolves a `Cargo.lock` that no longer
+  satisfies `Cargo.toml` (a minimal update via `cargo metadata`, keeping
+  every already-locked version) and commits the result — otherwise the
+  `--locked` jobs (MSRV, release) fail on any dependency change until
+  somebody with a working toolchain re-commits the lock by hand.
+- `proptest` is held at `~1.6` deliberately: it is the last release built
+  on the rand 0.8 line this crate already uses. 1.7+ moved to rand
+  0.9/0.10 and would add a second rand tree to the dev-dependency graph.
 
 ### Fixed
 
@@ -99,6 +127,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Docs: Scenario D GitHub Actions example corrected (`environment` lives on
   the stage provider, not in `provider_options`); stale `.env` limitations
   updated (TRD §6, providers.md, cli-reference.md, faq.md).
+- `DependencyGraph::topological_sort` no longer depends on `HashMap`/`HashSet`
+  iteration order, which Rust randomizes: among the secrets whose dependencies
+  are satisfied, the earliest declared one is emitted first. The order is now
+  reproducible across runs (found by the property tests above).
 - Review follow-ups on the GitHub Actions provider: environment-secret
   endpoints corrected (no `/actions` segment); secret listings paginate via
   `Link` headers; authentication docs/hints no longer reference the

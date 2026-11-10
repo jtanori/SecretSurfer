@@ -177,6 +177,27 @@ branch synchronization, readiness, review, merge and post-merge verification.
 The procedure records applicable local checks and CI evidence; it does not
 replace the release procedure below. Use Conventional Commit-style PR titles.
 
+Property tests (`tests/property`) run as part of `cargo test`; to run only
+those, or many more cases than the default:
+
+```bash
+cargo test --test property
+PROPTEST_CASES=8192 cargo test --test property
+```
+
+Schema fuzzing (`fuzz/`) is opt-in — it needs a nightly toolchain and
+`cargo-fuzz`, and it is a separate cargo workspace:
+
+```bash
+rustup toolchain install nightly && cargo install cargo-fuzz   # once
+scripts/fuzz_seed.sh                                           # refresh the committed corpus
+scripts/fuzz.sh parse_schema 300                               # fuzz one target for 5 min
+```
+
+See [testing.md](testing.md) for what the properties and fuzz targets assert,
+and what to do with a crash or a `proptest-regressions` file (commit it).
+
+
 ## Release Procedure
 
 > **Pre-production hard gate (ADR-0011)**: before the first production
@@ -236,6 +257,10 @@ smoke test) and `audit`. Blocking gates: `fmt`, `clippy -D warnings`, MSRV
 --locked`, `cargo test --release --locked`, and a smoke test of the release
 binary — this is the shipped code path, not a PR gate. Dependabot watches
 Cargo + Actions weekly.
+
+`.github/workflows/fuzz.yml` is separate and **advisory**: weekly schema
+fuzzing, plus a 60 s smoke run when `fuzz/**` or `src/schema/**` change. See
+[testing.md](testing.md#fuzzing).
 
 ### Cargo caching
 
