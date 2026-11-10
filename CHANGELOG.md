@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-11-10
+
+Initial public release: Phase 1 (MVP) validated and CI-enforced.
+
 ### Added
 
 - First verified CI build: `cargo build`, `cargo test`, clippy `-D warnings`,
@@ -31,7 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `scripts/ci_annotate.sh`: annotation capture widened to panic context and
   rustc `-->` locations (job logs are not downloadable from every network).
 
-### Added (pre-existing)
+### Added (Phase 1 MVP)
 
 - Phase 1 (MVP) implementation: schema parser and self-validation, dependency graph,
   `.env` provider with conformance suite, validation engine, and the full CLI
