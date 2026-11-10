@@ -67,8 +67,8 @@ Validation in CI per service:
 - run: secretweaver validate --stage production --ci --format github-actions
 ```
 
-Phase 2 brings the GitHub Actions provider for this scenario — see
-[Scenario D](#scenario-d--github-actions-scoping-phase-2).
+The GitHub Actions provider ships since Phase 2 — see
+[Scenario D](#scenario-d--github-actions-scoping).
 
 ## Scenario C — Tool SecretWeaver doesn't (yet) support
 
@@ -89,7 +89,7 @@ Until Phase 2 lands, a working interim is: `secretweaver push` from a
 generated file + your own sync script — the schema contract still documents
 the setup and validates locally.
 
-## Scenario D — GitHub Actions scoping (Phase 2)
+## Scenario D — GitHub Actions scoping
 
 Repository secrets vs. environment secrets. Schema:
 
@@ -122,7 +122,10 @@ provider config and in `scope`, not as a `provider_options` key;
 - name: Push new secrets to GitHub
   run: secretweaver push --stage production --ci
   env:
-    GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    # Fine-grained PAT (Repository permissions → Secrets: read and write)
+    # stored as SECRETS_ADMIN_TOKEN — the automatic GITHUB_TOKEN cannot
+    # manage Actions secrets.
+    GITHUB_TOKEN: ${{ secrets.SECRETS_ADMIN_TOKEN }}
 ```
 
 GitHub secrets are write-only: `exists()` works, `get` returns masked values,

@@ -14,6 +14,7 @@ User-facing framing: [why the schema is safe](../user/explanation/why-schema-is-
 | Binary distribution | tampered artifact | checksums + (M4) signatures; HTTPS installers; `cargo install --path .` is the auditable path | supply chain |
 | CI/CD pipeline | `::error` injection | output formats sanitize nothing — but `::` comes from our templates with schema-supplied names; schema is repo-controlled | repo-controlled |
 | Provider credentials | stolen tokens | provider env vars (`GITHUB_TOKEN`), never stored in schema | env hygiene |
+| GitHub Actions secret values | offline recovery from GitHub | values are write-only; provider encrypts with sealed box and never sees plaintext after upload | least-privilege PAT (*Repository permissions → Secrets: read and write*), environment protection rules |
 
 ## Why the schema is safe to commit
 
