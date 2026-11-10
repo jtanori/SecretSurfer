@@ -82,7 +82,7 @@ Legend — FRD trace IDs refer to [frd.md](frd.md). Order = creation order = BF 
 | BF-034 (#35) | Schema-aware secret-scan CI job | kind:feature, area:ci | FR-SEC-3, FR-SEC-4 |
 | BF-035 (#36) | `secretweaver scan` standalone command | kind:feature, area:security | FR-SEC-9 |
 | BF-036 (#37) | Production safety rules pack (test keys/localhost) | kind:feature, area:security | FR-SEC-10 |
-| BF-037 (#38) | Security response tabletop exercise | kind:chore, area:security | SECURITY.md (process) |
+| BF-037 (#38) | Security response tabletop exercise — **shipped** (agent-run drill, notes and runbook in [security-response.md](security-response.md); timed walk-through by the maintainer pending) | kind:chore, area:security | SECURITY.md (process) |
 
 ### M4 — Distribution & Ecosystem (v1.0.0 candidate)
 *Exit criteria: public docs site live (mdBook + Pages); install paths on brew, scoop, winget, npm, Docker, GHA; OpenSSF Scorecard ≥ 7; coverage reporting; release-notes automation.*
