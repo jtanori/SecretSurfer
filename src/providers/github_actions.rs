@@ -226,7 +226,10 @@ impl GitHubActionsProvider {
                 Some("repository") => Some(Scope::Repository),
                 // environment-scope without a configured environment is an
                 // invalid secret — it errors at write/read time, skip here.
-                Some("environment") => self.environment.as_deref().map(|e| Scope::Environment(e.to_string())),
+                Some("environment") => self
+                    .environment
+                    .as_deref()
+                    .map(|e| Scope::Environment(e.to_string())),
                 Some(_) => None,
                 None => Some(self.default_scope()),
             };
@@ -281,11 +284,7 @@ impl GitHubActionsProvider {
 
     /// Convert a non-success response into an actionable error, quoting
     /// GitHub's `message` field when present.
-    async fn error_from_response(
-        &self,
-        resp: reqwest::Response,
-        context: &str,
-    ) -> ProviderError {
+    async fn error_from_response(&self, resp: reqwest::Response, context: &str) -> ProviderError {
         let status = resp.status();
         let body = resp.text().await.unwrap_or_default();
         let message = serde_json::from_str::<Value>(&body)
@@ -366,7 +365,9 @@ impl GitHubActionsProvider {
 
     async fn list_scope_names(&self, scope: &Scope) -> Result<Vec<String>, ProviderError> {
         let context = format!("list secrets in {}", scope.describe());
-        let resp = self.send(reqwest::Method::GET, &self.secrets_path(scope), None).await?;
+        let resp = self
+            .send(reqwest::Method::GET, &self.secrets_path(scope), None)
+            .await?;
         if !resp.status().is_success() {
             return Err(self.error_from_response(resp, &context).await);
         }
@@ -514,7 +515,10 @@ fn validate_secret_name(name: &str) -> Result<(), String> {
         return Err("name must not be empty".to_string());
     }
     if name.len() > 255 {
-        return Err(format!("name is {} characters; GitHub allows 255 at most", name.len()));
+        return Err(format!(
+            "name is {} characters; GitHub allows 255 at most",
+            name.len()
+        ));
     }
     let mut chars = name.chars();
     match chars.next() {
@@ -592,12 +596,20 @@ mod tests {
         }
     }
 
-    fn options_map(entries: Vec<(&str, ProviderSecretOptions)>) -> HashMap<String, ProviderSecretOptions> {
-        entries.into_iter().map(|(k, v)| (k.to_string(), v)).collect()
+    fn options_map(
+        entries: Vec<(&str, ProviderSecretOptions)>,
+    ) -> HashMap<String, ProviderSecretOptions> {
+        entries
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v))
+            .collect()
     }
 
     /// A Curve25519 keypair for seal/open round-trips in the mock.
-    fn test_keypair() -> (sodiumoxide::crypto::box_::PublicKey, sodiumoxide::crypto::box_::SecretKey) {
+    fn test_keypair() -> (
+        sodiumoxide::crypto::box_::PublicKey,
+        sodiumoxide::crypto::box_::SecretKey,
+    ) {
         let _ = sodiumoxide::init();
         sodiumoxide::crypto::box_::gen_keypair()
     }
@@ -671,7 +683,14 @@ mod tests {
 
     #[test]
     fn invalid_secret_names_are_rejected() {
-        for bad in ["1FOO", "GITHUB_TOKEN", "github_x", "HAS-DASH", "HAS SPACE", ""] {
+        for bad in [
+            "1FOO",
+            "GITHUB_TOKEN",
+            "github_x",
+            "HAS-DASH",
+            "HAS SPACE",
+            "",
+        ] {
             let options = options_map(vec![("FOO", opts(None, Some(bad)))]);
             let result = GitHubActionsProvider::new(REPO, None, TOKEN)
                 .unwrap()
@@ -693,7 +712,10 @@ mod tests {
     #[test]
     fn secret_name_validation_accepts_legit_names() {
         for good in ["FOO", "_PRIVATE", "A1_", "x"] {
-            assert!(validate_secret_name(good).is_ok(), "expected ok for {good:?}");
+            assert!(
+                validate_secret_name(good).is_ok(),
+                "expected ok for {good:?}"
+            );
         }
         assert!(validate_secret_name("GITHUB_TOKEN").is_err());
         assert!(validate_secret_name("github_token").is_err());
@@ -712,7 +734,9 @@ mod tests {
         assert_eq!(puts.len(), 1, "exactly one PUT expected");
         let body: Value = serde_json::from_slice(&puts[0].body).unwrap();
         assert_eq!(body["key_id"].as_str().unwrap(), key_id);
-        let ct = STANDARD.decode(body["encrypted_value"].as_str().unwrap()).unwrap();
+        let ct = STANDARD
+            .decode(body["encrypted_value"].as_str().unwrap())
+            .unwrap();
         let opened = sodiumoxide::crypto::sealedbox::open(&ct, pk, sk).unwrap();
         assert_eq!(opened, expected_plaintext.as_bytes());
     }
@@ -819,7 +843,11 @@ mod tests {
         let err = p.set("FOO", "v").await.unwrap_err();
         assert!(matches!(err, ProviderError::Validation(_)), "{err}");
         assert!(err.to_string().contains("ADR-0013"), "{err}");
-        assert!(server.received_requests().await.unwrap_or_default().is_empty());
+        assert!(server
+            .received_requests()
+            .await
+            .unwrap_or_default()
+            .is_empty());
     }
 
     #[tokio::test]
@@ -861,7 +889,10 @@ mod tests {
         let p = provider(
             &server,
             None,
-            options_map(vec![("PRESENT", opts(None, None)), ("ABSENT", opts(None, None))]),
+            options_map(vec![
+                ("PRESENT", opts(None, None)),
+                ("ABSENT", opts(None, None)),
+            ]),
         )
         .await;
         assert!(p.exists("PRESENT").await.unwrap());
@@ -892,9 +923,10 @@ mod tests {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path(format!("/repos/{REPO}/actions/secrets/FOO")))
-            .respond_with(ResponseTemplate::new(200).set_body_json(
-                json!({"name": "FOO", "updated_at": "2026-01-02T00:00:00Z"}),
-            ))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"name": "FOO", "updated_at": "2026-01-02T00:00:00Z"})),
+            )
             .mount(&server)
             .await;
         let p = provider(&server, None, options_map(vec![("FOO", opts(None, None))])).await;
@@ -912,9 +944,10 @@ mod tests {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path(format!("/repos/{REPO}/actions/secrets")))
-            .respond_with(ResponseTemplate::new(200).set_body_json(
-                json!({"total_count": 1, "secrets": [{"name": "FOO_GH"}]}),
-            ))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"total_count": 1, "secrets": [{"name": "FOO_GH"}]})),
+            )
             .mount(&server)
             .await;
         let p = provider(
@@ -931,18 +964,20 @@ mod tests {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path(format!("/repos/{REPO}/actions/secrets")))
-            .respond_with(ResponseTemplate::new(200).set_body_json(
-                json!({"total_count": 1, "secrets": [{"name": "REPO_ONE"}]}),
-            ))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"total_count": 1, "secrets": [{"name": "REPO_ONE"}]})),
+            )
             .mount(&server)
             .await;
         Mock::given(method("GET"))
             .and(path(format!(
                 "/repos/{REPO}/environments/production/actions/secrets"
             )))
-            .respond_with(ResponseTemplate::new(200).set_body_json(
-                json!({"total_count": 1, "secrets": [{"name": "ENV_ONE"}]}),
-            ))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"total_count": 1, "secrets": [{"name": "ENV_ONE"}]})),
+            )
             .mount(&server)
             .await;
         let p = provider(
@@ -969,7 +1004,9 @@ mod tests {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path(format!("/repos/{REPO}/actions/secrets/public-key")))
-            .respond_with(ResponseTemplate::new(401).set_body_json(json!({"message": "Bad credentials"})))
+            .respond_with(
+                ResponseTemplate::new(401).set_body_json(json!({"message": "Bad credentials"})),
+            )
             .mount(&server)
             .await;
         let p = provider(&server, None, options_map(vec![("FOO", opts(None, None))])).await;
@@ -984,9 +1021,10 @@ mod tests {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path(format!("/repos/{REPO}/actions/secrets/public-key")))
-            .respond_with(ResponseTemplate::new(403).set_body_json(
-                json!({"message": "Resource not accessible by integration"}),
-            ))
+            .respond_with(
+                ResponseTemplate::new(403)
+                    .set_body_json(json!({"message": "Resource not accessible by integration"})),
+            )
             .mount(&server)
             .await;
         let p = provider(&server, None, options_map(vec![("FOO", opts(None, None))])).await;
@@ -1018,7 +1056,10 @@ mod tests {
         mock_public_key(&server, None, public_key_body(&pk)).await;
         Mock::given(method("PUT"))
             .and(path(format!("/repos/{REPO}/actions/secrets/FOO")))
-            .respond_with(ResponseTemplate::new(422).set_body_json(json!({"message": "Invalid request body"})))
+            .respond_with(
+                ResponseTemplate::new(422)
+                    .set_body_json(json!({"message": "Invalid request body"})),
+            )
             .mount(&server)
             .await;
         let p = provider(&server, None, options_map(vec![("FOO", opts(None, None))])).await;

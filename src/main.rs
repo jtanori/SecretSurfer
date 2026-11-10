@@ -558,10 +558,15 @@ async fn cmd_push(config: &str, stage: &str, from: Option<String>, dry_run: bool
         match stage_cfg.providers.first() {
             Some(ProviderConfig::GitHubActions { environment, .. }) => {
                 let opts = def.and_then(|d| d.provider_options.get("github_actions"));
-                let scope = match (opts.and_then(|o| o.scope.as_deref()), environment.as_deref()) {
+                let scope = match (
+                    opts.and_then(|o| o.scope.as_deref()),
+                    environment.as_deref(),
+                ) {
                     (Some("repository"), _) => "repository".to_string(),
                     (Some("environment"), Some(env)) => format!("environment '{env}'"),
-                    (Some("environment"), None) => "environment (unconfigured — will fail)".to_string(),
+                    (Some("environment"), None) => {
+                        "environment (unconfigured — will fail)".to_string()
+                    }
                     (_, Some(env)) => format!("environment '{env}'"),
                     (_, None) => "repository".to_string(),
                 };
@@ -630,7 +635,9 @@ async fn cmd_pull(config: &str, stage: &str, output: Option<String>) -> Result<i
             "pull is not supported for the '{}' provider: secret values are write-only and can \
              never be read back. Seed local files from your team's `.env.<stage>` instead — e.g. \
              `secretweaver push --from .env.{} --stage {}`.",
-            provider.name(), stage, stage
+            provider.name(),
+            stage,
+            stage
         );
     }
     let secrets = provider

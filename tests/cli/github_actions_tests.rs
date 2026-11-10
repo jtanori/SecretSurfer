@@ -67,9 +67,13 @@ fn gha_dry_run_prints_scoped_plan_without_credentials() {
         .success()
         .stdout(predicate::str::contains("[DRY RUN]"))
         .stdout(predicate::str::contains("PROD_DATABASE_URL"))
-        .stdout(predicate::str::contains("environment 'production' · PROD_DB_URL"))
+        .stdout(predicate::str::contains(
+            "environment 'production' · PROD_DB_URL",
+        ))
         .stdout(predicate::str::contains("repository · REPO_SETTING"))
-        .stdout(predicate::str::contains("environment 'production' · PLAIN_SECRET"));
+        .stdout(predicate::str::contains(
+            "environment 'production' · PLAIN_SECRET",
+        ));
 }
 
 #[test]
