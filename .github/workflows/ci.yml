@@ -103,6 +103,17 @@ jobs:
           cargo run -- --help
           cargo run -- init -c /tmp/ci-secretweaver.yaml
           cargo run -- check -c /tmp/ci-secretweaver.yaml
+          # Shell completions must be non-empty and shell-parseable.
+          cargo run -- completions bash > /tmp/ci-completions.bash
+          cargo run -- completions zsh > /tmp/ci-completions.zsh
+          cargo run -- completions fish > /tmp/ci-completions.fish
+          test -s /tmp/ci-completions.bash
+          test -s /tmp/ci-completions.zsh
+          test -s /tmp/ci-completions.fish
+          bash -n /tmp/ci-completions.bash
+          command -v zsh >/dev/null && zsh -n /tmp/ci-completions.zsh
+          # Invalid shell is a usage error (clap exits 2).
+          if cargo run -- completions tcsh >/dev/null 2>&1; then exit 1; fi
 
       - name: Cache and timing report
         if: always()
@@ -267,10 +278,10 @@ jobs:
           save-if: "false"
       - run: RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
 
-  # Auto-commits the generated Cargo.lock for this branch (runs only on pushes
-  # to it; job-scoped as this is the one job allowed to write).
+  # Auto-commits the generated Cargo.lock on arena/* branches (job-scoped
+  # as this is the one job allowed to write).
   lockfile:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/arena/29457f79-secretsurfer'
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/arena/')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -297,10 +308,10 @@ jobs:
             echo "Cargo.lock already committed"
           fi
 
-  # Auto-commits cargo fmt output for this branch (GITHUB_TOKEN pushes do not
-  # retrigger CI). Keeps the fmt gate green without manual formatting runs.
+  # Auto-commits cargo fmt output on arena/* branches (GITHUB_TOKEN pushes
+  # do not retrigger CI; keeps the fmt gate green).
   fmt-fix:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/arena/29457f79-secretsurfer'
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/arena/')
     runs-on: ubuntu-latest
     permissions:
       contents: write

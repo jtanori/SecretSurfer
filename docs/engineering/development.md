@@ -86,6 +86,90 @@ which secretweaver        # ~/.cargo/bin/secretweaver
 # If not found: export PATH="$HOME/.cargo/bin:$PATH"
 ```
 
+## Shell Completions
+
+Completions are generated **at runtime** from the same `clap` definition that
+parses the CLI (`secretweaver completions <shell>`), so they cannot drift from
+the real commands and flags — add a subcommand or flag and the script picks it
+up on the next run. Nothing is generated at build time, so there is no
+`build.rs`, no committed scripts to regenerate, and no extra dependency for
+`cargo install`.
+
+Supported shells: `bash`, `zsh`, `fish`, `powershell`, `elvish`.
+
+```bash
+secretweaver completions zsh > _secretweaver    # or any of the shells below
+```
+
+The script goes to **stdout**; diagnostics stay on stderr, so redirection is
+always safe. Load it into the *current* shell without installing anything:
+
+| Shell | One-off (current session) |
+|---|---|
+| bash | `source <(secretweaver completions bash)` |
+| zsh | `source <(secretweaver completions zsh)` |
+| fish | `secretweaver completions fish \| source` |
+| PowerShell | `secretweaver completions powershell \| Out-String \| Invoke-Expression` |
+| elvish | `eval (secretweaver completions elvish \| slurp)` |
+
+Permanent install:
+
+**bash** — needs `bash-completion` loaded (`/etc/bash_completion` or
+`brew install bash-completion@2`):
+
+```bash
+# Linux (system-wide, needs sudo) / user-local:
+mkdir -p ~/.local/share/bash-completion/completions
+secretweaver completions bash > ~/.local/share/bash-completion/completions/secretweaver
+# Distro-wide: sudo secretweaver completions bash > /etc/bash_completion.d/secretweaver
+```
+
+**zsh** — the file name must start with `_` and the dir must be on `$fpath`
+*before* `compinit` runs:
+
+```bash
+# Homebrew / system: put it on the default fpath
+secretweaver completions zsh > "${fpath[1]}/_secretweaver"
+# Or user-local (~/.local/share/zsh/site-functions must be in fpath before compinit):
+mkdir -p ~/.local/share/zsh/site-functions
+secretweaver completions zsh > ~/.local/share/zsh/site-functions/_secretweaver
+```
+
+Then start a new shell (or `exec zsh`). `compinit` caches; if completions do
+not appear, `rm -f ~/.zcompdump*` and reopen the shell.
+
+**fish**:
+
+```bash
+secretweaver completions fish > ~/.config/fish/completions/secretweaver.fish
+```
+
+**PowerShell** — append to your profile so it loads in every session:
+
+```powershell
+secretweaver completions powershell | Out-File -Append -Encoding utf8 $PROFILE
+. $PROFILE
+```
+
+**elvish**:
+
+```bash
+mkdir -p ~/.config/elvish/lib
+secretweaver completions elvish > ~/.config/elvish/lib/secretweaver.elv
+# in ~/.config/elvish/rc.elv:  use secretweaver
+```
+
+Verify: type `secretweaver ` and press Tab — subcommands should be offered,
+`secretweaver validate --` should offer `--stage`/`--strict`.
+
+Notes:
+
+- Regenerating after an upgrade is the same command; nothing needs editing.
+- The binary name in the script is taken from the running executable
+  (`secretweaver`). If you rename the binary, the completion script follows.
+- The same scripts are what `cargo-dist`'s shell/PowerShell installers expect,
+  see [distribution.md](distribution.md).
+
 ## Local Development Workflow
 
 ```bash
@@ -116,7 +200,7 @@ generated from these.
 1. PR merged, CI green on `main`. Verify the release profile locally or on CI:
    `cargo build --release --locked` and `cargo test --release --locked`.
 2. `CHANGELOG.md`: move `[Unreleased]` notes into `## [0.1.0] - YYYY-MM-DD`,
-   set `[Unreleased]` to empty sections, commit (`chore(release): 0.1.0`).
+   set `[Unreleased]` to empty sections, commit (`chore(release): 0.1.0 [direct-push-ok]`) — the `[direct-push-ok]` marker lets the `main guard` tripwire accept the documented direct release push (ADR-0011) without weakening the check.
 3. `git tag -a v0.1.0 -m "SecretWeaver v0.1.0" && git push origin v0.1.0`
 4. `gh release create v0.1.0 --notes-file RELEASE_NOTES.md` (or `--notes
    "..."` distilled from the changelog).

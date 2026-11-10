@@ -132,6 +132,35 @@ secretweaver info
 Prints schema metadata: project, stages (+ provider types), secrets (+ format,
 stages, sensitive 🔒), totals, groups.
 
+### `completions`
+
+```bash
+secretweaver completions <SHELL>
+```
+
+Prints a shell completion script to **stdout** (diagnostics go to stderr, so
+piping is always safe). The script is generated at runtime from the same `clap`
+definition that parses the CLI, so it always matches the installed version's
+commands and flags.
+
+`<SHELL>`: `bash`, `zsh`, `fish`, `powershell`, `elvish` (case-insensitive;
+`pwsh` is **not** accepted — use `powershell`). Any other value exits 2.
+
+Quick load without installing:
+
+```bash
+# bash / zsh
+source <(secretweaver completions bash)
+# fish
+secretweaver completions fish | source
+# PowerShell
+secretweaver completions powershell | Out-String | Invoke-Expression
+```
+
+Install locations (bash-completion dir, `$fpath/_secretweaver`, fish
+`completions/`, `$PROFILE`) and verification steps are in
+[development.md § Shell Completions](../../engineering/development.md#shell-completions).
+
 ## Output formats
 
 | Format | Used for |
@@ -151,7 +180,7 @@ stages, sensitive 🔒), totals, groups.
 - Secret values are never printed unless `--show-values` is passed.
 - Every command is non-interactive and exits 0/1.
 - Values containing whitespace/`#`/`=`/quotes are written back quoted with
-  proper escaping by `.env` writes; single-line values only.
+  proper escaping by `.env` writes (single-line, escaped — multiline values round-trip via `\n`).
 
 See also: [schema reference](../reference/schema-reference.md) ·
 [providers](../reference/providers.md) ·
