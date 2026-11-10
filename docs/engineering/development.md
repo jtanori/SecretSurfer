@@ -113,7 +113,8 @@ generated from these.
 
 ### v0.1.0 (manual, first release)
 
-1. PR merged, CI green on `main`.
+1. PR merged, CI green on `main`. Verify the release profile locally or on CI:
+   `cargo build --release --locked` and `cargo test --release --locked`.
 2. `CHANGELOG.md`: move `[Unreleased]` notes into `## [0.1.0] - YYYY-MM-DD`,
    set `[Unreleased]` to empty sections, commit (`chore(release): 0.1.0`).
 3. `git tag -a v0.1.0 -m "SecretWeaver v0.1.0" && git push origin v0.1.0`
