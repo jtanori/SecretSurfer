@@ -391,7 +391,11 @@ impl GitHubActionsProvider {
     async fn list_scope_names(&self, scope: &Scope) -> Result<Vec<String>, ProviderError> {
         let context = format!("list secrets in {}", scope.describe());
         let mut names = Vec::new();
-        let mut url = format!("{}?per_page=100&page=1", self.secrets_path(scope));
+        let mut url = format!(
+            "{}{}?per_page=100&page=1",
+            self.api_base,
+            self.secrets_path(scope)
+        );
         for page in 1..=100u32 {
             let resp = self.send_url(reqwest::Method::GET, &url, None).await?;
             if !resp.status().is_success() {
