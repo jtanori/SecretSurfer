@@ -173,17 +173,17 @@ pub fn has_cycle(names: &[String], deps: &[Vec<String>]) -> bool {
 
     // 0 = unseen, 1 = on the current DFS stack, 2 = finished.
     let mut colour = vec![0u8; adjacency.len()];
+    // An index loop, not `colour.iter().enumerate()`: the body writes through
+    // `colour[start]`, which an iterator over `colour` would borrow.
     for start in 0..adjacency.len() {
         if colour[start] != 0 {
             continue;
         }
         colour[start] = 1;
         let mut stack: Vec<(usize, usize)> = vec![(start, 0)];
-        loop {
-            let (node, next) = match stack.last() {
-                Some(&top) => top,
-                None => break,
-            };
+        // `while let` rather than `loop` + `match ... None => break`: clippy's
+        // `while_loop` lint rejects the latter, and CI runs `-D warnings`.
+        while let Some(&(node, next)) = stack.last() {
             if next < adjacency[node].len() {
                 let child = adjacency[node][next];
                 if let Some(top) = stack.last_mut() {

@@ -112,7 +112,13 @@ jobs:
             *)                 BUDGET=60 ;; # push / pull_request smoke run
           esac
           echo "Budget: ${BUDGET}s per target (${FUZZ_TARGET:-all targets})"
-          bash scripts/fuzz.sh ${FUZZ_TARGET:+"$FUZZ_TARGET"} "$BUDGET" 2>&1 | tee /tmp/fuzz.log
+          # Word-split on purpose: `$1` of fuzz.sh is the target and `$2` the
+          # budget, and `${VAR:+...}` drops the word entirely when VAR is
+          # empty - which would slide the budget into the target position.
+          args=()
+          if [ -n "$FUZZ_TARGET" ]; then args+=("$FUZZ_TARGET"); fi
+          args+=("$BUDGET")
+          bash scripts/fuzz.sh "${args[@]}" 2>&1 | tee /tmp/fuzz.log
           CODE=${PIPESTATUS[0]}
           if [ "$CODE" -ne 0 ]; then
             bash scripts/ci_annotate.sh /tmp/fuzz.log cargo-fuzz error
