@@ -172,18 +172,10 @@ Notes:
 
 ## Local Development Workflow
 
-```bash
-git checkout -b feat/my-change
-# edit code...
-cargo fmt                 # must be rustfmt-clean
-cargo clippy              # no warnings
-cargo test                # everything green
-git push origin feat/my-change
-```
-
-Commit style: [Conventional Commits](https://www.conventionalcommits.org/)
-(`feat:`, `fix:`, `docs:`, `chore:`, `test:`, `ci:`). Release notes are
-generated from these.
+Use the [code review and promotion procedure](review-and-promotion.md) for
+branch synchronization, readiness, review, merge and post-merge verification.
+The procedure records applicable local checks and CI evidence; it does not
+replace the release procedure below. Use Conventional Commit-style PR titles.
 
 ## Release Procedure
 

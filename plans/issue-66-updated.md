@@ -1,3 +1,6 @@
+> Historical issue drafting artifact; the current policy is in
+> [review and promotion](../docs/engineering/review-and-promotion.md).
+
 ## Objective
 Establish a risk-based, auditable code-review and promotion workflow **before further backlog implementation**. Cover agent and human contributors from work selection through post-merge verification; make automatic controls enforce objective requirements and use agent review for judgment. This issue plans implementation, not a claim that any protection is already active.
 
