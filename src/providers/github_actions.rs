@@ -1084,15 +1084,19 @@ mod tests {
         Mock::given(method("GET"))
             .and(path(list_path.as_str()))
             .and(wiremock::matchers::query_param("page", "2"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(
-                json!({"total_count": 2, "secrets": [{"name": "PAGE_TWO"}]}),
-            ))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"total_count": 2, "secrets": [{"name": "PAGE_TWO"}]})),
+            )
             .mount(&server)
             .await;
         let p = provider(
             &server,
             None,
-            options_map(vec![("PAGE_ONE", opts(None, None)), ("PAGE_TWO", opts(None, None))]),
+            options_map(vec![
+                ("PAGE_ONE", opts(None, None)),
+                ("PAGE_TWO", opts(None, None)),
+            ]),
         )
         .await;
         assert_eq!(p.list_keys().await.unwrap(), vec!["PAGE_ONE", "PAGE_TWO"]);
@@ -1168,7 +1172,10 @@ mod tests {
         let p = provider(&server, None, options_map(vec![("FOO", opts(None, None))])).await;
         let err = p.set("FOO", "v").await.unwrap_err();
         assert!(matches!(err, ProviderError::Auth(_)), "{err}");
-        assert!(err.to_string().contains("Secrets (read and write)"), "{err}");
+        assert!(
+            err.to_string().contains("Secrets (read and write)"),
+            "{err}"
+        );
     }
 
     #[tokio::test]
