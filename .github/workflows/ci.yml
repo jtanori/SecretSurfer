@@ -165,3 +165,46 @@ jobs:
             git commit -am "style: cargo fmt (auto)"
             git push
           fi
+
+  # Release-profile verification. Runs only on `main` (after merge): this is
+  # the exact codegen/optimization path of the shipped binary. Not a PR gate —
+  # PRs keep the fast debug-profile suite above.
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Cache cargo registry and target (release)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-release-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-release-
+            ${{ runner.os }}-cargo-
+
+      - name: Release build
+        run: |
+          set +e
+          cargo build --release --locked --verbose 2>&1 | tee /tmp/release-build.log
+          CODE=${PIPESTATUS[0]}
+          if [ "$CODE" -ne 0 ]; then bash scripts/ci_annotate.sh /tmp/release-build.log release-build error; fi
+          exit "$CODE"
+
+      - name: Release-profile tests
+        run: |
+          set +e
+          cargo test --release --locked --verbose 2>&1 | tee /tmp/release-test.log
+          CODE=${PIPESTATUS[0]}
+          if [ "$CODE" -ne 0 ]; then bash scripts/ci_annotate.sh /tmp/release-test.log release-test error; fi
+          exit "$CODE"
+
+      - name: Smoke test the release binary
+        run: |
+          ./target/release/secretweaver --version
+          ./target/release/secretweaver init -c /tmp/ci-release.yaml
+          ./target/release/secretweaver check -c /tmp/ci-release.yaml

@@ -150,6 +150,8 @@ minor/major bumps pre-1.0 with changelog notes; schema format (`version:
 ## CI/CD (this repo)
 
 GitHub Actions, see `.github/workflows/ci.yml`: `build-and-test` (required),
-plus advisory gates (`fmt`, `clippy -D warnings`, `cargo audit`, MSRV
-`cargo check` on 1.89, `cargo doc`) — flip to blocking after the first green
-run (tracked in M1). Dependabot watches Cargo + Actions weekly.
+plus blocking gates (`fmt`, `clippy -D warnings`, `cargo audit`, MSRV
+`cargo check` on 1.89, `cargo doc`). A `release` job runs **only on pushes to
+`main`** — `cargo build --release --locked`, `cargo test --release --locked`,
+and a smoke test of the release binary — this is the shipped code path, not a
+PR gate. Dependabot watches Cargo + Actions weekly.
