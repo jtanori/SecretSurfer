@@ -46,24 +46,24 @@ Legend — FRD trace IDs refer to [frd.md](frd.md). Order = creation order = BF 
 
 | # | Issue | Labels | FRD |
 |---|---|---|---|
-| BF-007 (#8) | GitHub Actions provider | kind:feature, area:providers | FR-PRV-4, FR-PRV-1 |
-| BF-008 (#9) | provider_options: scope and key_name overrides | kind:feature, area:providers | FR-PRV-6 |
-| BF-009 (#10) | Wire stage inheritance (inherits_from) into CLI | kind:feature, area:schema | FR-SCH-6 |
+| BF-007 (#8) | GitHub Actions provider — **shipped** | kind:feature, area:providers | FR-PRV-4, FR-PRV-1 |
+| BF-008 (#9) | provider_options: scope and key_name overrides — **shipped** (parse/validate/`info`/helpers + GHA consumer) | kind:feature, area:providers | FR-PRV-6 |
+| BF-009 (#10) | Wire stage inheritance (inherits_from) into CLI — **shipped** | kind:feature, area:schema | FR-SCH-6 |
 | BF-010 (#11) | AWS Secrets Manager provider | kind:feature, area:providers | FR-PRV-5, FR-PRV-1 |
 | BF-011 (#12) | HashiCorp Vault provider (token, AppRole, Kubernetes) | kind:feature, area:providers | FR-PRV-5, FR-PRV-1 |
 | BF-012 (#13) | Vercel provider | kind:feature, area:providers | FR-PRV-5, FR-PRV-1 |
 | BF-013 (#14) | Shell provider (escape hatch) | kind:feature, area:providers | FR-PRV-5, FR-PRV-1 |
 | BF-014 (#15) | Multi-provider orchestration per stage | kind:feature, area:providers | FR-PRV-7 |
 | BF-015 (#16) | Diff expansion: created/updated/unchanged | kind:feature, area:cli | FR-CLI-14 |
-| BF-016 (#17) | env_file provider hardening (export/comments/multiline) | kind:feature, area:providers | FR-PRV-8, FR-PRV-2 |
+| BF-016 (#17) | env_file provider hardening (export/comments/multiline) — **shipped** | kind:feature, area:providers | FR-PRV-8, FR-PRV-2 |
 | BF-017 (#18) | `secretweaver doctor` — environment diagnostics | kind:feature, area:cli | FR-CLI-13 |
 | BF-018 (#19) | npm wrapper package @secretweaver/cli | kind:feature, area:distribution | FR-DIST-3 |
 | BF-019 (#20) | cargo-dist: plan, artifacts, installers | kind:chore, area:distribution | FR-DIST-2 |
 | BF-020 (#21) | Docker image (distroless, GHCR) | kind:feature, area:distribution | FR-DIST-4 |
 | BF-021 (#22) | Composite GitHub Action for PR validation | kind:feature, area:distribution | FR-DIST-5 |
 | BF-022 (#23) | release-plz: automated release PRs | kind:chore, area:distribution | FR-DIST-7 |
-| BF-023 (#24) | Decision: deny_unknown_fields for schema strictness | kind:chore, area:schema | FR-SCH-1 |
-| BF-024 (#25) | Shell completions for bash/zsh/fish/pwsh | kind:chore, area:cli | FR-CLI-11 |
+| BF-023 (#24) | Decision: deny_unknown_fields for schema strictness — **shipped** (hard error via YAML walk, ADR-0012) | kind:chore, area:schema | FR-SCH-1 |
+| BF-024 (#25) | Shell completions for bash/zsh/fish/pwsh | kind:chore, area:cli | FR-CLI-16 (was FR-CLI-11) |
 | BF-025 (#26) | CI speed: cargo caching (rust-cache) | kind:chore, area:ci | FR-DEV-1 |
 | BF-026 (#27) | Property-based tests (graph, evaluator, env round-trip) | kind:chore, area:schema | FR-VAL-6, FR-PRV-2 |
 | BF-027 (#28) | rustfmt.toml + documented formatting policy | kind:chore, area:ci | FR-DEV-1 |

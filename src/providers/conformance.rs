@@ -4,6 +4,13 @@
 //! behave identically no matter the backend. Call [`run_suite`] from each
 //! provider's `#[cfg(test)]` module.
 //!
+//! Write-only providers (GitHub Actions, `values_readable() == false`) do
+//! **not** implement this suite: `get` returns a masked placeholder by
+//! design, so value round-trip assertions cannot hold. They must instead
+//! prove presence semantics (`exists`, `list_keys`, `delete`) and
+//! encryption-on-the-wire with a mock HTTP layer — see
+//! `src/providers/github_actions.rs` tests.
+//!
 //! ```ignore
 //! #[tokio::test]
 //! async fn passes_conformance_suite() {
@@ -20,6 +27,7 @@ pub async fn run_suite(p: &dyn SecretProvider) {
     conformance_exists(p).await;
     conformance_list_keys(p).await;
     conformance_delete(p).await;
+    conformance_special_characters(p).await;
 }
 
 async fn conformance_health_check(p: &dyn SecretProvider) {
@@ -81,6 +89,19 @@ async fn conformance_delete(p: &dyn SecretProvider) {
         "key must be gone after delete"
     );
     assert_eq!(p.delete(&key).await.unwrap(), DeleteResult::NotFound);
+}
+
+async fn conformance_special_characters(p: &dyn SecretProvider) {
+    let key = test_key("SPC");
+    let value = "space separated # hash = equals 'quote' \"double\"";
+    p.set(&key, value).await.expect("set should succeed");
+    let got = p
+        .get(&key)
+        .await
+        .expect("get should succeed")
+        .expect("get should return the value");
+    assert_eq!(got.value, value, "value must survive the round trip");
+    let _ = p.delete(&key).await;
 }
 
 fn test_key(tag: &str) -> String {

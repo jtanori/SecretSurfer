@@ -120,3 +120,196 @@ registry git index) and committed it as `019f23a` on
 `arena/29457f79-secretsurfer`. `cargo check --locked` works; the msrv job uses
 `--locked`. ADR-0005's "not committed" clause is retired; the lockfile policy
 (binary crate → commit the lock) now holds.
+
+## ADR-0011a — Manual release commits on `main` use the documented bypass
+**Status**: clarifies ADR-0011 · **Date**: 2026-11-10
+
+Manual `chore(release): X.Y.Z` commits pushed directly to `main` are part of
+the documented release procedure (pre-release-plz). They are not bypasses in
+spirit — but the `main guard` tripwire is intentionally strict and flags every
+push to `main` without a merged PR (observed on `164a08b`, v0.1.0).
+
+Resolution: keep the tripwire strict; the release procedure now includes the
+literal `[direct-push-ok]` marker in the release commit message (see
+development.md / distribution.md). From v0.2.0, release-plz routes release
+commits through a merged PR, so this marker is only needed for manual
+releases. The v0.1.0 tripwire failure is accepted as the expected signal, not
+a defect; history is not rewritten (the tag points at that commit).
+
+## ADR-0012 — Unknown schema keys are a hard parse error
+**Status**: accepted · **Date**: 2026-11-10
+
+Earlier, serde silently ignored unknown keys in `secretweaver.yaml`
+(forward-compat habit, but hostile to typos: `requied:` would parse and do
+nothing, leaving a required secret unenforced in CI).
+
+**Decision**: reject unknown keys at every level, before serde sees the
+document, via a YAML tree walk in `parse_schema` (`reject_unknown_fields`).
+serde's own `deny_unknown_fields` was rejected as the mechanism because it
+is not supported on the internally-tagged `ProviderConfig` enum
+(`tag = "type"`) and would produce two divergent enforcement paths.
+
+Covered levels: document root, `project`, `stages` (key set), per-provider
+configuration (fields valid for that provider `type`), secret definitions,
+`required_when[]`, `generate`, `provider_options` (provider name + `scope`
+(`repository`/`environment` for `github_actions`) and `key_name` non-empty),
+`groups`.
+
+**Consequences**: typo'd or stale keys fail `secretweaver check` with a
+precise path (`secrets.DATABASE_URL: unknown field 'requied'`). Schemas using
+future-format keys error on old binaries — acceptable pre-1.0; the
+`version` field remains the format-evolution signal. Known keys only; there
+is intentionally no "allow unknown" escape hatch.
+
+## ADR-0013 — `provider_options` keyed by provider type
+**Status**: accepted · **Date**: 2026-11-10 · relates: FR-PRV-6
+
+`secrets.<NAME>.provider_options` is a map of **provider type** →
+`{ scope?, key_name? }` (e.g. `github_actions: { scope: environment, key_name:
+STAGING_DB_URL }`), not stage-scoped and not free-form. The schema key stays
+stable (dependencies, `.env` files, defaults); only the provider-facing name
+and placement change. `secretweaver info` prints the effective overrides.
+The GitHub Actions provider (#8, ADR-0017) consumes these — parse/validate/
+`info` plumbing shipped first, the provider lands with ADR-0017.
+
+## ADR-0014 — CI caching via Swatinem/rust-cache, one writer per shared key
+**Status**: accepted · **Phase**: 2 · **Date**: 2026-11-10 · **Issue**: #26
+
+Cargo's dependency build dominated every CI job (full dependency compile on
+every run, plus a multi-minute `cargo install cargo-audit`). The first caching
+attempt used `actions/cache` with a hand-rolled key over `Cargo.lock` /
+`Cargo.toml` and the raw `target/` directory — which caches incremental and
+workspace artifacts that should never be persisted, and is keyed by nothing
+else, so a toolchain bump silently restores stale artifacts.
+
+**Decision**: use `Swatinem/rust-cache@v2` in every job that invokes cargo.
+It understands cargo: it caches `$CARGO_HOME` (index, crate archives, git
+checkouts, and — via `cache-bin` — binaries installed during the job) plus
+`target/`, and prunes non-dependency and incremental artifacts before saving.
+Its key already includes the toolchain version, the lockfile/manifest hash and
+compiler-relevant env vars.
+
+Sharing is explicit, because **a cache key can only be written once**: whoever
+saves first wins, and later saves are no-ops. Each shared key therefore has
+exactly one designated writer; every other job sharing it sets
+`save-if: "false"`, and jobs that compile nothing set `cache-targets: "false"`
+so they cannot overwrite a good `target/` snapshot with an empty one
+(`debug` → written by `build-and-test`, read by `doc`/`fmt`/`fmt-fix`;
+`clippy`, `check-<toolchain>`, `release`, `audit` each own their key).
+
+**Consequences**: warm runs skip dependency compilation entirely; the `audit`
+job reuses the compiled `cargo-audit` binary — pinned through a job-scoped
+`CARGO_AUDIT_VERSION`, because rust-cache hashes every `CARGO_*` variable into
+its key and a workflow-level pin would invalidate the other jobs' caches on
+every audit-tool bump. Two properties are relied on and
+documented: GitHub scopes caches to the writing branch (a PR cannot read or
+poison another PR's cache, and no PR cache is visible to `main`), and the
+lockfile/toolchain hashes in the key prevent cross-dependency-set restores.
+Job summaries report cache hits and step timings, so a regression in cache
+effectiveness is visible without downloading logs.
+
+## ADR-0015 — Formatting policy: committed rustfmt.toml, default style
+**Status**: accepted · **Phase**: 2 · **Date**: 2026-11-10 · **Issue**: #28
+
+**Decision**: commit a `rustfmt.toml` containing `edition = "2021"` and nothing
+else — rustfmt's default style, on the same edition as `Cargo.toml`.
+
+Rejected alternatives considered:
+
+- *No config file*: formatting is whatever the local rustfmt default is, and a
+  future rustfmt "style edition" would silently reformat the whole tree on the
+  first CI run after the toolchain moved.
+- *A rich config file*: every non-default option is a taste argument in code
+  review, and options that are unstable on the MSRV (1.89) or on stable are
+  warned about and ignored locally — which makes `cargo fmt` diverge between
+  developer machines and the `fmt` gate.
+
+Pinning `edition` pins `style_edition` (it follows `edition`), so a future
+style-edition bump becomes a deliberate, reviewable PR instead of a surprise
+reformat. Rules for changing the file (stable options only, comment for the
+deviation, reformatting commits separated) live in CONTRIBUTING.md.
+
+**Consequences**: zero formatting churn when this lands (the values match what
+`cargo fmt` already inferred from `Cargo.toml`); the `fmt` gate and local
+editors provably use the same configuration.
+
+## ADR-0016 — `cargo audit` exceptions are time-boxed and owned
+**Status**: accepted · **Phase**: 2 · **Date**: 2026-11-10 · **Issue**: #29
+
+`cargo audit` is a blocking, required check, so sooner or later an advisory
+will need to not fail a build — a dev-only dependency, an unreachable code
+path, an unmaintained transitive crate with no drop-in replacement. Silencing
+that inline (`--ignore` on the command line, or an uncommented ID in
+`.cargo/audit.toml`) loses the only two facts that matter later: who decided,
+and when the decision lapses.
+
+**Decision**: split the mechanism in two and make drift between the halves a
+CI failure.
+
+- `security/audit-exceptions.toml` — the policy record: advisory ID, crate,
+  kind, `action`, owner, rationale, `added` / `expires`, tracking link.
+  - `acknowledge` = keep reporting it, but the acceptance is on record (used
+    for informational advisories such as "unmaintained").
+  - `ignore` = suppress it; requires a corresponding entry in
+    `.cargo/audit.toml` and a tracking link to the removal work.
+- `.cargo/audit.toml` — the machine-readable half consumed by `cargo audit`
+  (`[advisories].ignore`).
+
+`scripts/check_audit_exceptions.py` (same script locally and in the `audit`
+job) fails on malformed records, expired records, records dated in the future,
+windows longer than 180 days measured from today as well as from `added`, and
+any drift between the two files; it warns 30 days before expiry, when a suppression has no tracking link,
+and when a record's crate is no longer in `Cargo.lock`. Exceptions are capped
+at 180 days: an exception is renewed with a fresh justification, not granted
+once.
+
+**Consequences**: no advisory is suppressed today — the one live informational
+advisory (`RUSTSEC-2024-0449`, `unsafe-libyaml` unmaintained via the deprecated
+`serde_yaml`) is *acknowledged*, so it stays visible in CI output while the
+YAML-stack migration is tracked. Tightening the gate (`deny = ["warnings"]`)
+is a separate, deliberate change that requires promoting every `acknowledge`
+record to `ignore` or removing the dependency. The `audit` job joins
+`build-and-test` in the required-check list (`scripts/branch-protection.json`);
+it needs network access to fetch the advisory database, so a fetch failure is
+re-run, not excused.
+
+## ADR-0017 — GitHub Actions provider: write-only values, scope resolution, wiring
+
+**Status**: accepted · **Date**: 2026-11-10 · relates: ADR-0013, FR-PRV-4, FR-PRV-6, #8
+
+Decided in the #8 implementation:
+
+1. **Values are write-only.** GitHub never returns secret plaintext over
+   the API. `get`/`get_all` return `****` placeholders;
+   `SecretProvider::values_readable()` (default `true`) returns `false` for
+   this provider. The validation engine skips format/pattern/length checks
+   on write-only providers (presence/dependencies still enforced); `pull`
+   refuses up front with guidance; the shared conformance suite is not
+   wired up — wire-level tests use a mock HTTP server (`wiremock`) that
+   decrypts the captured sealed box with the generated keypair.
+2. **Scope resolution.** Per-secret `provider_options.github_actions.scope`;
+   default is `environment` when the stage provider sets `environment:`,
+   else `repository`. `scope: environment` without a stage-level
+   `environment:` fails fast (before any HTTP call). `list_keys`/`diff`
+   reverse-map provider-facing names back to schema keys; mixed-scope
+   stages query both endpoints and merge. Duplicate effective
+   `key_name`s across secrets are a provider-construction error.
+3. **Token from the environment, never the schema.** `token_env_var`
+   (default `GITHUB_TOKEN`). The automatic `GITHUB_TOKEN` cannot manage
+   Actions secrets (no `secrets` job permission exists) — in Actions use a
+   fine-grained PAT (*Repository permissions → Secrets (read and write)*)
+   or classic PAT (`repo` scope) stored as a repository secret and exposed
+   via `env:`.
+4. **`SW_GITHUB_API_URL`** overrides the API base (GitHub Enterprise
+   Server); default `https://api.github.com`.
+5. **`push --dry-run` constructs no provider** — plans print effective
+   `scope · key_name` and never need credentials.
+6. **Secret names** must match `[A-Za-z_][A-Za-z0-9_]*`, no case-insensitive
+   `GITHUB_` prefix — validated at provider construction and surfaced in
+   422 hints.
+7. Encryption is NaCl `crypto_box_seal` via libsodium
+   (`sodiumoxide`); HTTP via `reqwest` (rustls). No system OpenSSL needed.
+8. **Environment endpoints have no `/actions` segment**: repository secrets
+   live at `/repos/{}/actions/secrets`, environment secrets at
+   `/repos/{}/environments/{name}/secrets`. List endpoints paginate via
+   RFC 5988 `Link` headers (`per_page=100`, followed to exhaustion).

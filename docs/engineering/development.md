@@ -86,6 +86,90 @@ which secretweaver        # ~/.cargo/bin/secretweaver
 # If not found: export PATH="$HOME/.cargo/bin:$PATH"
 ```
 
+## Shell Completions
+
+Completions are generated **at runtime** from the same `clap` definition that
+parses the CLI (`secretweaver completions <shell>`), so they cannot drift from
+the real commands and flags — add a subcommand or flag and the script picks it
+up on the next run. Nothing is generated at build time, so there is no
+`build.rs`, no committed scripts to regenerate, and no extra dependency for
+`cargo install`.
+
+Supported shells: `bash`, `zsh`, `fish`, `powershell`, `elvish`.
+
+```bash
+secretweaver completions zsh > _secretweaver    # or any of the shells below
+```
+
+The script goes to **stdout**; diagnostics stay on stderr, so redirection is
+always safe. Load it into the *current* shell without installing anything:
+
+| Shell | One-off (current session) |
+|---|---|
+| bash | `source <(secretweaver completions bash)` |
+| zsh | `source <(secretweaver completions zsh)` |
+| fish | `secretweaver completions fish \| source` |
+| PowerShell | `secretweaver completions powershell \| Out-String \| Invoke-Expression` |
+| elvish | `eval (secretweaver completions elvish \| slurp)` |
+
+Permanent install:
+
+**bash** — needs `bash-completion` loaded (`/etc/bash_completion` or
+`brew install bash-completion@2`):
+
+```bash
+# Linux (system-wide, needs sudo) / user-local:
+mkdir -p ~/.local/share/bash-completion/completions
+secretweaver completions bash > ~/.local/share/bash-completion/completions/secretweaver
+# Distro-wide: sudo secretweaver completions bash > /etc/bash_completion.d/secretweaver
+```
+
+**zsh** — the file name must start with `_` and the dir must be on `$fpath`
+*before* `compinit` runs:
+
+```bash
+# Homebrew / system: put it on the default fpath
+secretweaver completions zsh > "${fpath[1]}/_secretweaver"
+# Or user-local (~/.local/share/zsh/site-functions must be in fpath before compinit):
+mkdir -p ~/.local/share/zsh/site-functions
+secretweaver completions zsh > ~/.local/share/zsh/site-functions/_secretweaver
+```
+
+Then start a new shell (or `exec zsh`). `compinit` caches; if completions do
+not appear, `rm -f ~/.zcompdump*` and reopen the shell.
+
+**fish**:
+
+```bash
+secretweaver completions fish > ~/.config/fish/completions/secretweaver.fish
+```
+
+**PowerShell** — append to your profile so it loads in every session:
+
+```powershell
+secretweaver completions powershell | Out-File -Append -Encoding utf8 $PROFILE
+. $PROFILE
+```
+
+**elvish**:
+
+```bash
+mkdir -p ~/.config/elvish/lib
+secretweaver completions elvish > ~/.config/elvish/lib/secretweaver.elv
+# in ~/.config/elvish/rc.elv:  use secretweaver
+```
+
+Verify: type `secretweaver ` and press Tab — subcommands should be offered,
+`secretweaver validate --` should offer `--stage`/`--strict`.
+
+Notes:
+
+- Regenerating after an upgrade is the same command; nothing needs editing.
+- The binary name in the script is taken from the running executable
+  (`secretweaver`). If you rename the binary, the completion script follows.
+- The same scripts are what `cargo-dist`'s shell/PowerShell installers expect,
+  see [distribution.md](distribution.md).
+
 ## Local Development Workflow
 
 ```bash
@@ -116,7 +200,7 @@ generated from these.
 1. PR merged, CI green on `main`. Verify the release profile locally or on CI:
    `cargo build --release --locked` and `cargo test --release --locked`.
 2. `CHANGELOG.md`: move `[Unreleased]` notes into `## [0.1.0] - YYYY-MM-DD`,
-   set `[Unreleased]` to empty sections, commit (`chore(release): 0.1.0`).
+   set `[Unreleased]` to empty sections, commit (`chore(release): 0.1.0 [direct-push-ok]`) — the `[direct-push-ok]` marker lets the `main guard` tripwire accept the documented direct release push (ADR-0011) without weakening the check.
 3. `git tag -a v0.1.0 -m "SecretWeaver v0.1.0" && git push origin v0.1.0`
 4. `gh release create v0.1.0 --notes-file RELEASE_NOTES.md` (or `--notes
    "..."` distilled from the changelog).
@@ -149,9 +233,74 @@ minor/major bumps pre-1.0 with changelog notes; schema format (`version:
 
 ## CI/CD (this repo)
 
-GitHub Actions, see `.github/workflows/ci.yml`: `build-and-test` (required),
-plus blocking gates (`fmt`, `clippy -D warnings`, `cargo audit`, MSRV
-`cargo check` on 1.89, `cargo doc`). A `release` job runs **only on pushes to
-`main`** — `cargo build --release --locked`, `cargo test --release --locked`,
-and a smoke test of the release binary — this is the shipped code path, not a
-PR gate. Dependabot watches Cargo + Actions weekly.
+GitHub Actions — `.github/workflows/ci.yml`, triggered on pushes to `main` and
+`arena/**`, on every pull request, and weekly on a schedule (surfaces
+advisories published since the last push and keeps the shared caches warm).
+
+Required status checks: `build-and-test` (debug build + `cargo test` + CLI
+smoke test) and `audit`. Blocking gates: `fmt`, `clippy -D warnings`, MSRV
+`cargo check --locked` on 1.89.0 and stable, and `cargo doc -D warnings`. A
+`release` job runs **only on pushes to `main`** — `cargo build --release
+--locked`, `cargo test --release --locked`, and a smoke test of the release
+binary — this is the shipped code path, not a PR gate. Dependabot watches
+Cargo + Actions weekly.
+
+### Cargo caching
+
+Every job that invokes cargo restores a cache through
+`Swatinem/rust-cache@v2`, which caches `$CARGO_HOME` (registry index,
+downloaded crate archives, git checkouts, installed binaries) and the
+workspace `target/` directory — pruning everything that is not a dependency,
+and all incremental artifacts, before saving.
+
+An automatic key is: prefix + shared-key + OS/arch + hash(rustc/cargo
+versions + `CARGO*` / `CC*` / `CFLAGS` / `CXX` / `CMAKE` / `RUST*` env vars) +
+hash of every `Cargo.toml` / `Cargo.lock` / `rust-toolchain` /
+`.cargo/config.toml` found in the workspace.
+
+| Shared key | Written by | Read by | Why |
+|---|---|---|---|
+| `debug` | `build-and-test` | `doc`, `fmt`, `fmt-fix`, `lockfile` | `cargo doc` reuses `cargo build` dependency artifacts; the three readers compile nothing and opt out of the target cache |
+| `clippy` | `clippy` | — | clippy-driver artifacts are not interchangeable with rustc ones |
+| `check-<toolchain>` | `msrv`, per matrix leg | — | `cargo check` artifacts, pinned per toolchain |
+| `release` | `release` | — | separate profile, never mixed with debug |
+| `audit` | `audit` | — | the compiled `cargo-audit` binary + registry; no `target/` |
+
+Two rules keep that table honest:
+
+1. **Exactly one writer per key.** A cache key can only be written once, so
+   every reader sets `save-if: "false"`. Without it the fastest job in the
+   workflow wins the race and persists the least useful snapshot — an empty
+   `target/` for the whole workflow.
+2. **Isolation by construction.** GitHub scopes a cache to the branch that
+   wrote it: a run restores caches from its own branch, its base branch, or
+   the default branch, and nothing else. A pull request can therefore neither
+   read nor poison another pull request's cache, and no PR-written cache is
+   ever visible to `main` (which is what the `release` job builds from). The
+   lockfile and toolchain hashes keep a stale dependency set from being
+   restored for a different one.
+
+Budget: `build-and-test` under 4 minutes warm. Every job reports its own
+timings and whether `rust-cache` scored an exact hit to the run's job summary,
+so a regression is visible without downloading logs.
+
+### Formatting gate
+
+`fmt` runs `cargo fmt --all -- --check` against the committed
+[`rustfmt.toml`](../../rustfmt.toml) (edition 2021, rustfmt default style).
+Policy and editor setup: [CONTRIBUTING.md](../../CONTRIBUTING.md#code-style-and-formatting)
+(ADR-0015).
+
+### Dependency audit
+
+`audit` restores a pinned `cargo-audit` binary (`CARGO_AUDIT_VERSION`, declared
+on the job rather than the workflow: rust-cache hashes every `CARGO_*` variable
+into its key, so a workflow-level pin would invalidate the build, clippy, MSRV
+and release caches every time the audit tool is bumped), verifies every
+exception record in
+[`security/audit-exceptions.toml`](../../security/audit-exceptions.toml) is
+well formed, dated in the past, unexpired and mirrored into
+`.cargo/audit.toml`, then runs
+`cargo audit`. Vulnerabilities fail; informational advisories warn. Policy:
+[SECURITY.md](../../SECURITY.md#dependency-advisories-cargo-audit) (ADR-0016).
+

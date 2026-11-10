@@ -23,13 +23,13 @@ pub trait SecretProvider: Send + Sync {
 | Provider          | Status                    | Notes |
 |-------------------|---------------------------|-------|
 | `env_file`        | ✅ implemented             | local `.env` files; MVP |
-| `github_actions`  | 🧩 typed + factory stub    | write-only API (seal-box encryption); Phase 2 |
+| `github_actions`  | ✅ implemented             | write-only REST API (sealed-box); environment/repository scopes; Phase 2 |
 | `aws_secrets_manager` | 🧩 typed + factory stub | Phase 2 |
 | `hashicorp_vault` | 🧩 typed + factory stub    | token/approle/kubernetes auth; Phase 2 |
 | `vercel`          | 🧩 typed + factory stub    | production/preview/development targets; Phase 2 |
 | `shell`           | 🧩 typed + factory stub    | generic escape hatch via push/pull commands; Phase 2 |
 
-Non-`env_file` providers parse successfully in `secretweaver.yaml` (so
+Non-implemented providers parse successfully in `secretweaver.yaml` (so
 `check` can validate forward-looking schemas) but the provider factory in
 `src/providers/mod.rs` returns `ProviderError::Unsupported` for them.
 
@@ -50,19 +50,79 @@ Behavior:
   written double-quoted with `\\` and `\"` escapes; other values are written
   bare. Parent directories are created as needed.
 - **Round-tripping**: double-quoted values are unescaped on read.
-- **Known limitations**: inline comments after values are not stripped;
-  multi-line values are unsupported.
+- **Supported constructs**: `export KEY=value` round-trips; unquoted inline
+  ` #` comments are stripped; multiline values via raw double-quoted blocks
+  or `\n` escapes round-trip losslessly.
 
-Every provider must pass the shared conformance suite in
+Every readable provider must pass the shared conformance suite in
 `src/providers/conformance.rs` (health check, set/get/update, exists,
 list_keys, delete) — the `.env` provider runs it as a unit test.
+Write-only providers (`github_actions`) are exempt by design and instead
+verify encryption-on-the-wire against a mock HTTP server.
+
+## `github_actions` details
+
+```yaml
+providers:
+  - type: github_actions
+    repository: "octocat/hello-world"
+    environment: "production"        # optional; omit for repository-only secrets
+    token_env_var: "GITHUB_TOKEN"    # optional; this is the default
+```
+
+**Authentication.** The token is read from `token_env_var` (default
+`GITHUB_TOKEN`) — never from the schema. The automatic `GITHUB_TOKEN`
+**cannot manage Actions secrets** (there is no `secrets` job permission
+key) — use a fine-grained PAT with *Repository permissions → Secrets (read
+and write)* or a classic PAT with `repo`, stored as a repository secret:
+
+```yaml
+steps:
+  - run: secretweaver push --stage production --ci
+    env:
+      GITHUB_TOKEN: ${{ secrets.SECRETS_ADMIN_TOKEN }}
+```
+
+(or set `token_env_var: SW_SECRETS_TOKEN` on the provider and expose that
+variable instead).
+
+**Write-only.** GitHub never returns secret values over the API. `get`
+returns `****`, `diff` works on key presence only, and the value-dependent
+checks in `validate` are skipped (presence and dependencies still enforced;
+needs network + token). `pull` is rejected with guidance.
+
+**Scope resolution** (`provider_options.github_actions.scope`, per secret;
+see ADR-0013):
+
+| stage provider `environment:` | `scope`        | pushed to                        |
+|-------------------------------|----------------|----------------------------------|
+| unset                         | unset          | repository secrets               |
+| unset                         | `repository`   | repository secrets               |
+| unset                         | `environment`  | **error** — set `environment:` on the stage provider |
+| set                           | unset          | that environment's secrets       |
+| set                           | `environment`  | that environment's secrets       |
+| set                           | `repository`   | repository secrets               |
+
+`key_name` overrides the provider-facing name (`PROD_DB_URL` for schema key
+`PROD_DATABASE_URL`); the schema key stays stable. Secret names must match
+`[A-Za-z_][A-Za-z0-9_]*` and must not start with `GITHUB_`.
+`secretweaver info` shows the effective scope/key per secret, and
+`push --dry-run` prints the resolved plan without needing a token.
+
+**GitHub Enterprise Server:** set `SW_GITHUB_API_URL` to the API root, e.g.
+`https://ghe.example.com/api/v3` (default `https://api.github.com`).
+
+**Values** are encrypted client-side (NaCl sealed box, `crypto_box_seal`)
+against the per-scope public key; 401/403/404/422 map to errors with
+remediation hints (token validity, PAT permission for secrets, repository
+spelling/visibility, name rules).
 
 ## Design contract (all providers)
 
 - `get`/`get_all` may return values only when the backend supports it.
-  GitHub Actions secrets are write-only; the GitHub provider will expose
-  `exists()`/`list_keys()` and mask values with `***` on `get_all`
-  (see the GitHub Actions provider spec in the roadmap / FRD FR-PRV-4).
+  GitHub Actions secrets are write-only; the provider exposes
+  `exists()`/`list_keys()` and masks values as `****` on `get_all`
+  (FR-PRV-4). `pull` is refused for such providers before any network call.
 - `list_keys` never returns values.
 - The CLI never logs values unless `--show-values` is explicitly passed to
   `list`.

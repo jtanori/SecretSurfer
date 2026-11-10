@@ -47,6 +47,7 @@ review), **Demo** (walkthrough on a real project).
 | FR-CLI-13 | `doctor` SHALL diagnose the environment: schema discovery, provider health checks, PATH resolution, Rust vs MSRV | P2 | 2 | Demo |
 | FR-CLI-14 | `diff --stage S` SHALL report created/updated/unchanged keys (not only missing/extra) | P1 | 2 | Test |
 | FR-CLI-15 | `explain` SHALL provide human-readable explanations for validation failures (offline heuristics first) | P2 | 5 | Demo |
+| FR-CLI-16 | `completions <SHELL>` SHALL emit a valid completion script for `bash`, `zsh`, `fish`, `powershell`, `elvish` to stdout, generated from the live CLI definition | P1 | 2 | Test |
 
 ## FR-PRV — Providers
 

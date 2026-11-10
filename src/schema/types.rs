@@ -240,12 +240,30 @@ pub struct GroupDefinition {
     pub secrets: Vec<String>,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct ProviderSecretOptions {
     #[serde(default)]
     pub scope: Option<String>,
     #[serde(default)]
     pub key_name: Option<String>,
+}
+
+impl SecretDefinition {
+    /// Effective provider options for `provider` (the provider type name,
+    /// e.g. `github_actions`), if configured on this secret.
+    pub fn options_for(&self, provider: &str) -> Option<&ProviderSecretOptions> {
+        self.provider_options.get(provider)
+    }
+
+    /// The key name the provider should use for this secret: the configured
+    /// `key_name` override, or the schema key unchanged.
+    pub fn provider_key_name(&self, provider: &str, schema_key: &str) -> String {
+        self.provider_options
+            .get(provider)
+            .and_then(|o| o.key_name.as_deref())
+            .unwrap_or(schema_key)
+            .to_string()
+    }
 }
 
 fn default_true() -> bool {

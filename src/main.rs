@@ -5,9 +5,11 @@
 //! - `1` — generic failure / validation failed
 
 use anyhow::Result;
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
+use clap_complete::Shell;
 use colored::*;
 use std::collections::HashMap;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use secretweaver::engine::checker;
@@ -15,7 +17,8 @@ use secretweaver::providers;
 use secretweaver::providers::traits::SecretProvider;
 use secretweaver::schema::dependency::{DependencyGraph, ValidationIssue};
 use secretweaver::schema::parser;
-use secretweaver::schema::types::{ProviderConfig, SecretWeaverSchema};
+use secretweaver::schema::types::{ProviderConfig, SecretDefinition, SecretWeaverSchema};
+use secretweaver::stage::resolver::{self, SecretRequirement};
 
 // ─── CLI Definition ──────────────────────────────────────────
 
@@ -118,6 +121,12 @@ enum Commands {
     },
     /// Show schema metadata (project, stages, secrets, groups).
     Info,
+    /// Print a shell completion script to stdout (bash, zsh, fish, powershell, elvish).
+    Completions {
+        /// Target shell.
+        #[arg(value_enum)]
+        shell: Shell,
+    },
 }
 
 // ─── Main ────────────────────────────────────────────────────
@@ -159,10 +168,38 @@ async fn run(cli: Cli) -> Result<i32> {
         Commands::Generate { key, stdout } => cmd_generate(&cli.config, &key, stdout),
         Commands::Diff { stage } => cmd_diff(&cli.config, &stage).await,
         Commands::Info => cmd_info(&cli.config),
+        Commands::Completions { shell } => cmd_completions(shell),
     }
 }
 
 // ─── Helpers ─────────────────────────────────────────────────
+
+/// Effective requirements for a stage, including inherited stages
+/// (`inherits_from`, resolved base-first). Unknown stages yield an empty map
+/// — the provider lookup for the stage will surface the error.
+fn effective_for(schema: &SecretWeaverSchema, stage: &str) -> HashMap<String, SecretRequirement> {
+    resolver::effective_requirements(schema, stage).unwrap_or_default()
+}
+
+/// Effective `default:` for a secret on `stage`: child-stage defaults win,
+/// then parents base-first. Returns None when no default applies anywhere
+/// in the chain.
+fn effective_default<'m>(def: &'m SecretDefinition, chain: &[String]) -> Option<&'m String> {
+    for chain_stage in chain.iter().rev() {
+        if let Some(value) = def.default.get(chain_stage) {
+            return Some(value);
+        }
+    }
+    None
+}
+
+/// The effective requirement (required/optional) of `def` for `stage`.
+fn requirement_for<'a>(
+    effective: &'a HashMap<String, SecretRequirement>,
+    name: &str,
+) -> Option<&'a SecretRequirement> {
+    effective.get(name)
+}
 
 fn config_path(path: &str) -> &Path {
     Path::new(path)
@@ -192,7 +229,7 @@ fn get_provider_for_stage(
         .first()
         .ok_or_else(|| anyhow::anyhow!("Stage '{}' has no providers configured", stage))?;
     let resolved = providers::resolve_against_schema_dir(schema_dir, provider_cfg);
-    providers::create_provider(&resolved).map_err(|e| anyhow::anyhow!("{}", e))
+    providers::create_provider(&resolved, &schema.secrets).map_err(|e| anyhow::anyhow!("{}", e))
 }
 
 // ─── init ────────────────────────────────────────────────────
@@ -371,23 +408,28 @@ async fn cmd_validate(
             }
         }
         OutputFormat::Human => {
+            let effective = effective_for(&schema, stage);
+
             println!(
                 "{}",
                 format!("Validation Report: {}", stage).bold().underline()
             );
             println!();
 
-            for (name, def) in &schema.secrets {
-                let is_required = def.required.iter().any(|s| s.as_str() == stage);
-                let is_optional = def.optional.iter().any(|s| s.as_str() == stage);
-                if !is_required && !is_optional {
-                    continue;
-                }
+            for name in schema.secrets.keys() {
+                let is_required = requirement_for(&effective, name)
+                    .map(|r| r.is_required())
+                    .unwrap_or(false);
+                let is_optional =
+                    requirement_for(&effective, name) == Some(&SecretRequirement::Optional);
 
                 let issue = report
                     .issues
                     .iter()
                     .find(|i| i.secret_name() == name.as_str());
+                if !is_required && !is_optional && issue.is_none() {
+                    continue;
+                }
                 match issue {
                     Some(i) if i.is_error() => {
                         println!("  {} {:<25} {}", "✗".red(), name, format_issue(i));
@@ -396,7 +438,13 @@ async fn cmd_validate(
                         println!("  {} {:<25} {}", "○".yellow(), name, format_issue(i));
                     }
                     None => {
-                        let tag = if is_required { "required" } else { "optional" };
+                        let tag = if is_required {
+                            "required"
+                        } else if is_optional {
+                            "optional"
+                        } else {
+                            "conditional"
+                        };
                         println!("  {} {:<25} present ({})", "✓".green(), name, tag);
                     }
                 }
@@ -451,7 +499,13 @@ fn format_issue(issue: &ValidationIssue) -> String {
 async fn cmd_push(config: &str, stage: &str, from: Option<String>, dry_run: bool) -> Result<i32> {
     let schema = load_schema(config)?;
     let schema_dir = schema_dir(config);
-    let provider = get_provider_for_stage(&schema, &schema_dir, stage)?;
+    // Dry-run never touches the provider — construct it lazily so a plan
+    // can be printed without credentials.
+    let provider = if dry_run {
+        None
+    } else {
+        Some(get_provider_for_stage(&schema, &schema_dir, stage)?)
+    };
 
     // `--from` is resolved against the caller's CWD; the schema's own
     // provider path is resolved against the schema directory.
@@ -487,6 +541,12 @@ async fn cmd_push(config: &str, stage: &str, from: Option<String>, dry_run: bool
         return Ok(0);
     }
 
+    let provider_label = schema
+        .stages
+        .get(stage)
+        .and_then(|s| s.providers.first())
+        .map(|c| c.type_name().to_string())
+        .unwrap_or_else(|| "provider".to_string());
     println!(
         "{} {} secrets to {} ({})...",
         if dry_run {
@@ -495,15 +555,57 @@ async fn cmd_push(config: &str, stage: &str, from: Option<String>, dry_run: bool
             "Pushing"
         },
         secrets.len(),
-        provider.name(),
+        provider_label,
         stage
     );
 
+    // For github_actions stages, compute the effective provider target
+    // (scope + key_name) for each secret to print a truthful dry-run plan.
+    let gha_target = |key: &str| -> Option<String> {
+        let stage_cfg = schema.stages.get(stage)?;
+        let def = schema.secrets.get(key);
+        match stage_cfg.providers.first() {
+            Some(ProviderConfig::GitHubActions { environment, .. }) => {
+                let opts = def.and_then(|d| d.provider_options.get("github_actions"));
+                let scope = match (
+                    opts.and_then(|o| o.scope.as_deref()),
+                    environment.as_deref(),
+                ) {
+                    (Some("repository"), _) => "repository".to_string(),
+                    (Some("environment"), Some(env)) => format!("environment '{env}'"),
+                    (Some("environment"), None) => {
+                        "environment (unconfigured — will fail)".to_string()
+                    }
+                    (_, Some(env)) => format!("environment '{env}'"),
+                    (_, None) => "repository".to_string(),
+                };
+                let key_name = opts
+                    .and_then(|o| o.key_name.clone())
+                    .unwrap_or_else(|| key.to_string());
+                Some(format!("{scope} · {key_name}"))
+            }
+            _ => None,
+        }
+    };
+
     for s in &secrets {
+        let plan = gha_target(&s.key);
         if dry_run {
-            println!("  {} {} [{}]", "→".cyan(), s.key, "dry run".dimmed());
+            match &plan {
+                Some(target) => println!(
+                    "  {} {} {} [{}]",
+                    "→".cyan(),
+                    s.key,
+                    format!("→ {target}").dimmed(),
+                    "dry run".dimmed()
+                ),
+                None => println!("  {} {} [{}]", "→".cyan(), s.key, "dry run".dimmed()),
+            }
             continue;
         }
+        let Some(provider) = provider.as_ref() else {
+            anyhow::bail!("internal error: provider not constructed for non-dry-run push");
+        };
         let result = provider
             .set(&s.key, &s.value)
             .await
@@ -513,7 +615,16 @@ async fn cmd_push(config: &str, stage: &str, from: Option<String>, dry_run: bool
             providers::traits::WriteResult::Updated => "updated".yellow(),
             providers::traits::WriteResult::Unchanged => "unchanged".dimmed(),
         };
-        println!("  {} {} [{}]", "✓".green(), s.key, tag);
+        match &plan {
+            Some(target) => println!(
+                "  {} {} {} [{}]",
+                "✓".green(),
+                s.key,
+                format!("→ {target}").dimmed(),
+                tag
+            ),
+            None => println!("  {} {} [{}]", "✓".green(), s.key, tag),
+        }
     }
 
     if !dry_run {
@@ -528,6 +639,16 @@ async fn cmd_pull(config: &str, stage: &str, output: Option<String>) -> Result<i
     let schema = load_schema(config)?;
     let schema_dir = schema_dir(config);
     let provider = get_provider_for_stage(&schema, &schema_dir, stage)?;
+    if !provider.values_readable() {
+        anyhow::bail!(
+            "pull is not supported for the '{}' provider: secret values are write-only and can \
+             never be read back. Seed local files from your team's `.env.<stage>` instead — e.g. \
+             `secretweaver push --from .env.{} --stage {}`.",
+            provider.name(),
+            stage,
+            stage
+        );
+    }
     let secrets = provider
         .get_all()
         .await
@@ -589,9 +710,12 @@ async fn cmd_list(config: &str, stage: &str, show_values: bool) -> Result<i32> {
     );
     println!("{}", "─".repeat(70));
 
+    let effective = effective_for(&schema, stage);
+    let chain =
+        resolver::resolve_inheritance(&schema, stage).unwrap_or_else(|_| vec![stage.to_string()]);
+
     for (name, def) in &schema.secrets {
-        let is_relevant = def.required.iter().any(|s| s.as_str() == stage)
-            || def.optional.iter().any(|s| s.as_str() == stage);
+        let is_relevant = effective.contains_key(name);
         if !is_relevant {
             continue;
         }
@@ -605,7 +729,7 @@ async fn cmd_list(config: &str, stage: &str, show_values: bool) -> Result<i32> {
                 val.clone()
             };
             ("✓ set".green().to_string(), shown)
-        } else if let Some(default) = def.default.get(stage) {
+        } else if let Some(default) = effective_default(def, &chain) {
             ("○ default".dimmed().to_string(), format!("({})", default))
         } else {
             ("○ unset".dimmed().to_string(), "—".to_string())
@@ -692,17 +816,25 @@ async fn cmd_diff(config: &str, stage: &str) -> Result<i32> {
     let mut missing = Vec::new();
     let mut extras = Vec::new();
 
-    for (name, def) in &schema.secrets {
-        let relevant = def.required.iter().any(|s| s.as_str() == stage)
-            || def.optional.iter().any(|s| s.as_str() == stage);
-        if relevant && !keys.contains(name) {
-            let tag = if def.required.iter().any(|s| s.as_str() == stage) {
-                "required"
-            } else {
-                "optional"
-            };
-            missing.push(format!("  + {} [MISSING ({})]", name, tag));
+    let effective = effective_for(&schema, stage);
+
+    for name in schema.secrets.keys() {
+        if !effective.contains_key(name) {
+            continue;
         }
+        if keys.contains(name) {
+            continue;
+        }
+        let tag = if effective
+            .get(name)
+            .map(|r| r.is_required())
+            .unwrap_or(false)
+        {
+            "required"
+        } else {
+            "optional"
+        };
+        missing.push(format!("  + {} [MISSING ({})]", name, tag));
     }
 
     for key in &keys {
@@ -787,6 +919,24 @@ fn cmd_info(config: &str) -> Result<i32> {
             stages.join(", "),
             sens
         );
+        let mut provider_opts: Vec<_> = def.provider_options.iter().collect();
+        provider_opts.sort_by(|a, b| a.0.cmp(b.0));
+        for (provider, opts) in provider_opts {
+            let mut subopts: Vec<String> = Vec::new();
+            if let Some(key_name) = &opts.key_name {
+                subopts.push(format!("key={}", key_name));
+            }
+            if let Some(scope) = &opts.scope {
+                subopts.push(format!("scope={}", scope));
+            }
+            if !subopts.is_empty() {
+                println!(
+                    "      {} provider_options: {}",
+                    "↳".dimmed(),
+                    format!("{}({})", provider, subopts.join(", ")).dimmed()
+                );
+            }
+        }
         required_count += def.required.len();
         optional_count += def.optional.len();
         if def.sensitive {
@@ -815,5 +965,20 @@ fn cmd_info(config: &str) -> Result<i32> {
         }
     }
 
+    Ok(0)
+}
+
+// ─── completions ─────────────────────────────────────────────
+
+/// Write the completion script for `shell` to stdout.
+///
+/// The script is generated at runtime from the same `clap` definition that
+/// parses the CLI, so completions can never drift from the real commands and
+/// flags. Nothing but the script goes to stdout — diagnostics belong on stderr.
+fn cmd_completions(shell: Shell) -> Result<i32> {
+    let mut cmd = Cli::command();
+    let bin_name = cmd.get_name().to_string();
+    let mut out = io::stdout().lock();
+    clap_complete::generate(shell, &mut cmd, bin_name, &mut out);
     Ok(0)
 }

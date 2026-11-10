@@ -23,6 +23,8 @@ path = "src/lib.rs"
 [dependencies]
 # CLI
 clap = { version = "4", features = ["derive", "env"] }
+# `secretweaver completions <shell>` — runtime generation from the clap definition.
+clap_complete = "4"
 
 # Async runtime
 tokio = { version = "1", features = ["full"] }
@@ -52,7 +54,14 @@ colored = "2"
 rand = "0.8"
 uuid = { version = "1", features = ["v4"] }
 
+# HTTP client for providers (rustls — no system OpenSSL needed)
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+
+# libsodium bindings for GitHub's sealed-box (NaCl crypto_box_seal) secret encryption
+sodiumoxide = "0.2"
+
 [dev-dependencies]
 tempfile = "3"
 assert_cmd = "2"
 predicates = "3"
+wiremock = "0.6"

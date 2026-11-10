@@ -18,6 +18,7 @@ use std::path::Path;
 use super::types::{SecretFormat, SecretWeaverSchema};
 
 pub fn parse_schema(yaml_str: &str) -> Result<SecretWeaverSchema> {
+    reject_unknown_fields(yaml_str)?;
     let schema: SecretWeaverSchema =
         serde_yaml::from_str(yaml_str).context("Failed to parse YAML schema")?;
 
@@ -29,6 +30,216 @@ pub fn load_schema(path: &Path) -> Result<SecretWeaverSchema> {
     let content = std::fs::read_to_string(path)
         .with_context(|| format!("Cannot read schema file: {}", path.display()))?;
     parse_schema(&content)
+}
+
+// ─── Unknown-field rejection (ADR-0012) ───────────────────────────────
+//
+// serde alone cannot express "these keys are the only allowed ones" for the
+// internally-tagged provider enum (`#[serde(tag = "type")]`), so strictness
+// is enforced once, up front, by walking the raw YAML tree instead of
+// relying on per-struct attributes. Unknown keys are a hard error with a
+// precise path (e.g. `secrets.DATABASE_URL: unknown field 'requied'`).
+
+const KNOWN_ROOT: &[&str] = &["version", "project", "stages", "secrets", "groups"];
+const KNOWN_PROJECT: &[&str] = &["name", "description"];
+const KNOWN_STAGE: &[&str] = &["description", "providers", "inherits_from"];
+const KNOWN_SECRET: &[&str] = &[
+    "description",
+    "required",
+    "optional",
+    "required_when",
+    "format",
+    "pattern",
+    "example",
+    "default",
+    "min_length",
+    "max_length",
+    "enum_values",
+    "sensitive",
+    "depends_on",
+    "generate",
+    "tags",
+    "provider_options",
+];
+const KNOWN_CONDITIONAL: &[&str] = &["condition", "stages"];
+const KNOWN_GENERATE: &[&str] = &["type", "length", "charset"];
+const KNOWN_GROUP: &[&str] = &["description", "secrets"];
+const KNOWN_PROVIDER_OPTION: &[&str] = &["scope", "key_name"];
+const KNOWN_PROVIDERS: &[&str] = &[
+    "env_file",
+    "github_actions",
+    "aws_secrets_manager",
+    "hashicorp_vault",
+    "vercel",
+    "shell",
+];
+
+fn provider_fields(provider_type: &str) -> Option<&'static [&'static str]> {
+    match provider_type {
+        "env_file" => Some(&["type", "path", "create_if_missing"]),
+        "github_actions" => Some(&["type", "repository", "environment", "token_env_var"]),
+        "aws_secrets_manager" => Some(&["type", "region", "prefix", "profile"]),
+        "hashicorp_vault" => Some(&["type", "address", "path", "auth_method"]),
+        "vercel" => Some(&["type", "project_id", "team_id", "target"]),
+        "shell" => Some(&["type", "push_command", "pull_command", "check_command"]),
+        _ => None,
+    }
+}
+
+fn mapping_any<'a>(v: &'a serde_yaml::Value, path: &str) -> Result<&'a serde_yaml::Mapping> {
+    v.as_mapping()
+        .ok_or_else(|| anyhow::anyhow!("{}: expected a mapping", path))
+}
+
+fn checked_mapping<'a>(
+    v: &'a serde_yaml::Value,
+    allowed: &[&str],
+    path: &str,
+) -> Result<&'a serde_yaml::Mapping> {
+    let mapping = mapping_any(v, path)?;
+    for key in mapping.keys() {
+        let key = key
+            .as_str()
+            .ok_or_else(|| anyhow::anyhow!("{}: keys must be strings", path))?;
+        if !allowed.contains(&key) {
+            anyhow::bail!(
+                "{}: unknown field '{}' (supported: {})",
+                path,
+                key,
+                allowed.join(", ")
+            );
+        }
+    }
+    Ok(mapping)
+}
+
+fn field<'m>(mapping: &'m serde_yaml::Mapping, key: &str) -> Option<&'m serde_yaml::Value> {
+    mapping.get(serde_yaml::Value::String(key.to_string()))
+}
+
+fn iter_entries<'m>(
+    mapping: &'m serde_yaml::Mapping,
+    path: &str,
+) -> Result<Vec<(&'m str, &'m serde_yaml::Value)>> {
+    let mut out = Vec::with_capacity(mapping.len());
+    for (k, v) in mapping {
+        let key = k.as_str().ok_or_else(|| {
+            anyhow::anyhow!("{}: keys must be strings (got a non-string key)", path)
+        })?;
+        out.push((key, v));
+    }
+    Ok(out)
+}
+
+fn reject_unknown_fields(yaml_str: &str) -> Result<()> {
+    let root: serde_yaml::Value =
+        serde_yaml::from_str(yaml_str).context("Failed to parse YAML schema")?;
+    let root_map = checked_mapping(&root, KNOWN_ROOT, "secretweaver.yaml")?;
+
+    if let Some(project) = field(root_map, "project") {
+        checked_mapping(project, KNOWN_PROJECT, "project")?;
+    }
+
+    if let Some(stages) = field(root_map, "stages") {
+        for (stage_name, stage_cfg) in iter_entries(mapping_any(stages, "stages")?, "stages")? {
+            let path = format!("stages.{}", stage_name);
+            let sm = checked_mapping(stage_cfg, KNOWN_STAGE, &path)?;
+            if let Some(providers) = field(sm, "providers") {
+                let seq = providers
+                    .as_sequence()
+                    .ok_or_else(|| anyhow::anyhow!("{}.providers: expected a list", path))?;
+                for (i, provider) in seq.iter().enumerate() {
+                    let ppath = format!("{}.providers[{}]", path, i);
+                    let pm = mapping_any(provider, &ppath)?;
+                    let ptype = field(pm, "type").and_then(|t| t.as_str()).ok_or_else(|| {
+                        anyhow::anyhow!("{}: missing required field 'type'", ppath)
+                    })?;
+                    let allowed = provider_fields(ptype).ok_or_else(|| {
+                        anyhow::anyhow!(
+                            "{}: unknown provider type '{}' (supported: {})",
+                            ppath,
+                            ptype,
+                            KNOWN_PROVIDERS.join(", ")
+                        )
+                    })?;
+                    checked_mapping(provider, allowed, &ppath)?;
+                }
+            }
+        }
+    }
+
+    if let Some(secrets) = field(root_map, "secrets") {
+        for (secret_name, sdef) in iter_entries(mapping_any(secrets, "secrets")?, "secrets")? {
+            let path = format!("secrets.{}", secret_name);
+            let sm = checked_mapping(sdef, KNOWN_SECRET, &path)?;
+
+            if let Some(rw) = field(sm, "required_when") {
+                let seq = rw
+                    .as_sequence()
+                    .ok_or_else(|| anyhow::anyhow!("{}.required_when: expected a list", path))?;
+                for (i, cond) in seq.iter().enumerate() {
+                    let cpath = format!("{}.required_when[{}]", path, i);
+                    checked_mapping(cond, KNOWN_CONDITIONAL, &cpath)?;
+                }
+            }
+
+            if let Some(gen) = field(sm, "generate") {
+                let gpath = format!("{}.generate", path);
+                checked_mapping(gen, KNOWN_GENERATE, &gpath)?;
+            }
+
+            if let Some(defaults) = field(sm, "default") {
+                mapping_any(defaults, &format!("{}.default", path))?;
+            }
+
+            if let Some(po) = field(sm, "provider_options") {
+                let popath = format!("{}.provider_options", path);
+                for (provider, opts) in iter_entries(mapping_any(po, &popath)?, &popath)? {
+                    if !KNOWN_PROVIDERS.contains(&provider) {
+                        anyhow::bail!(
+                            "{}: unknown provider '{}' (supported: {})",
+                            popath,
+                            provider,
+                            KNOWN_PROVIDERS.join(", ")
+                        );
+                    }
+                    let opath = format!("{}.{}", popath, provider);
+                    let om = checked_mapping(opts, KNOWN_PROVIDER_OPTION, &opath)?;
+                    if let Some(scope) = field(om, "scope").filter(|v| !v.is_null()) {
+                        let scope = scope
+                            .as_str()
+                            .ok_or_else(|| anyhow::anyhow!("{}.scope: expected a string", opath))?;
+                        if provider == "github_actions"
+                            && !["repository", "environment"].contains(&scope)
+                        {
+                            anyhow::bail!(
+                                "{}.scope must be 'repository' or 'environment' (got '{}')",
+                                opath,
+                                scope
+                            );
+                        }
+                    }
+                    if let Some(key_name) = field(om, "key_name").filter(|v| !v.is_null()) {
+                        let key_name = key_name.as_str().ok_or_else(|| {
+                            anyhow::anyhow!("{}.key_name: expected a string", opath)
+                        })?;
+                        if key_name.trim().is_empty() {
+                            anyhow::bail!("{}.key_name must not be empty", opath);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some(groups) = field(root_map, "groups") {
+        for (group_name, gdef) in iter_entries(mapping_any(groups, "groups")?, "groups")? {
+            let path = format!("groups.{}", group_name);
+            checked_mapping(gdef, KNOWN_GROUP, &path)?;
+        }
+    }
+
+    Ok(())
 }
 
 fn validate_schema(schema: &SecretWeaverSchema) -> Result<()> {
@@ -439,6 +650,158 @@ secrets:
     max_length: 16
 "#;
         assert!(parse_schema(yaml).is_err());
+    }
+
+    #[test]
+    fn reject_unknown_root_key() {
+        let yaml = MINIMAL.replace("stages:", "stgs:");
+        let err = parse_schema(&yaml).unwrap_err().to_string();
+        assert!(err.contains("unknown field 'stgs'"), "got: {}", err);
+    }
+
+    #[test]
+    fn reject_unknown_secret_key_typo() {
+        let yaml = MINIMAL.replace("required:", "requied:");
+        let err = parse_schema(&yaml).unwrap_err().to_string();
+        assert!(err.contains("requied"), "got: {}", err);
+    }
+
+    #[test]
+    fn reject_unknown_provider_field() {
+        let yaml = r#"
+version: "1"
+project:
+  name: "test"
+stages:
+  local:
+    providers:
+      - type: github_actions
+        repository: "org/repo"
+        repostory: "typo"
+secrets:
+  KEY:
+    required: [local]
+"#;
+        let err = parse_schema(yaml).unwrap_err().to_string();
+        assert!(err.contains("repostory"), "got: {}", err);
+    }
+
+    #[test]
+    fn reject_unknown_provider_type() {
+        let yaml = r#"
+version: "1"
+project:
+  name: "test"
+stages:
+  local:
+    providers:
+      - type: gcp_secret_manager
+        project: "x"
+secrets:
+  KEY:
+    required: [local]
+"#;
+        let err = parse_schema(yaml).unwrap_err().to_string();
+        assert!(err.contains("gcp_secret_manager"), "got: {}", err);
+    }
+
+    #[test]
+    fn reject_unknown_generate_key() {
+        let yaml = r#"
+version: "1"
+project:
+  name: "test"
+stages:
+  local:
+    providers:
+      - type: env_file
+        path: ".env"
+secrets:
+  KEY:
+    required: [local]
+    generate:
+      type: random
+      lenght: 32
+"#;
+        let err = parse_schema(yaml).unwrap_err().to_string();
+        assert!(err.contains("lenght"), "got: {}", err);
+    }
+
+    #[test]
+    fn reject_invalid_github_actions_scope() {
+        let yaml = r#"
+version: "1"
+project:
+  name: "test"
+stages:
+  local:
+    providers:
+      - type: github_actions
+        repository: "org/repo"
+secrets:
+  KEY:
+    required: [local]
+    provider_options:
+      github_actions:
+        scope: org
+"#;
+        let err = parse_schema(yaml).unwrap_err().to_string();
+        assert!(err.contains("repository"), "got: {}", err);
+    }
+
+    #[test]
+    fn reject_empty_key_name_override() {
+        let yaml = r#"
+version: "1"
+project:
+  name: "test"
+stages:
+  local:
+    providers:
+      - type: github_actions
+        repository: "org/repo"
+secrets:
+  KEY:
+    required: [local]
+    provider_options:
+      github_actions:
+        key_name: "   "
+"#;
+        let err = parse_schema(yaml).unwrap_err().to_string();
+        assert!(err.contains("key_name"), "got: {}", err);
+    }
+
+    #[test]
+    fn parse_provider_options_roundtrip() {
+        let yaml = r#"
+version: "1"
+project:
+  name: "test"
+stages:
+  local:
+    providers:
+      - type: github_actions
+        repository: "org/repo"
+secrets:
+  DATABASE_URL:
+    required: [local]
+    provider_options:
+      github_actions:
+        scope: environment
+        key_name: STAGING_DB_URL
+"#;
+        let schema = parse_schema(yaml).unwrap();
+        let def = &schema.secrets["DATABASE_URL"];
+        assert_eq!(
+            def.provider_key_name("github_actions", "DATABASE_URL"),
+            "STAGING_DB_URL"
+        );
+        let opts = def.options_for("github_actions").unwrap();
+        assert_eq!(opts.scope.as_deref(), Some("environment"));
+        assert_eq!(
+            def.provider_key_name("env_file", "DATABASE_URL"),
+            "DATABASE_URL"
+        );
     }
 
     #[test]

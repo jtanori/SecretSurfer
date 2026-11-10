@@ -21,8 +21,9 @@ src/
 ├── providers/
 │   ├── traits.rs        # SecretProvider, SecretValue, WriteResult, ProviderError
 │   ├── mod.rs           # create_provider factory + resolve_against_schema_dir
-│   ├── env_file.rs      # .env implementation (MVP)
-│   └── conformance.rs   # shared behavioral suite for all providers
+│   ├── env_file.rs      # .env implementation
+│   ├── github_actions.rs # GitHub Actions secrets (Phase 2)
+│   └── conformance.rs   # shared behavioral suite (write-only exemption — see §6A)
 ├── engine/
 │   └── checker.rs       # validate_stage → ValidationReport (format-independent)
 ├── stage/
@@ -53,16 +54,20 @@ Design rules:
   `is_error()` is true for everything except `SkippedDueToDependency`.
 - `SecretProvider` (async trait): `health_check`, `get`, `get_all`, `set`,
   `delete`, `exists`, `list_keys`, `set_many` (default: sequential set).
-  `list_keys` never returns values.
+  `list_keys` never returns values. `values_readable()` defaults to `true`;
+  write-only providers (GitHub Actions) return `false` — presence is still
+  enforced, format/pattern/length checks are skipped, and `pull` is
+  refused before any network call.
 
 ## 3. Validation Pipeline
 
 ```
-parse_schema (YAML → types)
+parse_schema (YAML → reject unknown keys → types)
   → validate_schema (version, stages exist, enum/regex/length/groups, inheritance acyclic)
   → DependencyGraph::build (unknown refs + cycles)
   → provider.get_all()                      # present values
-  → evaluate_requirements                    # deps-aware missing/skips/conditionals
+  → evaluate_requirements                    # deps-aware missing/skips/conditionals,
+                                            # inheritance-expanded (base-first)
   → check_format + pattern + length + enum  # for present values only
   → ValidationReport { issues, counts, passed }
 ```
@@ -94,23 +99,72 @@ else is false.
 
 - Lines `KEY=value`; `#` comments and blanks skipped; optional matching
   surrounding quotes.
-- Values containing whitespace, `#`, `=`, quotes, or empty get written
-  double-quoted with `\\` → `\\\\` and `"` → `\\"` escapes; reads unescape.
+- `export KEY=value` prefix honored on read and preserved on write.
+- Unquoted values cannot contain a `#` preceded by whitespace — it starts an
+  inline comment (`KEY= # note` reads as empty). A `#` not preceded by
+  whitespace (or at position 0) is part of the value.
+- Double-quoted values unescape `\`, `\"`, `\n`, `\t`, `\r` on read; writes
+  escape identically and always emit single-line entries. Raw multiline
+  double-quoted blocks on disk are read (Phase 2 hardening).
+- Values containing whitespace, `#`, `=`, quotes, or control characters are
+  written double-quoted with escapes; reads unescape (escape-aware
+  closing-quote scan).
 - Writers always emit `# Managed by SecretWeaver` header + entries; parents
-  created as needed; **single-line values only** (no multiline, no inline
-  comments — inline comment text is part of the value).
+  created as needed.
 - Read-modify-write per `set` — not atomic via rename; acceptable for MVP,
   revisit with a lockfile (`.secretweaver.lock`) in Phase 3 for concurrent
   writers.
+
+## 6A. GitHub Actions Provider Semantics
+
+- Token from the environment variable named by `token_env_var`
+  (default `GITHUB_TOKEN`) — never from the schema. Missing/empty →
+  actionable `ProviderError::Auth` (CI example included).
+- `repository: "owner/repo"` validated at construction; `SW_GITHUB_API_URL`
+  overrides the API base (GitHub Enterprise Server, e.g.
+  `https://ghe.example.com/api/v3`).
+- Values are **write-only** (sealed-box encryption, `crypto_box_seal`,
+  keypair fetched from the `public-key` endpoint per scope). `get`/`get_all`
+  return `****` placeholders with `write_only`/`masked` metadata;
+  `values_readable()` is `false`; the conformance suite is not wired up
+  (see `conformance.rs` docs) — wire-level tests use a mock HTTP server.
+- Scope resolution (ADR-0013): per-secret
+  `provider_options.github_actions.scope` ∈ {`repository`, `environment`}.
+  Default: `environment` when the stage provider sets `environment:`,
+  else `repository`. `scope: environment` without a stage-level
+  `environment:` fails fast with an actionable error (before any HTTP
+  call). `key_name` overrides the provider-facing name; `list_keys`
+  reverse-maps back to schema keys, and `diff` compares schema keys.
+  Duplicate effective names across secrets are a construction-time error.
+  Secret names must match `[A-Za-z_][A-Za-z0-9_]*` and must not start with
+  `GITHUB_` (validated at construction and on the wire).
+- `WriteResult`: 201 → `Created`, 204 → `Updated` (PUT).
+- `exists` → GET returns 200/404. `delete` → 204/404. `list_keys` merges
+  the scopes actually in use (repository + environment when mixed).
+- Error mapping (all actionable): 401 → `Auth` (token validity, CI
+  `env:` hint); 403 → `Auth` (permission remediation — the automatic
+  GITHUB_TOKEN cannot manage Actions secrets; fine-grained PAT *Secrets
+  (read and write)* or classic PAT `repo` scope; rate-limit message
+  detected and called out); 404 → `NotFound` (repository/environment
+  spelling, hidden resources, token visibility); 422 → `Validation`
+  (secret-name rules). List endpoints follow `Link` pagination
+  (`per_page=100`).
+- `validate` on a github_actions stage makes HTTP calls (`list` endpoint)
+  and needs a working token; presence/dependency logic applies, value
+  checks are skipped. `push --dry-run` performs **no** provider calls and
+  needs no credentials; its plan prints effective scope and key name.
+  `pull` is refused up front with guidance.
 
 ## 7. Compatibility Policy
 
 - **Schema format version (`version: "1"`) is versioned independently of the
   crate's SemVer.** Format `"1"` is stable for the foreseeable future; any
   breaking format change ships as `version: "2"` with a migrator and at
-  least one minor crate release of overlap. Unknown keys are currently
-  tolerated (serde default) — tightening to `deny_unknown_fields` is a
-  Phase 2 decision (breaking for forward-compat schemas).
+  least one minor crate release of overlap. Unknown keys are **rejected**
+  since ADR-0012 (Phase 2): a YAML tree walk validates every level with a
+  precise error path before serde sees the document. This is a hard parse
+  error, by decision — typos must not silently no-op into an insecure CI
+  gate.
 - **CLI contract**: flag names, exit codes, and output-format keys are
   public API from v1.0.0; pre-1.0 they may change with a changelog note.
 - **MSRV**: Rust 1.89 (`rust-version` in Cargo.toml), CI advisory job.
@@ -142,15 +196,18 @@ See [testing.md](testing.md). Unit tests live next to the code
 (`#[cfg(test)]`), CLI integration in `tests/cli/` (one binary per stage via
 `main.rs` shims), end-to-end in `tests/e2e/`, fixtures under `tests/fixtures/`.
 The provider conformance suite (`src/providers/conformance.rs`) is shared
+(write-only providers are exempt — see §6A)
 and must pass for every provider.
 
 ## 11. Known Limitations (honest list)
 
-- env_file: no multiline values, no inline-comment stripping, not atomic writes.
-- Phase 1 providers: GitHub Actions/AWS/Vault/Vercel/Shell parse but are
-  rejected at runtime (Phase 2).
-- Stage inheritance: implemented in the library (`stage::resolver`) but not
-  wired into `validate`/`diff` yet (Phase 2).
+- env_file: not atomic via rename (read-modify-write); locking is Phase 3.
+- GitHub Actions: supported since Phase 2 (write-only; presence semantics
+  only). AWS/Vault/Vercel/Shell parse but are rejected at runtime.
+- GitHub Actions `validate` needs network + token; presence-only, values
+  are never read (they cannot be).
+- Stage inheritance is wired into `validate`, `list` and `diff` (base-first
+  effective requirements; `required_when` stages expanded through the chain).
 - Scanner: heuristic only — flags patterns, proves nothing; advisory until
   Phase 3 wires enforcement.
 - No file watching, no daemon, no network in the default path.
