@@ -41,29 +41,15 @@ matching `edition` in `Cargo.toml`. It is deliberately minimal (ADR-0015):
 
 ## Workflow
 
-```bash
-git checkout -b feat/my-change
-# edit, test, format
-cargo fmt            # code must be rustfmt-clean
-cargo clippy         # no warnings
-cargo test           # all green
-git push origin feat/my-change
-```
+Follow the canonical [code review and promotion procedure](docs/engineering/review-and-promotion.md)
+for pre-PR checks, agent review, base updates, merge and post-merge verification.
+Use the existing PR template and a Conventional Commit-style title. All PRs
+need passing applicable CI, even documentation-only PRs; a reviewer classification
+is informational. Keep tests, docs and the Unreleased changelog current or
+explain why they do not apply. Agent instructions are summarized in [AGENTS.md](AGENTS.md).
 
-Then open a pull request against `main`. PRs must:
-
-- pass CI — required checks are `build-and-test` and `audit`; every other gate
-  (`fmt`, `clippy -D warnings`, `msrv`, `doc`) is blocking too;
-- include tests for behavior changes;
-- update documentation (`README`, `docs/user/...` or `docs/engineering/...`
-  as appropriate) when behavior changes;
-- add a `CHANGELOG.md` entry under `[Unreleased]`;
-- use a Conventional Commit-style title (`feat:`, `fix:`, `docs:`, `chore:`
-  …) — releases are generated from commit history.
-
-Commits on `main` are merges that arrive through PRs. Server-side branch
-protection is plan-gated on this private free-tier repository, so enforcement
-is soft for now — see **Branch protection (private free tier)** below.
+Server-side enforcement is deferred for this private free-tier repository;
+CI and the soft safeguards below do not prevent a merge. See ADR-0011 and #7.
 
 ## Dependency Advisories
 

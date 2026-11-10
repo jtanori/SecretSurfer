@@ -1,16 +1,26 @@
-<!-- Keep the subject a Conventional Commit: feat: / fix: / docs: / chore: / test: / ci: -->
+<!-- Use a Conventional Commit title: feat:, fix:, docs:, chore:, test:, ci:, etc. -->
+## What and why
 
-## What & Why
+<!-- Link the issue; use a closing keyword only if all its criteria are met. -->
 
-<!-- What does this change, and why? Link any related issue: Closes #NNN -->
+## Scope and acceptance criteria
 
-## Checklist
+<!-- Map issue criteria to changes; include dependencies, overlapping PRs and deviations. -->
 
-- [ ] `cargo test` is green (or the change is docs/chore only)
-- [ ] `cargo fmt` applied and `cargo clippy` clean (where applicable)
-- [ ] Behavior changes come with tests
-- [ ] User-facing behavior documented (`docs/user/` or `README.md`)
-- [ ] `docs/engineering/` updated if architecture/requirements changed
-- [ ] `CHANGELOG.md` updated under `[Unreleased]`
-- [ ] No secret values anywhere in the diff
-- [ ] Commit message(s) follow Conventional Commits
+## Validation and evidence
+
+<!-- List exact commands, results and CI links. Explain unrun checks and N/A items. -->
+
+## Risk and promotion
+
+<!-- Security, compatibility and performance impact; rollout/rollback; reviewer guidance. -->
+<!-- Recommend build-required or docs-only candidate and explain why; this does not skip CI. -->
+
+## Author readiness
+
+- [ ] I completed the author checklist in [review and promotion](https://github.com/jtanori/SecretSurfer/blob/main/docs/engineering/review-and-promotion.md), or described exceptions and sought a scope decision.
+- [ ] I checked the latest base, integrated it if needed, and inspected the full diff.
+- [ ] Tests, documentation and the Unreleased changelog are updated where applicable; N/A reasons are above.
+- [ ] No secret values are included in the diff, evidence or PR description.
+
+<!-- Record head/base SHAs and request a separate review-agent pass where available. -->
