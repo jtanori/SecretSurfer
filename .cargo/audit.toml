@@ -36,4 +36,7 @@ enabled = true
 # gate is deliberately tightened (`deny = ["warnings"]`), at which point every
 # acknowledged record in the registry must become an `action = "ignore"` one.
 deny = []
+# `quiet` and `[database].stale` have no serde default in cargo-audit: every
+# table added here must list its required fields, or the config fails to parse.
+quiet = false
 show_tree = true

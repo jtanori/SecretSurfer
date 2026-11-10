@@ -78,7 +78,10 @@ The two files must agree. `scripts/check_audit_exceptions.py` (run by the
 - a record is malformed (bad ID, missing owner/rationale, unknown action);
 - a record is **expired** — exceptions are renewed, never permanent (max 180
   days, with a warning 30 days before they lapse);
-- the registry and `.cargo/audit.toml` drift apart in either direction.
+- the registry and `.cargo/audit.toml` drift apart in either direction;
+- a required `.cargo/audit.toml` field is missing (`[output].quiet`,
+  `[database].stale` have no default in cargo-audit, so a table that omits
+  them fails the run with a TOML parse error).
 
 **Current state.** No advisory is suppressed. `cargo audit` reports zero
 vulnerabilities against the committed `Cargo.lock`; the one informational

@@ -12,7 +12,10 @@ that `cargo audit` actually consumes. This script keeps the two honest:
   * `.cargo/audit.toml`'s `[advisories].ignore` is *exactly* the set of
     `action = "ignore"` records — drift in either direction is an error;
   * an `action = "ignore"` record carries a tracking link (warning);
-  * every record's crate is still in `Cargo.lock` (stale record = warning).
+  * every record's crate is still in `Cargo.lock` (stale record = warning);
+  * `.cargo/audit.toml` lists the fields cargo-audit requires when their table
+    is present — `[output].quiet` and `[database].stale` have no serde default,
+    and omitting them makes `cargo audit` die on a TOML parse error.
 
 Emits GitHub Actions annotations (`::error` / `::warning`) so failures are
 readable from the Checks API, and appends a summary table to
@@ -82,6 +85,18 @@ def load_lockfile_crates(path: str) -> set[str]:
     with open(path, "rb") as handle:
         data = tomllib.load(handle)
     return {pkg["name"] for pkg in data.get("package", []) if "name" in pkg}
+
+
+def load_audit_config(path: str, errors: list[str]) -> dict:
+    """Parse .cargo/audit.toml once, for the field-presence checks below."""
+    try:
+        with open(path, "rb") as handle:
+            return tomllib.load(handle)
+    except FileNotFoundError:
+        return {}
+    except tomllib.TOMLDecodeError as exc:
+        error(f".cargo/audit.toml is not valid TOML: {exc}", errors)
+        return {}
 
 
 def load_ignore_list(errors: list[str], path: str) -> list[str]:
@@ -242,6 +257,20 @@ def main() -> int:
                 "status": status,
             }
         )
+
+    # ── cargo-audit config sanity ───────────────────────────────────────
+    # Two fields in .cargo/audit.toml have no serde default: [output].quiet
+    # and [database].stale. A table that omits them makes `cargo audit` die
+    # with a TOML parse error, which is a confusing way to learn that.
+    config_data = load_audit_config(args.audit_config, errors)
+    for table, field in (("output", "quiet"), ("database", "stale")):
+        section = config_data.get(table)
+        if isinstance(section, dict) and field not in section:
+            error(
+                f".cargo/audit.toml: [{table}] is present but `{field}` is missing — "
+                f"cargo-audit gives it no default and fails to parse the file",
+                errors,
+            )
 
     # ── Drift between the registry and .cargo/audit.toml ────────────────
     configured = load_ignore_list(errors, args.audit_config)
