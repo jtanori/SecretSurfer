@@ -204,13 +204,55 @@ hand.
 (`cargo +nightly fuzz tmin <target> <artifact>`), then open an issue with the
 artifact attached — never commit artifacts (`fuzz/artifacts/` is gitignored).
 
+**What it has found.** On its first run, replaying the corpus it shipped with,
+`parse_schema` caught `parse_schema()` not being idempotent — and it did so on
+`fixture_minimal.yaml`, the smallest document in the repository. An absent
+`generate` deserialized to `None`, serde wrote that back out as an explicit
+`generate: null` (an `Option<T>` field is serialized as `null` unless it carries
+`skip_serializing_if`), and the unknown-key walker then rejected its own output
+with `secrets.API_KEY.generate: expected a mapping`. So every schema without a
+`generate` block — including the template `secretweaver init` writes — failed to
+re-parse after a round trip through the types.
+
+Two fixes, because the two halves were independently wrong:
+
+- `Option<T>` schema fields now carry `skip_serializing_if = "Option::is_none"`,
+  so a `None` is omitted instead of being emitted as `null`.
+- The walker treats an explicit null as absent, through `field_present` /
+  `entries_of`. This one matters for hand-written documents too: `key:`,
+  `key: null` and `key: ~` all mean "not set" to serde, so a strictness check
+  that demands a mapping for them was rejecting valid YAML. The walker already
+  applied this rule to `provider_options.scope` and `.key_name`; it now applies
+  it everywhere, instead of in two places out of nine.
+
+Both directions are pinned by `parse_serialize_parse_is_idempotent` and
+`explicit_nulls_are_treated_as_absent` in `src/schema/parser.rs`, and the
+serialize → parse fixpoint remains asserted for every input the fuzzer reaches.
+
 **CI** (`.github/workflows/fuzz.yml`): weekly short run (Mondays, 300 s per
 target), `workflow_dispatch` for a longer or targeted run, and a 60 s smoke run
 on pushes/PRs that touch `fuzz/**` or `src/schema/**` so the targets cannot rot.
-Building the targets is blocking; *running* them is advisory
-(`continue-on-error`) — findings are emitted as annotations, written to the job
-summary, and uploaded as a `fuzz-artifacts` artifact. It is not a required
-check.
+
+The job is split by whether a step's outcome is *deterministic*:
+
+- **Blocking** — the targets compile, the requested target exists, the committed
+  corpus still matches the fixtures, and every committed seed replays without
+  crashing a target (`scripts/fuzz.sh --replay-corpus`, which runs each seed
+  exactly once with `-runs=0` and mutates nothing). A failure here is a
+  regression: the checked-in state of the repository is broken.
+- **Advisory** — the timed exploratory run. A crash it discovers is a *finding*,
+  so it is annotated, written to the job summary and uploaded as a
+  `fuzz-artifacts` artifact without blocking.
+
+The split is what keeps an advisory step honest. `continue-on-error` alone would
+let a checked-in seed that crashes a target on every single run — deterministic,
+reproducible, and a real bug — be absorbed as "a finding to triage later" while
+the job reported success. That happened: `fixture_minimal.yaml` crashed
+`parse_schema` because `parse_schema` was not idempotent (see below), and the run
+was green.
+
+The job is not a required status check; only `build-and-test` and `audit` gate a
+merge.
 
 ## CI
 

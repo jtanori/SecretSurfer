@@ -80,8 +80,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `scripts/fuzz.sh` (runs against a scratch copy of the corpus, so the
   committed seeds stay clean) and `.github/workflows/fuzz.yml`: weekly short
   run, dispatchable long run, and a smoke run when `fuzz/**` or `src/schema/**`
-  change. Building the targets is blocking; running them is advisory, with
-  annotations, a job summary and uploaded crash artifacts.
+  change. The deterministic half is blocking — the targets compile, the
+  requested target exists, the corpus matches the fixtures, and every committed
+  seed replays without crashing a target (`scripts/fuzz.sh --replay-corpus`);
+  the timed exploratory run is advisory, with annotations, a job summary and
+  uploaded crash artifacts. Splitting them is what stops a broken seed from
+  hiding behind `continue-on-error`.
 - Docs: `docs/engineering/testing.md` gained "Property-Based Testing" and
   "Fuzzing" sections; `CONTRIBUTING.md`, `docs/engineering/development.md`,
   `docs/README.md` and `fuzz/README.md` point at them.
@@ -131,6 +135,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   iteration order, which Rust randomizes: among the secrets whose dependencies
   are satisfied, the earliest declared one is emitted first. The order is now
   reproducible across runs (found by the property tests above).
+- `parse_schema` is idempotent again: a schema that parsed could fail to parse
+  once re-serialized. An absent `generate` (or `pattern`, `example`,
+  `min_length`, `max_length`, `charset`, `inherits_from`, `scope`, `key_name`)
+  deserialized to `None` and serde wrote it back as an explicit `null`, which
+  the unknown-key walker then rejected — `secrets.API_KEY.generate: expected a
+  mapping`. Every schema without a `generate` block was affected, including the
+  template `secretweaver init` writes. `Option<T>` fields now carry
+  `skip_serializing_if`, and the walker treats an explicit null as absent
+  everywhere rather than only for `provider_options.scope`/`key_name` — which
+  also means hand-written `generate:`, `required_when:` or `default:` (all
+  equivalent to `None` for serde) are no longer rejected. Found by the
+  `parse_schema` fuzz target replaying its own committed seed corpus.
 - Review follow-ups on the GitHub Actions provider: environment-secret
   endpoints corrected (no `/actions` segment); secret listings paginate via
   `Link` headers; authentication docs/hints no longer reference the

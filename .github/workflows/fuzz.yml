@@ -1,17 +1,25 @@
 name: Fuzz
 
-# Advisory schema fuzzing (issue #53). This is deliberately NOT a required
-# check — only `build-and-test` gates a merge (see CONTRIBUTING.md). What *is*
-# enforced here is that the harness works: the targets compile, the requested
-# target exists, and the committed corpus still matches the fixtures. Those are
-# regressions, so they fail the job.
+# Schema fuzzing (issue #53), split into a blocking half and an advisory half.
 #
-# A crash found by a run is different — that is a *finding* to triage, not a
-# broken build, so it is annotated, summarized and uploaded as an artifact
-# without blocking. The step tells the two apart by whether libFuzzer wrote an
-# artifact: a non-zero exit with nothing in fuzz/artifacts means the harness
-# itself failed. That distinction is load-bearing — `continue-on-error` would
-# otherwise let a run that never fuzzed anything report success.
+# **Blocking** — everything that is deterministic, because a failure there is a
+# regression rather than a discovery: the targets compile, the requested target
+# exists, the committed corpus still matches the fixtures, and every committed
+# seed replays without crashing a target. This job is still not a *required
+# status check* (only `build-and-test` and `audit` gate a merge, see
+# CONTRIBUTING.md), but these steps do fail it.
+#
+# **Advisory** — the timed exploratory run. A crash it finds is a *finding* to
+# triage, so it is annotated, summarized and uploaded as an artifact without
+# blocking. That step tells a finding apart from a broken harness by whether
+# libFuzzer wrote an artifact: a real crash, timeout or OOM always lands in
+# `fuzz/artifacts/<target>/`, so a non-zero exit with nothing there means the
+# harness itself failed and is reported as an error.
+#
+# The split matters. Before it existed, a checked-in seed that crashed
+# `parse_schema` on every run was absorbed by the advisory step's
+# `continue-on-error` and the job reported success — a green run that had never
+# completed a corpus replay.
 
 on:
   # Weekly short run.
@@ -139,6 +147,32 @@ jobs:
             ls -1 fuzz/fuzz_targets
             exit 1
           fi
+
+      # Blocking, and deliberately separate from the exploratory run below.
+      #
+      # Every committed seed is executed exactly once with no mutation, so the
+      # outcome is deterministic: if this fails, the *checked-in* corpus crashes
+      # a target, which is a regression in the same class as "the target does
+      # not build" — not a fuzzing finding to triage later. Gating it here is
+      # what stops a broken seed from hiding behind the advisory step's
+      # `continue-on-error`, which is exactly how `fixture_minimal.yaml` came to
+      # crash `parse_schema` on a job that reported success.
+      - name: Replay the committed corpus (blocking)
+        env:
+          FUZZ_TARGET: ${{ github.event.inputs.target }}
+        run: |
+          set +e
+          if [ -n "$FUZZ_TARGET" ]; then
+            bash scripts/fuzz.sh --replay-corpus "$FUZZ_TARGET" 2>&1 | tee /tmp/replay.log
+          else
+            bash scripts/fuzz.sh --replay-corpus 2>&1 | tee /tmp/replay.log
+          fi
+          CODE=${PIPESTATUS[0]}
+          if [ "$CODE" -ne 0 ]; then
+            bash scripts/ci_annotate.sh /tmp/replay.log fuzz-corpus-replay error
+            echo "::error title=fuzz-corpus-replay::a committed seed crashes a fuzz target (exit ${CODE}) - deterministic, so this is a regression, not a finding"
+          fi
+          exit "$CODE"
 
       - name: Run fuzz targets
         id: run
