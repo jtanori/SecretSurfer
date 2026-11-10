@@ -32,7 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   double-quoted blocks (raw newlines and `\n` escapes), quoted values with
   trailing comments. Conformance suite gained a special-characters round
   trip.
-- **GitHub Actions provider** (#9 (consumer) + #8, ADR-0014, FR-PRV-4,
+- **GitHub Actions provider** (#9 (consumer) + #8, ADR-0017, FR-PRV-4,
   FR-PRV-1): repository and environment secret scopes, client-side sealed-box
   encryption (`crypto_box_seal` via libsodium), `exists()` probe, masked
   write-only `get_all()`, `list_keys()` reverse-mapping `key_name` overrides,
@@ -50,9 +50,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Wire-level tests run against a mock HTTP server that decrypts the
   sealed box; errors for 401/403/404/422 carry remediation hints.
 
+- CI caching with `Swatinem/rust-cache@v2` in every job that invokes cargo
+  (#26, ADR-0014): one shared key per artifact family (`debug`, `clippy`,
+  `check-<toolchain>`, `release`, `audit`) with exactly one writer per key, the
+  compiled `cargo-audit` binary cached and version-pinned, and a
+  cache-hit/timing report in every job summary.
+- `rustfmt.toml` (edition 2021, rustfmt default style) and a documented
+  formatting policy in `CONTRIBUTING.md` (#28, ADR-0015).
+- `cargo audit` exceptions policy (#29, ADR-0016): the
+  `security/audit-exceptions.toml` registry (advisory, crate, kind, action,
+  owner, rationale, added/expires, tracking), the machine-readable
+  `.cargo/audit.toml`, and `scripts/check_audit_exceptions.py`, which fails on
+  malformed or expired records and on drift between the two files.
+
 ### Changed
 
-- FRD/TRD/schema-reference updated for the above; ADR-0012, ADR-0013 and ADR-0014.
+- FRD/TRD/schema-reference updated for the above; ADR-0012, ADR-0013,
+  ADR-0014, ADR-0015, ADR-0016 and ADR-0017.
+
+- CI also runs weekly on the default branch: it surfaces advisories published
+  since the last push and keeps the shared caches warm. Workflow permissions
+  now default to `contents: read`.
+- `audit` is a required status check next to `build-and-test`
+  (`scripts/branch-protection.json`), and `cargo audit` is pinned to
+  `CARGO_AUDIT_VERSION` 0.22.2 (declared on the `audit` job, not the workflow,
+  so bumping it rotates only that job's cache) for reproducible results. The
+  single live informational advisory (RUSTSEC-2024-0449, `unsafe-libyaml`
+  unmaintained via `serde_yaml`) is acknowledged, not suppressed: no advisory
+  is ignored today.
 
 ### Fixed
 

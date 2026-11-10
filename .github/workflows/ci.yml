@@ -4,12 +4,63 @@ on:
   push:
     branches: [main, arena/**]
   pull_request:
+  # Weekly run on the default branch: surfaces advisories published since the
+  # last push (issue #29) and keeps the shared cargo caches warm, so a PR
+  # opening days later still restores a fresh cache instead of a cold one.
+  schedule:
+    - cron: "23 5 * * 1"
+
+# Least privilege by default; the two auto-commit jobs widen this themselves.
+permissions:
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
 
+# ── Caching ───────────────────────────────────────────────────────────────
+# Every job that invokes cargo restores a cache through Swatinem/rust-cache.
+# The action caches $CARGO_HOME (registry index, downloaded .crate archives,
+# git dependencies, installed binaries) and the workspace `target/`
+# directory, and prunes everything that is not a dependency before saving.
+#
+# Key composition (v2): prefix-key + (shared-key | key + job id) + OS/arch +
+# hash(rustc/cargo versions + CARGO*/CC*/CFLAGS/CXX/CMAKE/RUST* env vars) +
+# hash(all Cargo.toml / Cargo.lock / rust-toolchain / .cargo/config.toml).
+#
+# Sharing policy — a cache key can only be written once, so exactly one job is
+# designated the writer per shared key; the rest restore with `save-if: false`.
+# Without that, the fastest job in the workflow would win the race and persist
+# the least useful snapshot (e.g. an empty `target/`):
+#
+#   shared-key   writer            readers                     why
+#   debug        build-and-test    doc, fmt, fmt-fix, lockfile rustc artifacts
+#                                                              are reusable
+#                                                              across those jobs
+#   clippy       clippy            —                           clippy-driver
+#                                                              artifacts differ
+#   check-<tc>   msrv <tc>         —                           `cargo check`
+#                                                              artifacts + a
+#                                                              pinned toolchain
+#   release      release           —                           separate profile
+#   audit        audit             —                           tool binary only
+#
+# Isolation (acceptance criterion #2 of issue #26): GitHub scopes a cache to
+# the branch that wrote it — a run restores caches from its own branch, its
+# base branch, or the default branch, and nothing else. A pull request can
+# therefore neither read nor poison another pull request's cache, and no
+# PR-written cache is ever visible to `main` (which is what the `release` job
+# builds from). The lockfile/env hash in the key prevents a stale dependency
+# set from being restored for a different one.
+#
+# Warm-run budget: `build-and-test` under 4 minutes with an exact cache hit;
+# each job reports its own timings to the job summary.
+
 jobs:
-  # The only *required* check (also the name wired into branch protection).
+  # ── Required checks ─────────────────────────────────────────────────────
+  # `build-and-test` and `audit` are the names wired into branch protection
+  # (scripts/branch-protection.json); every other job below is blocking too,
+  # but these two are the contractual ones.
+
   build-and-test:
     runs-on: ubuntu-latest
     steps:
@@ -18,25 +69,26 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Cache cargo registry and target
-        uses: actions/cache@v6
+      - name: Restore cargo cache (debug)
+        id: cargo-cache
+        uses: Swatinem/rust-cache@v2
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml') }}
-          restore-keys: ${{ runner.os }}-cargo-
+          shared-key: debug
 
       - name: Build
-        run: cargo build --verbose
+        run: |
+          start=$SECONDS
+          cargo build --verbose
+          echo "BUILD_SECONDS=$((SECONDS-start))" >> "$GITHUB_ENV"
 
       - name: Test
         # Annotate failure details so they are visible via the Checks API.
         run: |
           set +e
+          start=$SECONDS
           cargo test --verbose 2>&1 | tee /tmp/secretweaver-test.log
           CODE=${PIPESTATUS[0]}
+          echo "TEST_SECONDS=$((SECONDS-start))" >> "$GITHUB_ENV"
           if [ "$CODE" -ne 0 ]; then
             bash scripts/ci_annotate.sh /tmp/secretweaver-test.log cargo-test error
           fi
@@ -59,7 +111,22 @@ jobs:
           # Invalid shell is a usage error (clap exits 2).
           if cargo run -- completions tcsh >/dev/null 2>&1; then exit 1; fi
 
-  # ── Blocking gates ──────────────────────────────────────────────
+      - name: Cache and timing report
+        if: always()
+        run: |
+          {
+            echo "## Cargo cache — build-and-test"
+            echo ""
+            echo "| signal | value |"
+            echo "| --- | --- |"
+            echo "| exact cache hit | \`${{ steps.cargo-cache.outputs.cache-hit }}\` |"
+            echo "| \`cargo build\` | ${BUILD_SECONDS:-n/a}s |"
+            echo "| \`cargo test\` | ${TEST_SECONDS:-n/a}s |"
+            echo ""
+            echo "Warm-run budget: build + test under 240s on an exact cache hit."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # ── Blocking gates ──────────────────────────────────────────────────────
   # Required since the first consecutive green runs (M1 complete).
 
   fmt:
@@ -69,6 +136,15 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
+      # `cargo fmt` compiles nothing: restore the registry only and never
+      # write, so this job cannot replace the shared `debug` snapshot with a
+      # target-less one. Config: rustfmt.toml (see CONTRIBUTING.md).
+      - name: Restore cargo cache (registry only)
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: debug
+          cache-targets: "false"
+          save-if: "false"
       - run: |
           set +e
           cargo fmt --all -- --check 2>&1 | tee /tmp/secretweaver-fmt.log
@@ -86,6 +162,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+      # Own cache: clippy-driver artifacts are keyed differently from rustc
+      # ones, so sharing `debug` would restore nothing useful for this job
+      # (and clippy would never get to save its own).
+      - name: Restore cargo cache (clippy)
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: clippy
       - run: |
           set +e
           cargo clippy --all-targets -- -D warnings 2>&1 | tee /tmp/clippy.log
@@ -96,12 +179,64 @@ jobs:
 
   audit:
     runs-on: ubuntu-latest
+    env:
+      # Pinned so results are reproducible. Job-scoped on purpose: rust-cache
+      # hashes every CARGO_* variable into its key, so a workflow-level pin
+      # would invalidate the build/clippy/msrv/release caches whenever the
+      # audit tool is bumped. Here it only rotates the `audit` cache, which is
+      # exactly the one holding the compiled cargo-audit binary.
+      CARGO_AUDIT_VERSION: "0.22.2"
     steps:
       - uses: actions/checkout@v7
-      - name: cargo audit (direct install; audit-check action needs checks:write)
+      # Restores $CARGO_HOME/bin (the cargo-audit binary compiled by a previous
+      # run, ~2 min saved) plus the registry. No `target/` needed: this job
+      # audits Cargo.lock, it does not build the workspace.
+      - name: Restore cargo cache (audit tool)
+        id: cargo-cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: audit
+          cache-targets: "false"
+
+      - name: Install cargo-audit
         run: |
-          cargo install cargo-audit --locked --quiet
-          cargo audit
+          set -eu
+          if command -v cargo-audit >/dev/null 2>&1 &&
+             cargo audit --version | grep -q "cargo-audit ${CARGO_AUDIT_VERSION}"; then
+            echo "cargo-audit ${CARGO_AUDIT_VERSION} restored from cache"
+            exit 0
+          fi
+          # Direct install; the audit-check action needs checks:write.
+          cargo install cargo-audit --locked --quiet --version "${CARGO_AUDIT_VERSION}"
+
+      # Issue #29: an exception is only valid while its record is well formed,
+      # dated in the past, unexpired (<= 180 days), and mirrored into
+      # .cargo/audit.toml.
+      - name: Audit exceptions are well formed and unexpired
+        run: python3 scripts/check_audit_exceptions.py
+
+      - name: cargo audit
+        # .cargo/audit.toml is discovered automatically by cargo-audit
+        # (project root, next to the lockfile); it carries the ignore list
+        # that the registry above just verified.
+        run: |
+          set +e
+          cargo audit 2>&1 | tee /tmp/audit.log
+          CODE=${PIPESTATUS[0]}
+          if [ "$CODE" -ne 0 ]; then bash scripts/ci_annotate.sh /tmp/audit.log cargo-audit error; fi
+          exit "$CODE"
+
+      - name: Cache report
+        if: always()
+        run: |
+          {
+            echo "## Cargo cache — audit"
+            echo ""
+            echo "| signal | value |"
+            echo "| --- | --- |"
+            echo "| exact cache hit | \`${{ steps.cargo-cache.outputs.cache-hit }}\` |"
+            echo "| cargo-audit | ${CARGO_AUDIT_VERSION} |"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   msrv:
     runs-on: ubuntu-latest
@@ -118,6 +253,13 @@ jobs:
           else
             rustup default "${{ matrix.toolchain }}"
           fi
+      # Per-toolchain key (the rustc hash is already part of the automatic
+      # key; this keeps `cargo check` artifacts out of the `debug` snapshot,
+      # which holds `cargo build` artifacts).
+      - name: Restore cargo cache (check / ${{ matrix.toolchain }})
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: check-${{ matrix.toolchain }}
       - run: |
           set +e
           cargo check --locked 2>&1 | tee /tmp/msrv.log
@@ -131,6 +273,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
+      # Reader of the `debug` snapshot: `cargo doc` builds dependency rlibs
+      # exactly like `cargo build`, so it reuses build-and-test's artifacts.
+      - name: Restore cargo cache (debug)
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: debug
+          save-if: "false"
       - run: RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
 
   # Auto-commits the generated Cargo.lock on arena/* branches (job-scoped
@@ -143,6 +292,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
+      # Registry only: `cargo fetch` never writes to target/.
+      - name: Restore cargo cache (registry only)
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: debug
+          cache-targets: "false"
+          save-if: "false"
       - name: Sync Cargo.lock, commit if it changed
         run: |
           # `cargo fetch` performs a *minimal* lockfile update: it keeps
@@ -170,6 +326,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
+      - name: Restore cargo cache (registry only)
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: debug
+          cache-targets: "false"
+          save-if: "false"
       - run: |
           cargo fmt --all
           if ! git diff --quiet; then
@@ -188,31 +350,30 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-      - name: Cache cargo registry and target (release)
-        uses: actions/cache@v6
+      # Own cache: release-profile artifacts never mix with debug ones.
+      - name: Restore cargo cache (release)
+        id: cargo-cache
+        uses: Swatinem/rust-cache@v2
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-release-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-release-
-            ${{ runner.os }}-cargo-
+          shared-key: release
 
       - name: Release build
         run: |
           set +e
+          start=$SECONDS
           cargo build --release --locked --verbose 2>&1 | tee /tmp/release-build.log
           CODE=${PIPESTATUS[0]}
+          echo "RELEASE_BUILD_SECONDS=$((SECONDS-start))" >> "$GITHUB_ENV"
           if [ "$CODE" -ne 0 ]; then bash scripts/ci_annotate.sh /tmp/release-build.log release-build error; fi
           exit "$CODE"
 
       - name: Release-profile tests
         run: |
           set +e
+          start=$SECONDS
           cargo test --release --locked --verbose 2>&1 | tee /tmp/release-test.log
           CODE=${PIPESTATUS[0]}
+          echo "RELEASE_TEST_SECONDS=$((SECONDS-start))" >> "$GITHUB_ENV"
           if [ "$CODE" -ne 0 ]; then bash scripts/ci_annotate.sh /tmp/release-test.log release-test error; fi
           exit "$CODE"
 
@@ -221,3 +382,16 @@ jobs:
           ./target/release/secretweaver --version
           ./target/release/secretweaver init -c /tmp/ci-release.yaml
           ./target/release/secretweaver check -c /tmp/ci-release.yaml
+
+      - name: Cache and timing report
+        if: always()
+        run: |
+          {
+            echo "## Cargo cache — release"
+            echo ""
+            echo "| signal | value |"
+            echo "| --- | --- |"
+            echo "| exact cache hit | \`${{ steps.cargo-cache.outputs.cache-hit }}\` |"
+            echo "| \`cargo build --release\` | ${RELEASE_BUILD_SECONDS:-n/a}s |"
+            echo "| \`cargo test --release\` | ${RELEASE_TEST_SECONDS:-n/a}s |"
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -48,7 +48,10 @@ code). See [the full analysis](../user/explanation/why-schema-is-safe.md).
 
 - Annotated tags on CI-green `main` only; `gh release create` with artifacts.
 - cargo-dist artifacts include checksums; M4 adds attestations/cosign.
-- Dependabot (cargo + actions, weekly); `cargo audit` in CI (advisory).
+- Dependabot (cargo + actions, weekly); `cargo audit` in CI is a **blocking,
+  required** check (not advisory): vulnerabilities fail the build;
+  informational advisories warn and must be acknowledged with an owner, a
+  rationale and an expiry in `security/audit-exceptions.toml` (ADR-0016).
 - `main` protection: soft guardrails (local `.githooks/pre-push`, `main-guard`
   CI tripwire) until server-side branch protection is enabled as a hard gate
   before the first production release (ADR-0011).
