@@ -9,7 +9,8 @@
 //! - report a *skipped* warning instead of an error for secrets whose
 //!   dependencies are absent (`validate`).
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap, HashSet};
 
 use super::types::SecretWeaverSchema;
 
@@ -133,27 +134,49 @@ impl DependencyGraph {
 
     /// Topological order: dependencies come before their dependents.
     /// Returns fewer nodes than exist iff the graph contains a cycle.
+    ///
+    /// The order is deterministic. Among the secrets whose dependencies are
+    /// already satisfied, the one declared first in the schema is emitted
+    /// first. `HashMap`/`HashSet` iteration order is randomized in Rust, so
+    /// the walk is driven by declaration indices rather than by the maps
+    /// themselves — otherwise two runs of the same command could print
+    /// different orders (and the "topological order is a fixpoint" property
+    /// in `tests/property/graph.rs` could not hold).
     pub fn topological_sort(&self) -> Vec<String> {
-        let mut in_degree: HashMap<String, usize> = HashMap::new();
-        for node in &self.all_nodes {
-            in_degree.insert(node.clone(), self.edges.get(node).map_or(0, |d| d.len()));
-        }
-
-        let mut queue: VecDeque<String> = in_degree
+        let index_of: HashMap<&str, usize> = self
+            .all_nodes
             .iter()
-            .filter(|(_, &d)| d == 0)
-            .map(|(k, _)| k.clone())
+            .enumerate()
+            .map(|(index, name)| (name.as_str(), index))
+            .collect();
+
+        // Number of dependencies still unsatisfied, per declaration index.
+        let mut pending: Vec<usize> = self
+            .all_nodes
+            .iter()
+            .map(|name| self.edges.get(name).map_or(0, |deps| deps.len()))
+            .collect();
+
+        // Min-heap of declaration indices: `Reverse` turns `BinaryHeap` into a
+        // priority queue that always yields the earliest-declared ready node.
+        let mut ready: BinaryHeap<Reverse<usize>> = pending
+            .iter()
+            .enumerate()
+            .filter(|(_, &count)| count == 0)
+            .map(|(index, _)| Reverse(index))
             .collect();
 
         let mut result = Vec::with_capacity(self.all_nodes.len());
-        while let Some(node) = queue.pop_front() {
+        while let Some(Reverse(index)) = ready.pop() {
+            let node = &self.all_nodes[index];
             result.push(node.clone());
-            if let Some(dependents) = self.reverse_edges.get(&node) {
-                for dep in dependents {
-                    if let Some(deg) = in_degree.get_mut(dep) {
-                        *deg -= 1;
-                        if *deg == 0 {
-                            queue.push_back(dep.clone());
+
+            if let Some(dependents) = self.reverse_edges.get(node) {
+                for dependent in dependents {
+                    if let Some(&dependent_index) = index_of.get(dependent.as_str()) {
+                        pending[dependent_index] -= 1;
+                        if pending[dependent_index] == 0 {
+                            ready.push(Reverse(dependent_index));
                         }
                     }
                 }
@@ -288,6 +311,43 @@ secrets:
         assert!(pos("A") < pos("D"));
         assert!(pos("B") < pos("D"));
         assert!(pos("C") < pos("D"));
+    }
+
+    #[test]
+    fn topological_sort_is_deterministic() {
+        // A, B are independent; C depends on A. Kahn's algorithm driven by
+        // HashMap iteration order would return a different (still valid)
+        // order on every call — see the doc comment on topological_sort.
+        let schema = make_schema(
+            "  A:\n    required: [local]\n  B:\n    required: [local]\n  C:\n    required: [local]\n    depends_on: [A]\n",
+        );
+        let g = DependencyGraph::build(&schema).unwrap();
+        let first = g.topological_sort();
+        for _ in 0..16 {
+            assert_eq!(first, g.topological_sort());
+        }
+        assert_eq!(first, vec!["A", "B", "C"]);
+    }
+
+    #[test]
+    fn topological_sort_ties_break_on_declaration_order() {
+        // Z is declared first but is blocked on A; Y and A are both ready
+        // immediately, and Y is declared before A, so the order is Y, A, Z.
+        // A queue driven by HashMap iteration order would not be stable here.
+        let schema = make_schema(
+            "  Z:\n    required: [local]\n    depends_on: [A]\n  Y:\n    required: [local]\n  A:\n    required: [local]\n",
+        );
+        let g = DependencyGraph::build(&schema).unwrap();
+        assert_eq!(g.topological_sort(), vec!["Y", "A", "Z"]);
+    }
+
+    #[test]
+    fn duplicate_depends_on_entries_count_once() {
+        let schema = make_schema(
+            "  A:\n    required: [local]\n  B:\n    required: [local]\n    depends_on: [A, A, A]\n",
+        );
+        let g = DependencyGraph::build(&schema).unwrap();
+        assert_eq!(g.topological_sort(), vec!["A", "B"]);
     }
 
     #[test]

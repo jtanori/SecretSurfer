@@ -122,33 +122,50 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
 
-  # Auto-commits the generated Cargo.lock for this branch (runs only on pushes
-  # to it; job-scoped as this is the one job allowed to write).
+  # Keeps Cargo.lock in step with Cargo.toml (runs only on pushes to a working
+  # branch; job-scoped as this is the one job allowed to write).
+  #
+  # Two cases are handled: the lock is absent, or it is stale because a
+  # dependency was added somewhere `cargo` could not resolve it (e.g. an agent
+  # sandbox with no crates.io access). `cargo metadata` performs a *minimal*
+  # re-resolve: locked versions are kept and only what Cargo.toml newly
+  # requires is added. Without this, the `--locked` jobs (msrv, release) fail
+  # on a dependency bump until somebody with a toolchain re-commits the lock.
   lockfile:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/arena/29457f79-secretsurfer'
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/arena/')
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-      - name: Generate and commit Cargo.lock if absent
+      - name: Generate or refresh Cargo.lock
         run: |
           if [ ! -f Cargo.lock ]; then
+            echo "Cargo.lock is absent; generating it"
             cargo generate-lockfile
+          elif ! cargo metadata --locked --format-version 1 > /dev/null 2>&1; then
+            echo "Cargo.lock does not satisfy Cargo.toml; re-resolving minimally"
+            cargo metadata --format-version 1 > /dev/null
+          else
+            echo "Cargo.lock already satisfies Cargo.toml"
+          fi
+      - name: Commit Cargo.lock if it changed
+        run: |
+          if ! git diff --quiet -- Cargo.lock; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git add Cargo.lock
-            git commit -m "chore: commit Cargo.lock (auto-generated)"
+            git commit -m "chore: sync Cargo.lock with Cargo.toml (auto-generated)"
             git push
           else
-            echo "Cargo.lock already committed"
+            echo "Cargo.lock unchanged"
           fi
 
   # Auto-commits cargo fmt output for this branch (GITHUB_TOKEN pushes do not
   # retrigger CI). Keeps the fmt gate green without manual formatting runs.
   fmt-fix:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/arena/29457f79-secretsurfer'
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/arena/')
     runs-on: ubuntu-latest
     permissions:
       contents: write

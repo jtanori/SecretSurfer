@@ -56,3 +56,9 @@ uuid = { version = "1", features = ["v4"] }
 tempfile = "3"
 assert_cmd = "2"
 predicates = "3"
+# Property-based tests (issue #27). Held on the 1.6.x line deliberately: it is
+# the last proptest built on rand 0.8, which this crate already depends on.
+# 1.7+ moved to rand 0.9/0.10 and would put a second rand tree in the
+# dev-dependency graph — widening the requirement is a decision to make on
+# purpose, not a routine bump (see docs/engineering/testing.md).
+proptest = "~1.6"
