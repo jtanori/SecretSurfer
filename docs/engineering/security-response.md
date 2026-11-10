@@ -317,7 +317,7 @@ Targets are counted from receipt of the report.
 |---|---|---|
 | B1. Acknowledge | 48 hours | Reply on the channel the report came in on. Say when the triage verdict is due. |
 | B2. Reproduce | | Privately. Never in a public issue, pull request or branch. Once the repository is public, work in the advisory's temporary private fork. |
-| B3. Triage | 7 days | Accept or decline, assign a [severity](#severity), tell the reporter the plan. If the report contains a live secret value, run Runbook A for it as well. |
+| B3. Triage | 7 days | Accept or decline, assign a [severity](#severity), tell the reporter the plan. A vulnerability in a third-party dependency is out of scope as a report: point the reporter upstream and handle it under [Dependency Advisories](../../SECURITY.md#dependency-advisories-cargo-audit). If the report contains a live secret value, run Runbook A for it as well. |
 | B4. Fix | Critical and High: 14 days. Medium and Low: next release, 90 days at most | Fix with a regression test and release per [development.md](development.md#release-procedure). If the date cannot be met, send the reporter a mitigation plan with a new date. |
 | B5. Disclose | with the release | Publish the advisory and a `Security` entry in `CHANGELOG.md`. Request a CVE through the advisory when a released version is affected. Credit the reporter unless they decline. |
 | B6. Close | | Add an entry to the [log](#log); file follow-ups as issues. |
@@ -330,7 +330,7 @@ already public or being exploited has no embargo.
 
 | Credential | Where it lives | Owner | Rotation |
 |---|---|---|---|
-| `GITHUB_TOKEN` of each Actions job | Issued by GitHub per job. Its scope comes from `permissions:` in `.github/workflows/`; only the `lockfile` and `fmt-fix` jobs ask for `contents: write` | GitHub | None: it expires with the job |
+| `GITHUB_TOKEN` of each Actions job | Issued by GitHub per job. Its scope comes from `permissions:` in `.github/workflows/`: read-only by default; only the `lockfile` and `fmt-fix` jobs ask for `contents: write` | GitHub | None: it expires with the job |
 | The maintainer's GitHub account: password, 2FA, tokens, SSH keys, authorised apps | github.com | Maintainer | Review at every exercise; rotate on suspicion |
 | The GitHub token of a coding-agent session | Held by the agent platform. The session's sandbox has a placeholder, and the platform adds the token to the session's requests. It is a user access token of the platform's GitHub App: it acts as @jtanori (this exercise's branch and pull request carry that name), it expires within hours, and the app is installed on all repositories of the account, not only this one | The agent platform; the maintainer authorised the app | Expires by itself. On suspicion, revoke the app's authorisation (Settings, Applications) |
 | Other GitHub Apps | GitGuardian. Its permissions: read contents; write checks, issues and pull requests | Maintainer | Review the list at every exercise; remove what is unused |
@@ -573,14 +573,14 @@ Containment and purge:
 | F8 | **The last step belongs to GitHub Support.** Only Support can drop a pull-request ref, it acts only when rotation is not enough, and the Free plan has no response time | Revocation is the containment; the purge is hygiene. The gate has a fallback |
 | F9 | **Checks passed for the wrong reason.** A verification ran in the wrong directory and reported a clean result. When the blocks of this runbook were then run with faults injected, two of the first draft failed open: after a failed clone the purge went on in the current directory, and the text search matched nothing once the patterns file held two values | Every block now stops at the first error, uses absolute paths and prints what it scanned. Each check in the replay was made to fail once on purpose |
 
-The tool and this repository (read from the code at `54aab50`; the binary
-could not be built in the sandbox):
+The tool and this repository (code read at `54aab50`, CI as on `main` at
+`6432a0c`; the binary could not be built in the sandbox):
 
 | # | Finding | Consequence |
 |---|---|---|
 | F10 | **`validate` prints the value it rejects.** A value that fails a `format:` check (url, boolean, integer, json, base64, hex) or an `enum` check is copied into the message, whether or not the secret is `sensitive`: `checker.rs` stores it in `got`, `format_issue` in `main.rs` prints it. It reaches the terminal, the JSON `detail` field and the `::error` lines of `--format github-actions`. The tutorial shows the output (`got 'not-a-url'`). A mistyped database URL in CI therefore puts its password in the log. This contradicts FR-CLI-12, FR-SEC-2, TRD §9 and SECURITY.md | High by the table above. Action 1. Until then: SECURITY.md, Known Gaps |
 | F11 | **`list` prints a schema `default:` unmasked**, also for a `sensitive` secret, which is the default. `schema-reference.md` teaches a `default:` on a `sensitive: true` secret, and nothing checks what a `default:` or `example:` contains | Action 2 |
-| F12 | **CI multiplies what a test prints.** A branch with an open pull request runs CI twice per push, and `scripts/ci_annotate.sh` copies failing-test output into annotations. Caches keep `target/` | A4 deletes the runs and caches of the branch |
+| F12 | **CI multiplies what a test prints.** A branch with an open pull request runs CI twice per push, and `scripts/ci_annotate.sh` copies failing-test output into annotations. Caches written by the workflow as it was before #59 hold all of `target/`; with `Swatinem/rust-cache` they hold dependencies only | A4 deletes the runs and caches of the branch |
 
 Process:
 
@@ -612,7 +612,7 @@ a repository that other sessions were pushing to; the gate repeats it.
 | 6 | Timed [walk-through](#walk-through-for-the-maintainer) | Low, thirty minutes | Maintainer |
 | 7 | Check that the issue templates render as forms; rename them to `.yml` if not (F15) | Low | New issue |
 | 8 | Report F5 upstream: git-filter-repo (`changed-refs`), GitHub docs (plain clone) | Low | Upstream |
-| 9 | Find out what the GitGuardian check catches and who is alerted: in a throw-away repository that has the app, open a pull request with the drill's two fixture files and a value shaped like a real key. Then decide whether the check joins `build-and-test` as a required check in `scripts/branch-protection.json` (F1) | Medium, before publication | Maintainer |
+| 9 | Find out what the GitGuardian check catches and who is alerted: in a throw-away repository that has the app, open a pull request with the drill's two fixture files and a value shaped like a real key. Then decide whether the check joins `build-and-test` and `audit` as a required check in `scripts/branch-protection.json` (F1) | Medium, before publication | Maintainer |
 
 #### Limits
 
