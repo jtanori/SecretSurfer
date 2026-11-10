@@ -222,14 +222,15 @@ impl GitHubActionsProvider {
     /// correctly. Falls back to the provider's default scope when no
     /// secrets are installed.
     fn scopes_in_use(&self) -> Vec<Scope> {
-        let mut scopes: Vec<Scope> = Vec::new();
-        let mut push = |s: Scope| {
+        fn push(scopes: &mut Vec<Scope>, s: Scope) {
             if !scopes.contains(&s) {
                 scopes.push(s);
             }
-        };
+        }
+
+        let mut scopes: Vec<Scope> = Vec::new();
         if self.options.is_empty() {
-            push(self.default_scope());
+            push(&mut scopes, self.default_scope());
             return scopes;
         }
         for opts in self.options.values() {
@@ -245,11 +246,11 @@ impl GitHubActionsProvider {
                 None => Some(self.default_scope()),
             };
             if let Some(s) = resolved {
-                push(s);
+                push(&mut scopes, s);
             }
         }
         if scopes.is_empty() {
-            push(self.default_scope());
+            push(&mut scopes, self.default_scope());
         }
         scopes
     }
