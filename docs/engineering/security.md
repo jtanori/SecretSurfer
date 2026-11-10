@@ -8,12 +8,13 @@ User-facing framing: [why the schema is safe](../user/explanation/why-schema-is-
 | Asset | Threat | Mitigation | Residual risk |
 |---|---|---|---|
 | Secret values in `.env` | committed to git | `.gitignore` templates, docs guidance, Phase 3 CI scan | user error |
-| Secret values in output | leaked to terminal/CI logs | masking by default (`list`, `validate`, `info`); `--show-values` is explicit; validate never echoes values | user piping output |
+| Secret values in output | leaked to terminal/CI logs | masking by default (`list`, `validate`, `info`); `--show-values` is explicit. Not yet true everywhere: `validate` echoes a value it rejects and `list` prints `default:` unmasked (see Known Limitations) | user piping output; the two gaps until fixed |
 | Secret values in memory | process inspection | out of scope (any CLI reads values); zeroization not attempted | local attacker |
 | Schema file | leaks binding metadata | safe to commit by design (no value slot in format) | name disclosure |
 | Binary distribution | tampered artifact | checksums + (M4) signatures; HTTPS installers; `cargo install --path .` is the auditable path | supply chain |
 | CI/CD pipeline | `::error` injection | output formats sanitize nothing — but `::` comes from our templates with schema-supplied names; schema is repo-controlled | repo-controlled |
 | Provider credentials | stolen tokens | provider env vars (`GITHUB_TOKEN`), never stored in schema | env hygiene |
+| GitHub Actions secret values | offline recovery from GitHub | values are write-only; provider encrypts with sealed box and never sees plaintext after upload | least-privilege PAT (*Repository permissions → Secrets: read and write*), environment protection rules |
 
 ## Why the schema is safe to commit
 
@@ -57,8 +58,18 @@ code). See [the full analysis](../user/explanation/why-schema-is-safe.md).
 
 ## Vulnerability Reporting
 
-See [SECURITY.md](../../SECURITY.md). Private advisory reporting; 48h
-acknowledgement target; no public issues for security reports.
+See [SECURITY.md](../../SECURITY.md): private reporting with a fallback
+contact, response targets (48h acknowledgement, 7-day triage, 14 days to a
+fix or mitigation plan for Critical/High), rotation duties and the disclosure
+timeline. No public issues for security reports.
+
+## Incident Response
+
+[security-response.md](security-response.md) is the operational side: the
+runbooks for a leaked secret value and for a vulnerability report, the
+credential inventory, the pre-publication gate, and the log of incidents and
+exercises. The first exercise ran on 2026-11-10; replay it with
+`scripts/security-drill.sh`.
 
 ## Known Limitations
 
@@ -68,3 +79,16 @@ acknowledgement target; no public issues for security reports.
   permissions (`chmod 600`) as usual.
 - Phase 1 `.env` writes are not atomic via rename — a concurrent reader can
   see a partial file. Phase 3 adds a lockfile if this bites in practice.
+- `validate` copies a value that fails a `format:` or `enum` check into its
+  message, in every output format and whether or not the secret is
+  `sensitive`; `list` prints a schema `default:` unmasked. Both contradict
+  FR-SEC-2 and FR-CLI-12. Until fixed, the output of a failing `validate` run
+  is sensitive (findings F10 and F11 in
+  [security-response.md](security-response.md#findings)).
+- Nothing in this repository stops a real value from being committed in a
+  schema `default:` or `example:`, or in a fixture: the parser checks only
+  the shape of `default:`, the scanner is not wired into the CLI or CI yet
+  (#30, #35), and GitHub secret scanning is not available while the
+  repository is private. The one automated detector is the third-party
+  GitGuardian check on pull requests, and what it catches there is untested
+  (findings F1 and F2).

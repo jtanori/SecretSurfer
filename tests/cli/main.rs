@@ -3,6 +3,7 @@
 mod check_tests;
 mod completions_tests;
 mod generate_tests;
+mod github_actions_tests;
 mod inheritance_tests;
 mod init_tests;
 mod push_pull_tests;

@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Documented the agent-assisted code review and promotion workflow, including
+  readiness, review, branch synchronization and post-merge verification (#66).
+
 - `secretweaver completions <bash|zsh|fish|powershell|elvish>` prints a shell
   completion script to stdout. Generated at runtime from the live `clap`
   definition (new dependency: `clap_complete`), so completions never drift from
@@ -32,6 +35,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   double-quoted blocks (raw newlines and `\n` escapes), quoted values with
   trailing comments. Conformance suite gained a special-characters round
   trip.
+- **GitHub Actions provider** (#9 (consumer) + #8, ADR-0017, FR-PRV-4,
+  FR-PRV-1): repository and environment secret scopes, client-side sealed-box
+  encryption (`crypto_box_seal` via libsodium), `exists()` probe, masked
+  write-only `get_all()`, `list_keys()` reverse-mapping `key_name` overrides,
+  and mixed-scope listing with `Link`-header pagination. `push --dry-run`
+  prints the effective plan (`scope · KEY`) without credentials. Auth via a
+  PAT exposed through `GITHUB_TOKEN` (or `token_env_var`) — the automatic
+  `GITHUB_TOKEN` cannot manage Actions secrets; `SW_GITHUB_API_URL` selects
+  an enterprise endpoint. Environment secrets use the
+  `/repos/{o}/{r}/environments/{name}/secrets` endpoint family.
+  Scope resolution: per-secret `provider_options.github_actions.scope`,
+  defaulting to the stage provider's `environment:` (repository otherwise);
+  `scope: environment` without a stage-level `environment:` fails fast.
+  `validate` on a github_actions stage needs a working token (presence
+  semantics; value checks skipped); `pull` is refused with guidance.
+  Wire-level tests run against a mock HTTP server that decrypts the
+  sealed box; errors for 401/403/404/422 carry remediation hints.
+
 - CI caching with `Swatinem/rust-cache@v2` in every job that invokes cargo
   (#26, ADR-0014): one shared key per artifact family (`debug`, `clippy`,
   `check-<toolchain>`, `release`, `audit`) with exactly one writer per key, the
@@ -47,7 +68,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- FRD/TRD/schema-reference updated for the above; ADR-0012 and ADR-0013.
+- FRD/TRD/schema-reference updated for the above; ADR-0012, ADR-0013,
+  ADR-0014, ADR-0015, ADR-0016 and ADR-0017.
+
 - CI also runs weekly on the default branch: it surfaces advisories published
   since the last push and keeps the shared caches warm. Workflow permissions
   now default to `contents: read`.
@@ -76,6 +99,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Docs: Scenario D GitHub Actions example corrected (`environment` lives on
   the stage provider, not in `provider_options`); stale `.env` limitations
   updated (TRD §6, providers.md, cli-reference.md, faq.md).
+- Review follow-ups on the GitHub Actions provider: environment-secret
+  endpoints corrected (no `/actions` segment); secret listings paginate via
+  `Link` headers; authentication docs/hints no longer reference the
+  nonexistent `secrets: write` job permission (PAT guidance instead).
+
+### Security
+
+- Security response procedure (#38): `docs/engineering/security-response.md`
+  holds the runbooks for a leaked secret value and for a vulnerability
+  report, severity levels, the credential inventory, a pre-publication gate
+  and the notes of the first response exercise; `scripts/security-drill.sh`
+  replays that exercise. `SECURITY.md` gains a fallback contact, response
+  targets (48h acknowledgement, 7-day triage, 14 days for Critical/High, 90
+  days for Medium/Low), rotation duties and a disclosure timeline.
+- Known issue found by the exercise, not fixed yet: `validate` prints the
+  rejected value in format and enum errors, also for `sensitive` secrets and
+  in `--format json` / `github-actions`, and `list` prints schema `default:`
+  values unmasked. Treat the output of a failing `validate` run as sensitive.
 
 ## [0.1.0] - 2026-11-10
 

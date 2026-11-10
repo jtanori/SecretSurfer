@@ -48,8 +48,8 @@ Legend — FRD trace IDs refer to [frd.md](frd.md). Order = creation order = BF 
 
 | # | Issue | Labels | FRD |
 |---|---|---|---|
-| BF-007 (#8) | GitHub Actions provider | kind:feature, area:providers | FR-PRV-4, FR-PRV-1 |
-| BF-008 (#9) | provider_options: scope and key_name overrides — **shipped (plumbing)**: parse/validate/`info`/helpers; GHA consumer lands with BF-007 (#8) | kind:feature, area:providers | FR-PRV-6 |
+| BF-007 (#8) | GitHub Actions provider — **shipped** | kind:feature, area:providers | FR-PRV-4, FR-PRV-1 |
+| BF-008 (#9) | provider_options: scope and key_name overrides — **shipped** (parse/validate/`info`/helpers + GHA consumer) | kind:feature, area:providers | FR-PRV-6 |
 | BF-009 (#10) | Wire stage inheritance (inherits_from) into CLI — **shipped** | kind:feature, area:schema | FR-SCH-6 |
 | BF-010 (#11) | AWS Secrets Manager provider | kind:feature, area:providers | FR-PRV-5, FR-PRV-1 |
 | BF-011 (#12) | HashiCorp Vault provider (token, AppRole, Kubernetes) | kind:feature, area:providers | FR-PRV-5, FR-PRV-1 |
@@ -84,7 +84,7 @@ Legend — FRD trace IDs refer to [frd.md](frd.md). Order = creation order = BF 
 | BF-034 (#35) | Schema-aware secret-scan CI job | kind:feature, area:ci | FR-SEC-3, FR-SEC-4 |
 | BF-035 (#36) | `secretweaver scan` standalone command | kind:feature, area:security | FR-SEC-9 |
 | BF-036 (#37) | Production safety rules pack (test keys/localhost) | kind:feature, area:security | FR-SEC-10 |
-| BF-037 (#38) | Security response tabletop exercise | kind:chore, area:security | SECURITY.md (process) |
+| BF-037 (#38) | Security response tabletop exercise — **shipped** (agent-run drill, notes and runbook in [security-response.md](security-response.md); timed walk-through by the maintainer pending) | kind:chore, area:security | SECURITY.md (process) |
 | BF-062 (#63) | Run the security-response drill in CI (guard the runbook's assumptions) | kind:chore, area:ci | FR-DEV-1 (CI) |
 
 ### M4 — Distribution & Ecosystem (v1.0.0 candidate)
