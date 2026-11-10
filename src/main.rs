@@ -794,11 +794,11 @@ fn cmd_generate(config: &str, key: &str, stdout: bool) -> Result<i32> {
 }
 
 fn generate_random(length: usize, charset: &str) -> String {
-    use rand::Rng;
+    use rand::RngExt;
     let chars: Vec<char> = charset.chars().collect();
-    let mut rng = rand::thread_rng();
+    let mut rng = rand::rng();
     (0..length)
-        .map(|_| chars[rng.gen_range(0..chars.len())])
+        .map(|_| chars[rng.random_range(0..chars.len())])
         .collect()
 }
 
