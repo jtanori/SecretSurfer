@@ -46,8 +46,8 @@ Legend — FRD trace IDs refer to [frd.md](frd.md). Order = creation order = BF 
 
 | # | Issue | Labels | FRD |
 |---|---|---|---|
-| BF-007 (#8) | GitHub Actions provider | kind:feature, area:providers | FR-PRV-4, FR-PRV-1 |
-| BF-008 (#9) | provider_options: scope and key_name overrides — **shipped (plumbing)**: parse/validate/`info`/helpers; GHA consumer lands with BF-007 (#8) | kind:feature, area:providers | FR-PRV-6 |
+| BF-007 (#8) | GitHub Actions provider — **shipped** | kind:feature, area:providers | FR-PRV-4, FR-PRV-1 |
+| BF-008 (#9) | provider_options: scope and key_name overrides — **shipped** (parse/validate/`info`/helpers + GHA consumer) | kind:feature, area:providers | FR-PRV-6 |
 | BF-009 (#10) | Wire stage inheritance (inherits_from) into CLI — **shipped** | kind:feature, area:schema | FR-SCH-6 |
 | BF-010 (#11) | AWS Secrets Manager provider | kind:feature, area:providers | FR-PRV-5, FR-PRV-1 |
 | BF-011 (#12) | HashiCorp Vault provider (token, AppRole, Kubernetes) | kind:feature, area:providers | FR-PRV-5, FR-PRV-1 |
