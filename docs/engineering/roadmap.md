@@ -121,7 +121,7 @@ Legend — FRD trace IDs refer to [frd.md](frd.md). Order = creation order = BF 
   FR-DEV-1/4; everything else traces as shown above. FR-SEC-1/2 are design
   properties (verified by inspection, never "done-done").
 - **Every milestone exit criterion → issues** — shown inline above.
-- **Counts**: M1 6 · M2 22 · M3 9 · M4 9 · M5 6 = **52 issues**.
+- **Counts**: M1 6 · M2 22 · M3 10 · M4 9 · M5 6 = **53 issues**.
 - **Shipped (Phase 1)**: see [frd.md](frd.md) Phase-1 rows; acceptance
   evidence pending CI (M1).
 - **Gap rule**: if you spot an orphan requirement or milestone gap, open an
