@@ -138,15 +138,15 @@ fn reject_unknown_fields(yaml_str: &str) -> Result<()> {
             let path = format!("stages.{}", stage_name);
             let sm = checked_mapping(stage_cfg, KNOWN_STAGE, &path)?;
             if let Some(providers) = field(sm, "providers") {
-                let seq = providers.as_sequence().ok_or_else(|| {
-                    anyhow::anyhow!("{}.providers: expected a list", path)
-                })?;
+                let seq = providers
+                    .as_sequence()
+                    .ok_or_else(|| anyhow::anyhow!("{}.providers: expected a list", path))?;
                 for (i, provider) in seq.iter().enumerate() {
                     let ppath = format!("{}.providers[{}]", path, i);
                     let pm = mapping_any(provider, &ppath)?;
-                    let ptype = field(pm, "type")
-                        .and_then(|t| t.as_str())
-                        .ok_or_else(|| anyhow::anyhow!("{}: missing required field 'type'", ppath))?;
+                    let ptype = field(pm, "type").and_then(|t| t.as_str()).ok_or_else(|| {
+                        anyhow::anyhow!("{}: missing required field 'type'", ppath)
+                    })?;
                     let allowed = provider_fields(ptype).ok_or_else(|| {
                         anyhow::anyhow!(
                             "{}: unknown provider type '{}' (supported: {})",
@@ -167,9 +167,9 @@ fn reject_unknown_fields(yaml_str: &str) -> Result<()> {
             let sm = checked_mapping(sdef, KNOWN_SECRET, &path)?;
 
             if let Some(rw) = field(sm, "required_when") {
-                let seq = rw.as_sequence().ok_or_else(|| {
-                    anyhow::anyhow!("{}.required_when: expected a list", path)
-                })?;
+                let seq = rw
+                    .as_sequence()
+                    .ok_or_else(|| anyhow::anyhow!("{}.required_when: expected a list", path))?;
                 for (i, cond) in seq.iter().enumerate() {
                     let cpath = format!("{}.required_when[{}]", path, i);
                     checked_mapping(cond, KNOWN_CONDITIONAL, &cpath)?;
@@ -199,9 +199,9 @@ fn reject_unknown_fields(yaml_str: &str) -> Result<()> {
                     let opath = format!("{}.{}", popath, provider);
                     let om = checked_mapping(opts, KNOWN_PROVIDER_OPTION, &opath)?;
                     if let Some(scope) = field(om, "scope") {
-                        let scope = scope.as_str().ok_or_else(|| {
-                            anyhow::anyhow!("{}.scope: expected a string", opath)
-                        })?;
+                        let scope = scope
+                            .as_str()
+                            .ok_or_else(|| anyhow::anyhow!("{}.scope: expected a string", opath))?;
                         if provider == "github_actions"
                             && !["repository", "environment"].contains(&scope)
                         {

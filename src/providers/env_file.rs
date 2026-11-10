@@ -79,7 +79,6 @@ struct Entry {
     exported: bool,
 }
 
-
 /// Strip a leading `export ` (ASCII case-insensitive) from a trimmed line.
 fn strip_export_prefix(body: &str) -> Option<&str> {
     if body.len() > 6 && body[..6].eq_ignore_ascii_case("export") {
@@ -239,9 +238,9 @@ fn parse_entries(content: &str) -> Vec<Entry> {
 /// Quote a value when it could be misparsed by a naive dotenv reader.
 fn format_line(key: &str, value: &str, exported: bool) -> String {
     let needs_quotes = value.is_empty()
-        || value.chars().any(|c| {
-            c.is_whitespace() || matches!(c, '#' | '=' | '"' | '\'') || (c as u32) < 0x20
-        });
+        || value
+            .chars()
+            .any(|c| c.is_whitespace() || matches!(c, '#' | '=' | '"' | '\'') || (c as u32) < 0x20);
 
     let line = if needs_quotes {
         format!("{}=\"{}\"", key, escape_double(value))
@@ -473,7 +472,11 @@ mod tests {
         // Round-trip: update an unrelated key, the export prefix survives.
         p.set("PLAIN", "changed").await.unwrap();
         let raw = std::fs::read_to_string(p.path()).unwrap();
-        assert!(raw.contains("export KEY=val"), "lost export prefix:\n{}", raw);
+        assert!(
+            raw.contains("export KEY=val"),
+            "lost export prefix:\n{}",
+            raw
+        );
     }
 
     #[tokio::test]
@@ -489,13 +492,19 @@ mod tests {
     async fn inline_comment_after_unquoted_value() {
         let (_d, p) = setup("KEY=value # a comment\nBARE=plain#notcomment\n");
         assert_eq!(p.get("KEY").await.unwrap().unwrap().value, "value");
-        assert_eq!(p.get("BARE").await.unwrap().unwrap().value, "plain#notcomment");
+        assert_eq!(
+            p.get("BARE").await.unwrap().unwrap().value,
+            "plain#notcomment"
+        );
     }
 
     #[tokio::test]
     async fn quoted_value_with_trailing_comment() {
         let (_d, p) = setup("KEY=\"a # not a comment\" # real comment\n");
-        assert_eq!(p.get("KEY").await.unwrap().unwrap().value, "a # not a comment");
+        assert_eq!(
+            p.get("KEY").await.unwrap().unwrap().value,
+            "a # not a comment"
+        );
     }
 
     #[tokio::test]
@@ -513,8 +522,15 @@ mod tests {
         let (_d, p) = setup("");
         p.set("MULTI", "first\nsecond").await.unwrap();
         let raw = std::fs::read_to_string(p.path()).unwrap();
-        assert!(raw.contains("\\n"), "expected escaped newline, got:\n{}", raw);
-        assert_eq!(p.get("MULTI").await.unwrap().unwrap().value, "first\nsecond");
+        assert!(
+            raw.contains("\\n"),
+            "expected escaped newline, got:\n{}",
+            raw
+        );
+        assert_eq!(
+            p.get("MULTI").await.unwrap().unwrap().value,
+            "first\nsecond"
+        );
     }
 
     #[tokio::test]

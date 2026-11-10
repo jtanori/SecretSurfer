@@ -826,7 +826,11 @@ fn cmd_info(config: &str) -> Result<i32> {
                 subopts.push(format!("scope={}", scope));
             }
             if !subopts.is_empty() {
-                println!("      {} provider_options: {}", "↳".dimmed(), format!("{}({})", provider, subopts.join(", ")).dimmed());
+                println!(
+                    "      {} provider_options: {}",
+                    "↳".dimmed(),
+                    format!("{}({})", provider, subopts.join(", ")).dimmed()
+                );
             }
         }
         required_count += def.required.len();
