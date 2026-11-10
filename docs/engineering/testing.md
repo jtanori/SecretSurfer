@@ -38,7 +38,7 @@ tests/
 ├── cli/
 │   ├── main.rs          # discovery shim (`mod …`)
 │   ├── check_tests.rs validate_tests.rs init_tests.rs
-│   ├── push_pull_tests.rs generate_tests.rs
+│   ├── push_pull_tests.rs generate_tests.rs completions_tests.rs
 ├── e2e/
 │   ├── main.rs          # shim
 │   └── full_cycle.rs    # init → check → validate → push → pull → diff → info
@@ -87,7 +87,8 @@ tempdir with its own schema/`.env`. Covered: `check` (valid/invalid/missing
 file/json/unknown stage), `validate` (pass/fail/format/enum/too-short/
 unknown stage/json keys/github-actions annotations/strict-mode warnings),
 `init` (create + refuse overwrite), `push` (create/dry-run/update), `pull`
-(explicit output + default next-to-schema), `generate` (random/uuid/hex/length/unknown key).
+(explicit output + default next-to-schema), `generate` (random/uuid/hex/length/unknown key),
+`completions` (per-shell markers, subshell/flag coverage, invalid shell → exit 2).
 
 ## End-to-End (`tests/e2e`)
 
@@ -128,10 +129,14 @@ point.)
 | `evaluator.rs` | exactly one presence issue per absent secret, and it is the predicted kind — `Missing` (error) when every dependency is present, a `skipped` warning naming the *first* absent dependency otherwise (FR-VAL-6); present secrets are never reported; the four condition forms match an oracle; `==`/`!=` and `exists`/`not_exists` are exact complements; unsupported condition shapes fail safe (false); `required_when` gates exactly what the condition selects |
 | `env_roundtrip.rs` | `read(write(x)) == x` for generated keys/values through `get`, `get_all` and `list_keys` (FR-PRV-2); rewriting identical values is byte-identical and reports `Created` then `Updated`; `delete` removes exactly one key and is idempotent; `validate_stage` over a real `.env` file reports exactly the oracle's error/warning counts |
 
-**What the generators assume** (both documented limitations, not bugs):
+**What the generators assume** (a documented limitation of dotenv, not a bug):
 
-- Values never contain `\n`/`\r`. Multi-line values are out of scope for the
-  MVP provider — see `src/providers/env_file.rs` and issue #17.
+- Values are drawn from the whole `char` range — line breaks, quotes,
+  backslashes, `#`, `=`, control characters, unicode. Nothing is excluded: the
+  provider quotes and escapes anything a naive reader would misparse, so
+  `read(write(x)) == x` is expected to hold unconditionally. (Multi-line values
+  became legal with the #17 hardening; before that, `\n`/`\r` had to be filtered
+  out here to keep the property true.)
 - Keys are `[A-Za-z0-9_]{1,16}`. A key containing `=`, starting with `#`, or
   carrying leading/trailing whitespace cannot round-trip through a dotenv file
   by construction.
@@ -210,7 +215,8 @@ check.
 ## CI
 
 `cargo build` + `cargo test` on every push/PR — which includes the property
-tests; blocking `fmt`, `clippy -D warnings`, `cargo audit`, MSRV 1.89 check,
-`cargo doc` (see `.github/workflows/ci.yml`). Advisory fuzzing lives in
-`.github/workflows/fuzz.yml` (above). Flip advisory → required after first
-green run.
+tests — plus a CLI smoke test that also generates completions for bash/zsh/fish
+and syntax-checks them (`bash -n`, `zsh -n` when available). Blocking `fmt`,
+`clippy -D warnings`, `cargo audit`, MSRV 1.89 check and `cargo doc` gates (see
+`.github/workflows/ci.yml`). Advisory fuzzing lives in
+`.github/workflows/fuzz.yml` (above), and is not a required check.

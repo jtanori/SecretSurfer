@@ -94,19 +94,29 @@ the setup and validates locally.
 Repository secrets vs. environment secrets. Schema:
 
 ```yaml
+stages:
+  production:
+    providers:
+      - type: github_actions
+        repository: "org/repo"
+        environment: "production"        # GitHub environment holding the secrets
 secrets:
   PROD_DATABASE_URL:
     required: [production]
     provider_options:
       github_actions:
         scope: environment       # repository | environment
-        environment: production
+        key_name: PROD_DB_URL    # optional: provider-side key override
   DEV_DATABASE_URL:
     required: [staging]
     provider_options:
       github_actions:
         scope: repository
 ```
+
+(`environment` names the GitHub environment — it belongs on the stage's
+provider config and in `scope`, not as a `provider_options` key;
+`scope: environment` plus `key_name:` are the only per-secret overrides.)
 
 ```yaml
 - name: Push new secrets to GitHub

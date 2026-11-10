@@ -9,6 +9,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `secretweaver completions <bash|zsh|fish|powershell|elvish>` prints a shell
+  completion script to stdout. Generated at runtime from the live `clap`
+  definition (new dependency: `clap_complete`), so completions never drift from
+  the installed version's commands and flags. Install snippets for every shell
+  are documented in `docs/engineering/development.md#shell-completions`.
+- **Schema strictness** (#24, ADR-0012): unknown keys anywhere in
+  `secretweaver.yaml` are a hard parse error with a precise path
+  (`secrets.DATABASE_URL: unknown field 'requied'`). Covers root, `project`,
+  `stages`, per-provider config, `required_when`, `generate`,
+  `provider_options`, `groups`.
+- **`provider_options`** (#9, ADR-0013, FR-PRV-6): `scope` (`repository` /
+  `environment` for `github_actions`) and `key_name` overrides per secret,
+  keyed by provider type; validated at parse; `info` prints effective
+  overrides; `SecretDefinition::options_for` / `provider_key_name` helpers.
+- **Stage inheritance wired into the CLI** (#10, FR-SCH-6): `validate`,
+  `list` and `diff` resolve `inherits_from` chains base-first; dependency
+  evaluation and `required_when` expand through the chain. Integration tests
+  cover a 2-level chain.
+- **`.env` provider hardening** (#17, FR-PRV-8, FR-PRV-2): `export KEY=value`
+  read+round-trip, unquoted inline ` #` comments, multiline values via
+  double-quoted blocks (raw newlines and `\n` escapes), quoted values with
+  trailing comments. Conformance suite gained a special-characters round
+  trip.
 - Property-based tests (`tests/property`, proptest — #27): the dependency
   graph, the requirement evaluator and the `.env` provider are now checked
   against independent oracles. A cyclic graph is never reported as acyclic (or
@@ -30,22 +53,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   "Fuzzing" sections; `CONTRIBUTING.md`, `docs/engineering/development.md`,
   `docs/README.md` and `fuzz/README.md` point at them.
 
-### Fixed
-
-- `DependencyGraph::topological_sort` no longer depends on `HashMap`/`HashSet`
-  iteration order, which Rust randomizes: among the secrets whose dependencies
-  are satisfied, the earliest declared one is emitted first. The order is now
-  reproducible across runs (found by the property tests above).
-
 ### Changed
 
-- CI: the `lockfile` and `fmt-fix` auto-commit jobs run on any `arena/**`
+- FRD/TRD/schema-reference updated for the above; ADR-0012 and ADR-0013.
+- CI: the `lockfile` job now re-resolves a `Cargo.lock` that no longer
+  satisfies `Cargo.toml` (minimal update via `cargo metadata`, keeping
+  every locked version) and commits the result — otherwise the `--locked`
+  jobs (MSRV, release) fail on any dependency change until somebody with a
+  working toolchain re-commits the lock by hand.
   working branch instead of one hard-coded branch name, and `lockfile` now also
   refreshes a `Cargo.lock` that no longer satisfies `Cargo.toml` — otherwise
   the `--locked` jobs (MSRV, release) fail on any dependency change.
 - `proptest` is held at `~1.6` deliberately: it is the last release built on
   the rand 0.8 line this crate already uses. 1.7+ moved to rand 0.9/0.10 and
   would add a second rand tree to the dev-dependency graph.
+
+### Fixed
+
+- `.env` parser no longer panics on multi-byte UTF-8 lines (e.g. `# ────`
+  dividers) — `strip_export_prefix` slices only at char boundaries.
+- Empty values before an inline comment (`KEY= # placeholder`) read as `""`;
+  inline comments also split on tabs (`KEY=value\t# note`).
+- `iter_entries` in the unknown-key walker rejects non-string map keys
+  instead of silently skipping them; explicit `null` `scope`/`key_name` in
+  `provider_options` are treated as absent.
+- `info` prints `provider_options` deterministically (sorted); `validate`
+  human output shows `required_when`-gated secrets that have findings
+  (tagged `conditional`); `list` honors inherited per-stage `default`
+  values (child wins, else nearest parent); `info` shows effective
+  provider keys (`key=…`, `scope=…`).
+- Docs: Scenario D GitHub Actions example corrected (`environment` lives on
+  the stage provider, not in `provider_options`); stale `.env` limitations
+  updated (TRD §6, providers.md, cli-reference.md, faq.md).
+- `DependencyGraph::topological_sort` no longer depends on `HashMap`/`HashSet`
+  iteration order, which Rust randomizes: among the secrets whose dependencies
+  are satisfied, the earliest declared one is emitted first. The order is now
+  reproducible across runs (found by the property tests above).
 
 ## [0.1.0] - 2026-11-10
 

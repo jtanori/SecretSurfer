@@ -93,8 +93,13 @@ secretweaver validate --stage local -c secretweaver.yaml
 | `generate` | Generate a random value (respects `generate` block)  | ✅  |
 | `diff`     | Show schema-vs-provider differences                  | ✅  |
 | `info`     | Print schema metadata                                | ✅  |
+| `completions` | Print shell completions (bash/zsh/fish/pwsh/elvish) | ✅  |
 
 Global flags (usable before or after the subcommand): `-c/--config` (schema path, default `secretweaver.yaml`), `-f/--format` (`human` | `json` | `github-actions`), `--ci`, `-v/--verbose`.
+
+Shell completions: `source <(secretweaver completions bash)` (or `zsh`, `fish`,
+`powershell`, `elvish`) — generated at runtime from the CLI definition, so they
+never go stale. See [development.md](docs/engineering/development.md#shell-completions).
 
 **Relative provider paths in the schema are resolved relative to the schema
 file's directory**, not the current working directory — so

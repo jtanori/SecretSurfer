@@ -78,17 +78,16 @@ pub fn env_key() -> impl Strategy<Value = String> {
         .prop_map(|chars| chars.into_iter().collect::<String>())
 }
 
-/// An `.env` value: any string without line breaks.
+/// An `.env` value: **any** string, including line breaks, quotes,
+/// backslashes, `#`, `=` and control characters.
 ///
-/// Multi-line values are a documented limitation of the MVP provider
-/// (`src/providers/env_file.rs`, tracked by issue #17), so they are excluded
-/// here instead of being allowed to fail the round-trip property.
+/// Nothing is filtered out. The provider hardening in issue #17 made
+/// multi-line values work (they are written as `\n` escapes inside a
+/// double-quoted value and read back), so the round-trip property now covers
+/// the whole `char` range — which is what makes it worth having. Before that,
+/// `\n`/`\r` had to be excluded here to keep the property true.
 pub fn env_value() -> impl Strategy<Value = String> {
-    prop_vec(
-        any::<char>().prop_filter("no line breaks", |c| *c != '\n' && *c != '\r'),
-        0..=24,
-    )
-    .prop_map(|chars| chars.into_iter().collect::<String>())
+    prop_vec(any::<char>(), 0..=24).prop_map(|chars| chars.into_iter().collect::<String>())
 }
 
 /// 1..=6 `(key, value)` pairs with unique keys, in insertion order.

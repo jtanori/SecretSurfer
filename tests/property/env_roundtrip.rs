@@ -1,9 +1,15 @@
 //! `.env` provider round-trip properties (issue #27, FR-PRV-2):
 //! `read(write(x)) == x` for generated keys and values.
 //!
-//! Values never contain line breaks — multi-line values are a documented
-//! limitation of the MVP provider (`src/providers/env_file.rs`, tracked by
-//! issue #17), so they are excluded instead of being allowed to fail here.
+//! Values are drawn from the whole `char` range — line breaks, quotes,
+//! backslashes, `#`, `=`, control characters and unicode all included. The
+//! writer quotes and escapes anything a naive dotenv reader would misparse
+//! (`format_line`/`escape_double` in `src/providers/env_file.rs`), so the
+//! identity is expected to hold unconditionally. Multi-line values became
+//! legal with the provider hardening in issue #17; before that this generator
+//! had to exclude `\n`/`\r`.
+//!
+//! Keys are narrower than that on purpose — see [`crate::model::env_key`].
 
 use std::collections::HashMap;
 

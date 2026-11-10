@@ -58,11 +58,12 @@ Design rules:
 ## 3. Validation Pipeline
 
 ```
-parse_schema (YAML → types)
+parse_schema (YAML → reject unknown keys → types)
   → validate_schema (version, stages exist, enum/regex/length/groups, inheritance acyclic)
   → DependencyGraph::build (unknown refs + cycles)
   → provider.get_all()                      # present values
-  → evaluate_requirements                    # deps-aware missing/skips/conditionals
+  → evaluate_requirements                    # deps-aware missing/skips/conditionals,
+                                            # inheritance-expanded (base-first)
   → check_format + pattern + length + enum  # for present values only
   → ValidationReport { issues, counts, passed }
 ```
@@ -94,11 +95,18 @@ else is false.
 
 - Lines `KEY=value`; `#` comments and blanks skipped; optional matching
   surrounding quotes.
-- Values containing whitespace, `#`, `=`, quotes, or empty get written
-  double-quoted with `\\` → `\\\\` and `"` → `\\"` escapes; reads unescape.
+- `export KEY=value` prefix honored on read and preserved on write.
+- Unquoted values cannot contain a `#` preceded by whitespace — it starts an
+  inline comment (`KEY= # note` reads as empty). A `#` not preceded by
+  whitespace (or at position 0) is part of the value.
+- Double-quoted values unescape `\`, `\"`, `\n`, `\t`, `\r` on read; writes
+  escape identically and always emit single-line entries. Raw multiline
+  double-quoted blocks on disk are read (Phase 2 hardening).
+- Values containing whitespace, `#`, `=`, quotes, or control characters are
+  written double-quoted with escapes; reads unescape (escape-aware
+  closing-quote scan).
 - Writers always emit `# Managed by SecretWeaver` header + entries; parents
-  created as needed; **single-line values only** (no multiline, no inline
-  comments — inline comment text is part of the value).
+  created as needed.
 - Read-modify-write per `set` — not atomic via rename; acceptable for MVP,
   revisit with a lockfile (`.secretweaver.lock`) in Phase 3 for concurrent
   writers.
@@ -108,9 +116,11 @@ else is false.
 - **Schema format version (`version: "1"`) is versioned independently of the
   crate's SemVer.** Format `"1"` is stable for the foreseeable future; any
   breaking format change ships as `version: "2"` with a migrator and at
-  least one minor crate release of overlap. Unknown keys are currently
-  tolerated (serde default) — tightening to `deny_unknown_fields` is a
-  Phase 2 decision (breaking for forward-compat schemas).
+  least one minor crate release of overlap. Unknown keys are **rejected**
+  since ADR-0012 (Phase 2): a YAML tree walk validates every level with a
+  precise error path before serde sees the document. This is a hard parse
+  error, by decision — typos must not silently no-op into an insecure CI
+  gate.
 - **CLI contract**: flag names, exit codes, and output-format keys are
   public API from v1.0.0; pre-1.0 they may change with a changelog note.
 - **MSRV**: Rust 1.89 (`rust-version` in Cargo.toml), CI advisory job.
@@ -146,11 +156,11 @@ and must pass for every provider.
 
 ## 11. Known Limitations (honest list)
 
-- env_file: no multiline values, no inline-comment stripping, not atomic writes.
+- env_file: not atomic via rename (read-modify-write); locking is Phase 3.
 - Phase 1 providers: GitHub Actions/AWS/Vault/Vercel/Shell parse but are
   rejected at runtime (Phase 2).
-- Stage inheritance: implemented in the library (`stage::resolver`) but not
-  wired into `validate`/`diff` yet (Phase 2).
+- Stage inheritance is wired into `validate`, `list` and `diff` (base-first
+  effective requirements; `required_when` stages expanded through the chain).
 - Scanner: heuristic only — flags patterns, proves nothing; advisory until
   Phase 3 wires enforcement.
 - No file watching, no daemon, no network in the default path.

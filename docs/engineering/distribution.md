@@ -15,6 +15,15 @@ release is manual; automation follows (M2/M4 issues).
 | Docker (distroless, GHCR) | 🔜 M4 | `ghcr.io/jtanori/secretweaver` |
 | Composite GitHub Action | 🔜 M4 | `uses: jtanori/secretweaver-action@v1` |
 
+## Shell Completions
+
+Shipped in-binary: `secretweaver completions <shell>` prints the script at
+runtime, so release artifacts need no separate completion files and no
+post-install step. Users run the command once after installing (or installers
+can call it — see [development.md § Shell Completions](development.md#shell-completions)).
+cargo-dist's `shell`/`powershell` installers do not generate completions
+themselves; the install snippets in the docs cover bash/zsh/fish/PowerShell/elvish.
+
 ## Build Matrix (targets)
 
 `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`,
@@ -62,7 +71,7 @@ validate --stage … --ci --format github-actions`.
 
 ## Release Checklist (v0.1.0, manual)
 
-1. PR merged into `main`; CI green **on `main`**; `cargo build --release --locked` and `cargo test --release --locked` pass. `CHANGELOG.md` `[0.1.0]` dated; commit (`chore(release): 0.1.0`).
+1. PR merged into `main`; CI green **on `main`**; `cargo build --release --locked` and `cargo test --release --locked` pass. `CHANGELOG.md` `[0.1.0]` dated; commit (`chore(release): 0.1.0 [direct-push-ok]`) — the `[direct-push-ok]` marker lets the `main guard` tripwire accept the documented direct release push (ADR-0011) without weakening the check.
 2. Tag **on `main`, never on a branch**: `git tag -a v0.1.0 -m "SecretWeaver v0.1.0" && git push origin v0.1.0` — annotated tag, SemVer 2.0.0 (`vX.Y.Z`), always created after the merge, never retagged.
 3. Build artifacts or wait for cargo-dist run (M2+).
 4. `gh release create v0.1.0 --notes-file notes.md`; attach checksums.

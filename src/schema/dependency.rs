@@ -195,12 +195,19 @@ impl DependencyGraph {
     ) -> Vec<ValidationIssue> {
         let mut issues = Vec::new();
 
+        // Requirements inherit through `inherits_from` base-first (FR-SCH-6).
+        // The parser rejects unknown stages and cycles, so this cannot fail
+        // for a schema that passed `check`; fall back to the plain stage.
+        let chain = crate::stage::resolver::resolve_inheritance(schema, stage)
+            .unwrap_or_else(|_| vec![stage.to_string()]);
+        let in_chain = |s: &str| chain.iter().any(|c| c == s);
+
         for (name, def) in &schema.secrets {
             if present.contains_key(name) {
                 continue;
             }
 
-            let is_required = def.required.iter().any(|s| s.as_str() == stage);
+            let is_required = def.required.iter().any(|s| in_chain(s));
 
             if is_required {
                 let deps_met = def.depends_on.iter().all(|d| present.contains_key(d));
@@ -226,7 +233,7 @@ impl DependencyGraph {
             }
 
             for cond in &def.required_when {
-                if cond.stages.iter().any(|s| s.as_str() == stage)
+                if cond.stages.iter().any(|s| in_chain(s))
                     && evaluate_condition(&cond.condition, present)
                 {
                     issues.push(ValidationIssue::ConditionalMissing {
@@ -427,6 +434,67 @@ secrets:
         assert!(evaluate_condition("OTHER not_exists", &secrets));
         assert!(!evaluate_condition("MISSING == true", &HashMap::new()));
         assert!(!evaluate_condition("", &secrets));
+    }
+
+    #[test]
+    fn inherited_required_is_reported_in_child() {
+        let full = r#"
+version: "1"
+project:
+  name: "test"
+stages:
+  base:
+    providers:
+      - type: env_file
+        path: ".env.base"
+  staging:
+    inherits_from: base
+    providers:
+      - type: env_file
+        path: ".env.staging"
+secrets:
+  BASE_ONLY:
+    required: [base]
+"#;
+        let schema = parse_schema(full).unwrap();
+        let g = DependencyGraph::build(&schema).unwrap();
+        let present = HashMap::new();
+        let issues = g.evaluate_requirements(&present, &schema, "staging");
+        assert!(issues.iter().any(
+            |i| matches!(i, ValidationIssue::Missing { secret, .. } if secret.as_str() == "BASE_ONLY")
+        ));
+    }
+
+    #[test]
+    fn conditional_inherited_from_parent_is_reported() {
+        let full = r#"
+version: "1"
+project:
+  name: "test"
+stages:
+  base:
+    providers:
+      - type: env_file
+        path: ".env.base"
+  staging:
+    inherits_from: base
+    providers:
+      - type: env_file
+        path: ".env.staging"
+secrets:
+  ENABLE:
+    required: [base]
+    format: boolean
+  GATED:
+    required_when:
+      - condition: "ENABLE == true"
+        stages: [base]
+"#;
+        let schema = parse_schema(full).unwrap();
+        let g = DependencyGraph::build(&schema).unwrap();
+        let present = HashMap::from([("ENABLE".into(), "true".into())]);
+        let issues = g.evaluate_requirements(&present, &schema, "staging");
+        assert!(issues.iter().any(|i| matches!(i, ValidationIssue::ConditionalMissing { secret, .. } if secret.as_str() == "GATED")));
     }
 
     #[test]
