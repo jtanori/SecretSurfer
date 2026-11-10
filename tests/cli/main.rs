@@ -2,6 +2,7 @@
 
 mod check_tests;
 mod generate_tests;
+mod inheritance_tests;
 mod init_tests;
 mod push_pull_tests;
 mod validate_tests;

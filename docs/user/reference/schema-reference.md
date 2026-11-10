@@ -45,6 +45,22 @@ Supported providers in this build:
 **Relative `env_file` paths are resolved against the directory that contains
 the schema**, not the process working directory.
 
+#### `env_file` format semantics
+
+- `KEY=value` lines, `#` whole-line comments and blank lines are skipped.
+- `export KEY=value` lines are accepted on read and preserved on writes
+  (round-trip safe).
+- Unquoted values cannot contain ` #` — everything from the first ` #`
+  onwards is an inline comment. A `#` not preceded by whitespace is part of
+  the value (`BARE=a#b` → `a#b`).
+- Single-quoted values are literal; double-quoted values support escapes
+  (`\\`, `\"`, `\n`, `\t`, `\r`) unescaped on read.
+- Multiline values: a double-quoted value may span lines (read; raw
+  newlines) and may contain `\n` escapes. Writes always emit the escaped
+  single-line form.
+- Empty values (`KEY=`) round-trip. Values with whitespace, `#`, `=`,
+  quotes, or control characters are written double-quoted.
+
 ### Stage inheritance (Phase 2)
 
 ```yaml
@@ -54,9 +70,20 @@ stages:
     providers: [...]
 ```
 
-Requirements are inherited from parent to child; `Required` wins over
-`Optional`. Cycles are rejected by `secretweaver check`. The resolver lives
-in `src/stage/resolver.rs`.
+Requirements are inherited from parent to child (resolved base-first);
+`Required` wins over `Optional`. Cycles are rejected by `secretweaver
+check`. The resolver lives in `src/stage/resolver.rs` and is enforced by
+`validate`, `list` and `diff` — an inherited requirement behaves exactly as
+if declared on the child stage (including `required_when` conditions whose
+stages match any stage in the chain).
+
+### Schema strictness
+
+Unknown keys are rejected at parse time with a precise path
+(`secrets.DATABASE_URL: unknown field 'requied' (supported: …)`), at every
+level — top-level, `project`, `stages`, per-provider configuration (only
+fields valid for that provider `type`), `required_when`, `generate`,
+`provider_options` and `groups`. See ADR-0012.
 
 ## Secret definition
 
@@ -84,11 +111,20 @@ secrets:
       length: 64
       charset: alphanumeric                # alphanumeric | hex | base64
     tags: [billing]                        # free-form labels
-    provider_options:                      # per-provider overrides (Phase 2)
+    provider_options:                      # per-provider overrides
       github_actions:
         scope: environment                 # or "repository"
         key_name: CUSTOM_NAME              # override the provider key name
 ```
+
+`provider_options` is keyed by **provider type** (e.g. `github_actions`),
+not by stage; each entry accepts only `scope` and `key_name` (anything else
+is a parse error — see [Schema strictness](#schema-strictness)). For
+`github_actions`, `scope` must be `repository` or `environment`. The schema
+key stays stable for your `.env` files and dependents; the provider uses
+`key_name` (e.g. `STAGING_DB_URL`) when talking to the backend. The GitHub
+Actions provider (issue #8) honors these; `info` prints the effective
+overrides today.
 
 ## Formats
 
