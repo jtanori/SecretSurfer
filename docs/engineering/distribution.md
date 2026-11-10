@@ -15,6 +15,15 @@ release is manual; automation follows (M2/M4 issues).
 | Docker (distroless, GHCR) | 🔜 M4 | `ghcr.io/jtanori/secretweaver` |
 | Composite GitHub Action | 🔜 M4 | `uses: jtanori/secretweaver-action@v1` |
 
+## Shell Completions
+
+Shipped in-binary: `secretweaver completions <shell>` prints the script at
+runtime, so release artifacts need no separate completion files and no
+post-install step. Users run the command once after installing (or installers
+can call it — see [development.md § Shell Completions](development.md#shell-completions)).
+cargo-dist's `shell`/`powershell` installers do not generate completions
+themselves; the install snippets in the docs cover bash/zsh/fish/PowerShell/elvish.
+
 ## Build Matrix (targets)
 
 `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`,

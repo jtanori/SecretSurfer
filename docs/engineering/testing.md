@@ -32,7 +32,7 @@ tests/
 ├── cli/
 │   ├── main.rs          # discovery shim (`mod …`)
 │   ├── check_tests.rs validate_tests.rs init_tests.rs
-│   ├── push_pull_tests.rs generate_tests.rs
+│   ├── push_pull_tests.rs generate_tests.rs completions_tests.rs
 ├── e2e/
 │   ├── main.rs          # shim
 │   └── full_cycle.rs    # init → check → validate → push → pull → diff → info
@@ -67,7 +67,8 @@ tempdir with its own schema/`.env`. Covered: `check` (valid/invalid/missing
 file/json/unknown stage), `validate` (pass/fail/format/enum/too-short/
 unknown stage/json keys/github-actions annotations/strict-mode warnings),
 `init` (create + refuse overwrite), `push` (create/dry-run/update), `pull`
-(explicit output + default next-to-schema), `generate` (random/uuid/hex/length/unknown key).
+(explicit output + default next-to-schema), `generate` (random/uuid/hex/length/unknown key),
+`completions` (per-shell markers, subshell/flag coverage, invalid shell → exit 2).
 
 ## End-to-End (`tests/e2e`)
 
@@ -91,6 +92,8 @@ fixpoint".
 
 ## CI
 
-`cargo build` + `cargo test` on every push/PR; advisory `fmt`, `clippy
--D warnings`, `cargo audit`, MSRV 1.89 check, `cargo doc` (see
-`.github/workflows/ci.yml`). Flip advisory → required after first green run.
+`cargo build` + `cargo test` on every push/PR, plus a CLI smoke test that also
+generates completions for bash/zsh/fish and syntax-checks them (`bash -n`,
+`zsh -n` when available), and blocking `fmt`, `clippy -D warnings`,
+`cargo audit`, MSRV 1.89 check, `cargo doc` gates (see
+`.github/workflows/ci.yml`).
