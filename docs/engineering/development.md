@@ -149,9 +149,71 @@ minor/major bumps pre-1.0 with changelog notes; schema format (`version:
 
 ## CI/CD (this repo)
 
-GitHub Actions, see `.github/workflows/ci.yml`: `build-and-test` (required),
-plus blocking gates (`fmt`, `clippy -D warnings`, `cargo audit`, MSRV
-`cargo check` on 1.89, `cargo doc`). A `release` job runs **only on pushes to
-`main`** — `cargo build --release --locked`, `cargo test --release --locked`,
-and a smoke test of the release binary — this is the shipped code path, not a
-PR gate. Dependabot watches Cargo + Actions weekly.
+GitHub Actions — `.github/workflows/ci.yml`, triggered on pushes to `main` and
+`arena/**`, on every pull request, and weekly on a schedule (surfaces
+advisories published since the last push and keeps the shared caches warm).
+
+Required status checks: `build-and-test` (debug build + `cargo test` + CLI
+smoke test) and `audit`. Blocking gates: `fmt`, `clippy -D warnings`, MSRV
+`cargo check --locked` on 1.89.0 and stable, and `cargo doc -D warnings`. A
+`release` job runs **only on pushes to `main`** — `cargo build --release
+--locked`, `cargo test --release --locked`, and a smoke test of the release
+binary — this is the shipped code path, not a PR gate. Dependabot watches
+Cargo + Actions weekly.
+
+### Cargo caching
+
+Every job that invokes cargo restores a cache through
+`Swatinem/rust-cache@v2`, which caches `$CARGO_HOME` (registry index,
+downloaded crate archives, git checkouts, installed binaries) and the
+workspace `target/` directory — pruning everything that is not a dependency,
+and all incremental artifacts, before saving.
+
+An automatic key is: prefix + shared-key + OS/arch + hash(rustc/cargo
+versions + `CARGO*` / `CC*` / `CFLAGS` / `CXX` / `CMAKE` / `RUST*` env vars) +
+hash of every `Cargo.toml` / `Cargo.lock` / `rust-toolchain` /
+`.cargo/config.toml` found in the workspace.
+
+| Shared key | Written by | Read by | Why |
+|---|---|---|---|
+| `debug` | `build-and-test` | `doc`, `fmt`, `fmt-fix`, `lockfile` | `cargo doc` reuses `cargo build` dependency artifacts; the three readers compile nothing and opt out of the target cache |
+| `clippy` | `clippy` | — | clippy-driver artifacts are not interchangeable with rustc ones |
+| `check-<toolchain>` | `msrv`, per matrix leg | — | `cargo check` artifacts, pinned per toolchain |
+| `release` | `release` | — | separate profile, never mixed with debug |
+| `audit` | `audit` | — | the compiled `cargo-audit` binary + registry; no `target/` |
+
+Two rules keep that table honest:
+
+1. **Exactly one writer per key.** A cache key can only be written once, so
+   every reader sets `save-if: "false"`. Without it the fastest job in the
+   workflow wins the race and persists the least useful snapshot — an empty
+   `target/` for the whole workflow.
+2. **Isolation by construction.** GitHub scopes a cache to the branch that
+   wrote it: a run restores caches from its own branch, its base branch, or
+   the default branch, and nothing else. A pull request can therefore neither
+   read nor poison another pull request's cache, and no PR-written cache is
+   ever visible to `main` (which is what the `release` job builds from). The
+   lockfile and toolchain hashes keep a stale dependency set from being
+   restored for a different one.
+
+Budget: `build-and-test` under 4 minutes warm. Every job reports its own
+timings and whether `rust-cache` scored an exact hit to the run's job summary,
+so a regression is visible without downloading logs.
+
+### Formatting gate
+
+`fmt` runs `cargo fmt --all -- --check` against the committed
+[`rustfmt.toml`](../../rustfmt.toml) (edition 2021, rustfmt default style).
+Policy and editor setup: [CONTRIBUTING.md](../../CONTRIBUTING.md#code-style-and-formatting)
+(ADR-0015).
+
+### Dependency audit
+
+`audit` restores a pinned `cargo-audit` binary (`CARGO_AUDIT_VERSION` in the
+workflow — pinned so results are reproducible and so the cached binary is
+keyed by version), verifies every exception record in
+[`security/audit-exceptions.toml`](../../security/audit-exceptions.toml) is
+well formed, unexpired and mirrored into `.cargo/audit.toml`, then runs
+`cargo audit`. Vulnerabilities fail; informational advisories warn. Policy:
+[SECURITY.md](../../SECURITY.md#dependency-advisories-cargo-audit) (ADR-0016).
+

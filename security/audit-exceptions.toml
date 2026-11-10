@@ -1,0 +1,69 @@
+# cargo-audit exception registry — SecretWeaver (issue #29, ADR-0016).
+#
+# This is the *policy* half of the exceptions mechanism. `.cargo/audit.toml`
+# is the machine-readable half: it carries the `ignore` list that cargo-audit
+# consumes. `scripts/check_audit_exceptions.py` (run by the `audit` CI job)
+# fails when the two drift apart, when a record is malformed, or when a record
+# has expired.
+#
+# ── Record schema ────────────────────────────────────────────────────────
+#   id         RUSTSEC-YYYY-NNNN         required, unique
+#   crate      crate the advisory is filed against (a transitive dependency is
+#                                        the normal case)      required
+#   kind       vulnerability | unmaintained | unsound | notice | other
+#                                                              required
+#   action     ignore      — suppress: cargo-audit must not report it. Must be
+#                            mirrored into .cargo/audit.toml's ignore list.
+#              acknowledge — keep reporting it, but the decision to accept the
+#                            risk is on record. Never added to the ignore list.
+#                                                              required
+#   owner      GitHub handle of the person accountable for the record and for
+#              renewing or retiring it                         required
+#   rationale  why the advisory does not (yet) block this build, including the
+#              concrete path to removal; ≥ 60 characters      required
+#   added      YYYY-MM-DD                                      required
+#   expires    YYYY-MM-DD, after `added`, at most 180 days out  required
+#   tracking   issue/PR/ADR URL for the removal work; required when
+#              action = "ignore", recommended otherwise
+#
+# ── How to add one ───────────────────────────────────────────────────────
+#   1. Prefer fixing it: `cargo update`, or a PR bumping/replacing the crate.
+#      An exception is a *time-boxed* decision, never a permanent shrug.
+#   2. Open a tracking issue for the removal work and put its URL in
+#      `tracking` (required when `action = "ignore"`, recommended otherwise).
+#      A suppression without removal work tracked is just deferred risk.
+#   3. Add the record with `expires` at most 180 days out. CI fails the day
+#      after it lapses, and warns 30 days before, so renewal is a deliberate
+#      act (re-justify, or remove the record and fix the dependency).
+#   4. If `action = "ignore"`, add the ID to `.cargo/audit.toml` in the same
+#      commit; drift between the two files fails CI.
+#   5. A vulnerability is only ignorable when it is genuinely unreachable
+#      here (dev-only dependency, unused code path, platform we do not ship).
+#      "We will get to it" is not a rationale — that is an `acknowledge`.
+#
+# ── Current state ───────────────────────────────────────────────────────
+# No advisory is being suppressed: `cargo audit` reports zero vulnerabilities
+# against the committed Cargo.lock, and the single informational advisory
+# below is acknowledged, not silenced.
+
+[[exceptions]]
+id = "RUSTSEC-2024-0449"
+crate = "unsafe-libyaml"
+kind = "unmaintained"
+action = "acknowledge"
+owner = "@jtanori"
+added = "2026-11-10"
+expires = "2027-02-08"
+rationale = """
+`unsafe-libyaml` 0.2.11 was archived upstream on 2024-03-25 and reaches this
+crate only through `serde_yaml` 0.9.34, which is itself deprecated. The
+advisory is informational (the crate is unmaintained) — it asserts no
+exploitable defect, and the two unsound advisories that do apply to this
+crate (RUSTSEC-2023-0075, unaligned u64 write on sub-64-bit platforms) are
+already patched in 0.2.11, so `cargo audit` does not report them. Removing
+the warning means replacing the YAML stack (a safe-Rust parser, or moving
+schema parsing off serde_yaml), which is a tracked migration with its own
+compat risk, not a version bump. Acknowledged rather than ignored: the
+warning stays visible in every CI log until the migration lands or this
+record expires, whichever comes first.
+"""

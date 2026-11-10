@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- CI caching with `Swatinem/rust-cache@v2` in every job that invokes cargo
+  (#26, ADR-0014): one shared key per artifact family (`debug`, `clippy`,
+  `check-<toolchain>`, `release`, `audit`) with exactly one writer per key, the
+  compiled `cargo-audit` binary cached and version-pinned, and a
+  cache-hit/timing report in every job summary.
+- `rustfmt.toml` (edition 2021, rustfmt default style) and a documented
+  formatting policy in `CONTRIBUTING.md` (#28, ADR-0015).
+- `cargo audit` exceptions policy (#29, ADR-0016): the
+  `security/audit-exceptions.toml` registry (advisory, crate, kind, action,
+  owner, rationale, added/expires, tracking), the machine-readable
+  `.cargo/audit.toml`, and `scripts/check_audit_exceptions.py`, which fails on
+  malformed or expired records and on drift between the two files.
+
+### Changed
+
+- CI also runs weekly on the default branch: it surfaces advisories published
+  since the last push and keeps the shared caches warm. Workflow permissions
+  now default to `contents: read`.
+- `audit` is a required status check next to `build-and-test`
+  (`scripts/branch-protection.json`), and `cargo audit` is pinned to
+  `CARGO_AUDIT_VERSION` 0.22.2 so results are reproducible. The single live
+  informational advisory (RUSTSEC-2024-0449, `unsafe-libyaml` unmaintained via
+  `serde_yaml`) is acknowledged, not suppressed: no advisory is ignored today.
+
 ## [0.1.0] - 2026-11-10
 
 Initial public release: Phase 1 (MVP) validated and CI-enforced.

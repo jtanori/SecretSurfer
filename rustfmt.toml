@@ -1,0 +1,22 @@
+# SecretWeaver formatting policy — see CONTRIBUTING.md ("Code style and
+# formatting") and docs/engineering/decisions.md (ADR-0015).
+#
+# Deliberately minimal: rustfmt's default style, edition 2021 (the same value
+# as `edition` in Cargo.toml — the two must never diverge).
+#
+# Why a file at all, if it changes nothing?
+#   * It is the one place a contributor looks for the formatting answer.
+#   * `style_edition` follows `edition`, so a future rustfmt that ships a new
+#     style edition cannot silently reformat the tree: an intentional bump is
+#     a separate, reviewable PR.
+#   * CI (`cargo fmt --all -- --check`) and the local editor use the same
+#     configuration, so "works on my machine" stops being a variable.
+#
+# Rules for changing this file:
+#   1. Only options that are stable on every toolchain CI uses (Rust 1.89 MSRV
+#      and stable). Nightly-only options are warned about and ignored by
+#      stable rustfmt, which makes local and CI results diverge.
+#   2. Every option needs a comment saying why the default was not enough.
+#   3. Changing an option that reformats existing code is its own commit
+#      (`style: …`) so that review diffs stay readable.
+edition = "2021"

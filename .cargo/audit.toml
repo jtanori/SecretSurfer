@@ -1,0 +1,39 @@
+# cargo-audit configuration — machine-readable half of the exceptions policy.
+#
+# Read automatically by `cargo audit` (project root, next to Cargo.lock); the
+# CLI has no --config flag, so this file is the only way to configure it.
+#
+# The *policy* half — who accepted an advisory, why, and until when — lives in
+# `security/audit-exceptions.toml`. `scripts/check_audit_exceptions.py` fails
+# CI when the two drift apart, when a record is malformed, or when one has
+# expired. Do not edit the ignore list without editing that registry too.
+#
+# Note: cargo-audit rejects unknown keys in this file (deny_unknown_fields).
+
+[advisories]
+# Advisory IDs cargo-audit must not report. Mirrors every
+# `action = "ignore"` entry in security/audit-exceptions.toml — currently none:
+# no advisory that could fail this build is being suppressed.
+ignore = []
+# Report every informational category, not just unmaintained. Informational
+# advisories are warnings, not failures (see SECURITY.md); they are visible so
+# they can be triaged, and each one must be acknowledged in the registry.
+informational_warnings = ["unmaintained", "unsound", "notice"]
+# No severity filtering: report everything, including unrated and "none"-rated
+# findings. Severity never gates the build — any vulnerability fails it.
+severity_threshold = "none"
+
+[database]
+# Never audit against a stale advisory database: fail loudly instead.
+stale = false
+fetch = true
+
+[yanked]
+enabled = true
+
+[output]
+# Vulnerabilities always fail. Informational warnings stay warnings until the
+# gate is deliberately tightened (`deny = ["warnings"]`), at which point every
+# acknowledged record in the registry must become an `action = "ignore"` one.
+deny = []
+show_tree = true
