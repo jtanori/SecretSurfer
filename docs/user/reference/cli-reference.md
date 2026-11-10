@@ -180,7 +180,7 @@ Install locations (bash-completion dir, `$fpath/_secretweaver`, fish
 - Secret values are never printed unless `--show-values` is passed.
 - Every command is non-interactive and exits 0/1.
 - Values containing whitespace/`#`/`=`/quotes are written back quoted with
-  proper escaping by `.env` writes; single-line values only.
+  proper escaping by `.env` writes (single-line, escaped — multiline values round-trip via `\n`).
 
 See also: [schema reference](../reference/schema-reference.md) ·
 [providers](../reference/providers.md) ·
