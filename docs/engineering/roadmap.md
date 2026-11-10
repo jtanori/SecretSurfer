@@ -63,7 +63,7 @@ Legend — FRD trace IDs refer to [frd.md](frd.md). Order = creation order = BF 
 | BF-021 (#22) | Composite GitHub Action for PR validation | kind:feature, area:distribution | FR-DIST-5 |
 | BF-022 (#23) | release-plz: automated release PRs | kind:chore, area:distribution | FR-DIST-7 |
 | BF-023 (#24) | Decision: deny_unknown_fields for schema strictness | kind:chore, area:schema | FR-SCH-1 |
-| BF-024 (#25) | Shell completions for bash/zsh/fish/pwsh | kind:chore, area:cli | FR-CLI-11 |
+| BF-024 (#25) | Shell completions for bash/zsh/fish/pwsh | kind:chore, area:cli | FR-CLI-16 (was FR-CLI-11) |
 | BF-025 (#26) | CI speed: cargo caching (rust-cache) | kind:chore, area:ci | FR-DEV-1 |
 | BF-026 (#27) | Property-based tests (graph, evaluator, env round-trip) | kind:chore, area:schema | FR-VAL-6, FR-PRV-2 |
 | BF-027 (#28) | rustfmt.toml + documented formatting policy | kind:chore, area:ci | FR-DEV-1 |
