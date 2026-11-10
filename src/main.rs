@@ -5,9 +5,11 @@
 //! - `1` — generic failure / validation failed
 
 use anyhow::Result;
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
+use clap_complete::Shell;
 use colored::*;
 use std::collections::HashMap;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use secretweaver::engine::checker;
@@ -119,6 +121,12 @@ enum Commands {
     },
     /// Show schema metadata (project, stages, secrets, groups).
     Info,
+    /// Print a shell completion script to stdout (bash, zsh, fish, powershell, elvish).
+    Completions {
+        /// Target shell.
+        #[arg(value_enum)]
+        shell: Shell,
+    },
 }
 
 // ─── Main ────────────────────────────────────────────────────
@@ -160,6 +168,7 @@ async fn run(cli: Cli) -> Result<i32> {
         Commands::Generate { key, stdout } => cmd_generate(&cli.config, &key, stdout),
         Commands::Diff { stage } => cmd_diff(&cli.config, &stage).await,
         Commands::Info => cmd_info(&cli.config),
+        Commands::Completions { shell } => cmd_completions(shell),
     }
 }
 
@@ -883,5 +892,20 @@ fn cmd_info(config: &str) -> Result<i32> {
         }
     }
 
+    Ok(0)
+}
+
+// ─── completions ─────────────────────────────────────────────
+
+/// Write the completion script for `shell` to stdout.
+///
+/// The script is generated at runtime from the same `clap` definition that
+/// parses the CLI, so completions can never drift from the real commands and
+/// flags. Nothing but the script goes to stdout — diagnostics belong on stderr.
+fn cmd_completions(shell: Shell) -> Result<i32> {
+    let mut cmd = Cli::command();
+    let bin_name = cmd.get_name().to_string();
+    let mut out = io::stdout().lock();
+    clap_complete::generate(shell, &mut cmd, bin_name, &mut out);
     Ok(0)
 }

@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `secretweaver completions <bash|zsh|fish|powershell|elvish>` prints a shell
+  completion script to stdout. Generated at runtime from the live `clap`
+  definition (new dependency: `clap_complete`), so completions never drift from
+  the installed version's commands and flags. Install snippets for every shell
+  are documented in `docs/engineering/development.md#shell-completions`.
 - **Schema strictness** (#24, ADR-0012): unknown keys anywhere in
   `secretweaver.yaml` are a hard parse error with a precise path
   (`secrets.DATABASE_URL: unknown field 'requied'`). Covers root, `project`,
