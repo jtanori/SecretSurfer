@@ -120,3 +120,18 @@ registry git index) and committed it as `019f23a` on
 `arena/29457f79-secretsurfer`. `cargo check --locked` works; the msrv job uses
 `--locked`. ADR-0005's "not committed" clause is retired; the lockfile policy
 (binary crate → commit the lock) now holds.
+
+## ADR-0011a — Manual release commits on `main` use the documented bypass
+**Status**: clarifies ADR-0011 · **Date**: 2026-11-10
+
+Manual `chore(release): X.Y.Z` commits pushed directly to `main` are part of
+the documented release procedure (pre-release-plz). They are not bypasses in
+spirit — but the `main guard` tripwire is intentionally strict and flags every
+push to `main` without a merged PR (observed on `164a08b`, v0.1.0).
+
+Resolution: keep the tripwire strict; the release procedure now includes the
+literal `[direct-push-ok]` marker in the release commit message (see
+development.md / distribution.md). From v0.2.0, release-plz routes release
+commits through a merged PR, so this marker is only needed for manual
+releases. The v0.1.0 tripwire failure is accepted as the expected signal, not
+a defect; history is not rewritten (the tag points at that commit).
