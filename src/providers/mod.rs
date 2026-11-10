@@ -42,11 +42,11 @@ pub fn create_provider(
             let var = token_env_var.clone().unwrap_or_else(|| "GITHUB_TOKEN".to_string());
             let token = std::env::var(&var).map_err(|_| {
                 ProviderError::Auth(format!(
-                    "environment variable '{var}' is not set. GitHub Actions secrets need a token: \
-                     in GitHub Actions, pass `env: GITHUB_TOKEN: ${{{{ secrets.GITHUB_TOKEN }}}}` and job-level \
-                     `permissions: secrets: write`; elsewhere, export a fine-grained PAT with \
-                     *Repository permissions → Secrets (read and write)* or a classic PAT with \
-                     `repo` scope as '{var}'."
+                    "environment variable '{var}' is not set. The automatic GITHUB_TOKEN cannot \
+                     manage Actions secrets — use a fine-grained PAT with *Repository permissions \
+                     → Secrets (read and write)*, or a classic PAT with `repo` scope: store it as a \
+                     repository secret and expose it in the workflow (`env: GITHUB_TOKEN: \
+                     ${{{{ secrets.SECRETS_ADMIN_TOKEN }}}}`), or export it as '{var}'."
                 ))
             })?;
             let options: HashMap<String, ProviderSecretOptions> = secrets
@@ -178,7 +178,7 @@ mod tests {
             Err(e) => {
                 let msg = e.to_string();
                 assert!(msg.contains("SW_TEST_DEFINITELY_MISSING_TOKEN"), "{msg}");
-                assert!(msg.contains("secrets: write"), "{msg}");
+                assert!(msg.contains("Secrets (read and write)"), "{msg}");
             }
             Ok(_) => panic!("missing token must be an error"),
         }

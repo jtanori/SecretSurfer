@@ -79,8 +79,10 @@ shows the effective scope and provider-facing key name (`scope · KEY`) and
 needs **no credentials** — construction of the provider is skipped entirely.
 Prints `Done! N secrets pushed.`
 
-For `github_actions` stages, authenticate via `GITHUB_TOKEN` (or the
-provider's `token_env_var`); see [providers](../reference/providers.md#github_actions-details).
+For `github_actions` stages, authenticate with a PAT exposed via the
+`GITHUB_TOKEN` variable (or the provider's `token_env_var`) — the automatic
+`GITHUB_TOKEN` cannot manage Actions secrets; see
+[providers](../reference/providers.md#github_actions-details).
 
 Exit 0 always on successful push (per design), 1 on error.
 

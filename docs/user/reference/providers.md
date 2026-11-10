@@ -71,19 +71,20 @@ providers:
 ```
 
 **Authentication.** The token is read from `token_env_var` (default
-`GITHUB_TOKEN`) — never from the schema. Minimum permissions: fine-grained
-PAT with *Repository permissions → Secrets (read and write)*, or a classic
-PAT with `repo`. In GitHub Actions, pass the automatic token and grant the
-job the permission:
+`GITHUB_TOKEN`) — never from the schema. The automatic `GITHUB_TOKEN`
+**cannot manage Actions secrets** (there is no `secrets` job permission
+key) — use a fine-grained PAT with *Repository permissions → Secrets (read
+and write)* or a classic PAT with `repo`, stored as a repository secret:
 
 ```yaml
-permissions:
-  secrets: write
 steps:
   - run: secretweaver push --stage production --ci
     env:
-      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GITHUB_TOKEN: ${{ secrets.SECRETS_ADMIN_TOKEN }}
 ```
+
+(or set `token_env_var: SW_SECRETS_TOKEN` on the provider and expose that
+variable instead).
 
 **Write-only.** GitHub never returns secret values over the API. `get`
 returns `****`, `diff` works on key presence only, and the value-dependent
@@ -113,7 +114,7 @@ see ADR-0013):
 
 **Values** are encrypted client-side (NaCl sealed box, `crypto_box_seal`)
 against the per-scope public key; 401/403/404/422 map to errors with
-remediation hints (token validity, `secrets: write` permission, repository
+remediation hints (token validity, PAT permission for secrets, repository
 spelling/visibility, name rules).
 
 ## Design contract (all providers)

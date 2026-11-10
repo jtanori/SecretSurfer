@@ -122,7 +122,10 @@ provider config and in `scope`, not as a `provider_options` key;
 - name: Push new secrets to GitHub
   run: secretweaver push --stage production --ci
   env:
-    GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    # Fine-grained PAT (Repository permissions → Secrets: read and write)
+    # stored as SECRETS_ADMIN_TOKEN — the automatic GITHUB_TOKEN cannot
+    # manage Actions secrets.
+    GITHUB_TOKEN: ${{ secrets.SECRETS_ADMIN_TOKEN }}
 ```
 
 GitHub secrets are write-only: `exists()` works, `get` returns masked values,

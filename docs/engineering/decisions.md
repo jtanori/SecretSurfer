@@ -194,8 +194,11 @@ Decided in the #8 implementation:
    stages query both endpoints and merge. Duplicate effective
    `key_name`s across secrets are a provider-construction error.
 3. **Token from the environment, never the schema.** `token_env_var`
-   (default `GITHUB_TOKEN`); in Actions, `env: GITHUB_TOKEN:
-   ${{ secrets.GITHUB_TOKEN }}` + `permissions: secrets: write`.
+   (default `GITHUB_TOKEN`). The automatic `GITHUB_TOKEN` cannot manage
+   Actions secrets (no `secrets` job permission exists) — in Actions use a
+   fine-grained PAT (*Repository permissions → Secrets (read and write)*)
+   or classic PAT (`repo` scope) stored as a repository secret and exposed
+   via `env:`.
 4. **`SW_GITHUB_API_URL`** overrides the API base (GitHub Enterprise
    Server); default `https://api.github.com`.
 5. **`push --dry-run` constructs no provider** — plans print effective
@@ -205,3 +208,7 @@ Decided in the #8 implementation:
    422 hints.
 7. Encryption is NaCl `crypto_box_seal` via libsodium
    (`sodiumoxide`); HTTP via `reqwest` (rustls). No system OpenSSL needed.
+8. **Environment endpoints have no `/actions` segment**: repository secrets
+   live at `/repos/{}/actions/secrets`, environment secrets at
+   `/repos/{}/environments/{name}/secrets`. List endpoints paginate via
+   RFC 5988 `Link` headers (`per_page=100`, followed to exhaustion).

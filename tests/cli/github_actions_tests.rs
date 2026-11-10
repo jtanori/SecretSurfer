@@ -90,7 +90,7 @@ fn gha_push_without_token_fails_with_actionable_error() {
         .assert()
         .failure()
         .stderr(predicate::str::contains("GITHUB_TOKEN"))
-        .stderr(predicate::str::contains("secrets: write"));
+        .stderr(predicate::str::contains("Secrets (read and write)"));
 }
 
 #[test]

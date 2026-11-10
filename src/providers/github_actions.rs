@@ -9,19 +9,20 @@
 //! ## Authentication
 //!
 //! The token is read from the environment variable named by the provider's
-//! `token_env_var` (default `GITHUB_TOKEN`) — never from the schema. In
-//! GitHub Actions, expose the automatic token:
+//! `token_env_var` (default `GITHUB_TOKEN`) — never from the schema.
+//! The automatic `GITHUB_TOKEN` **cannot manage Actions secrets** (there is
+//! no `secrets` job permission key) — use a PAT: a fine-grained PAT with
+//! *Repository permissions → Secrets (read and write)* or a classic PAT with
+//! the `repo` scope, stored as a repository secret:
 //!
 //! ```yaml
 //! - run: secretweaver push --stage production --ci
 //!   env:
-//!     GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-//! permissions:
-//!   secrets: write
+//!     GITHUB_TOKEN: ${{ secrets.SECRETS_ADMIN_TOKEN }}
 //! ```
 //!
-//! Outside Actions, use a fine-grained PAT with *Repository permissions →
-//! Secrets (read and write)* or a classic PAT with the `repo` scope.
+//! or point the provider at a differently-named variable
+//! (`token_env_var: SW_SECRETS_TOKEN`).
 //!
 //! ## Scope resolution (ADR-0013)
 //!
@@ -259,7 +260,7 @@ impl GitHubActionsProvider {
         match scope {
             Scope::Repository => format!("/repos/{}/actions/secrets", self.repository),
             Scope::Environment(env) => format!(
-                "/repos/{}/environments/{}/actions/secrets",
+                "/repos/{}/environments/{}/secrets",
                 self.repository,
                 percent_encode_path_segment(env)
             ),
@@ -273,9 +274,18 @@ impl GitHubActionsProvider {
         body: Option<Value>,
     ) -> Result<reqwest::Response, ProviderError> {
         let url = format!("{}{}", self.api_base, path);
+        self.send_url(method, &url, body).await
+    }
+
+    async fn send_url(
+        &self,
+        method: reqwest::Method,
+        url: &str,
+        body: Option<Value>,
+    ) -> Result<reqwest::Response, ProviderError> {
         let mut req = self
             .client
-            .request(method, url.as_str())
+            .request(method, url)
             .bearer_auth(&self.token)
             .header(reqwest::header::ACCEPT, "application/vnd.github+json")
             .header("X-GitHub-Api-Version", API_VERSION)
@@ -313,7 +323,7 @@ impl GitHubActionsProvider {
             401 => ProviderError::Auth(format!(
                 "{context}: GitHub authentication failed (401). Check that the token (env var \
                  GITHUB_TOKEN or the provider's `token_env_var`) is valid and unexpired. In \
-                 GitHub Actions, expose it via `env: GITHUB_TOKEN: ${{{{ secrets.GITHUB_TOKEN }}}}`.{hint}"
+                 GitHub Actions, expose a PAT, e.g. `env: GITHUB_TOKEN: ${{{{ secrets.SECRETS_ADMIN_TOKEN }}}}`.{hint}"
             )),
             403 => {
                 let rate_limited = message.to_lowercase().contains("rate limit");
@@ -324,10 +334,10 @@ impl GitHubActionsProvider {
                     ))
                 } else {
                     ProviderError::Auth(format!(
-                        "{context}: GitHub denied access (403). The token needs the Secrets \
-                         permission: fine-grained PAT → *Repository permissions → Secrets (read and \
-                         write)*; classic PAT → `repo` scope; GITHUB_TOKEN in Actions → job-level \
-                         `permissions: secrets: write`.{hint}"
+                        "{context}: GitHub denied access (403). The automatic GITHUB_TOKEN cannot \
+                         manage Actions secrets — use a fine-grained PAT with *Repository \
+                         permissions → Secrets (read and write)*, or a classic PAT with `repo` \
+                         scope, exposed via `token_env_var`.{hint}"
                     ))
                 }
             }
@@ -376,27 +386,48 @@ impl GitHubActionsProvider {
         Ok((key_id, key_bytes))
     }
 
+    /// List every secret name in `scope`, following the API's `Link`
+    /// pagination until exhausted (max 100 pages as a sanity bound).
     async fn list_scope_names(&self, scope: &Scope) -> Result<Vec<String>, ProviderError> {
         let context = format!("list secrets in {}", scope.describe());
-        let resp = self
-            .send(reqwest::Method::GET, &self.secrets_path(scope), None)
-            .await?;
-        if !resp.status().is_success() {
-            return Err(self.error_from_response(resp, &context).await);
-        }
-        let body: Value = resp.json().await.map_err(|e| {
-            ProviderError::Other(format!("{context}: failed to parse GitHub response: {e}"))
-        })?;
-        let secrets = body
-            .get("secrets")
-            .and_then(|v| v.as_array())
-            .ok_or_else(|| {
-                ProviderError::Other(format!("{context}: response missing 'secrets' array"))
+        let mut names = Vec::new();
+        let mut url = format!("{}?per_page=100&page=1", self.secrets_path(scope));
+        for page in 1..=100u32 {
+            let resp = self.send_url(reqwest::Method::GET, &url, None).await?;
+            if !resp.status().is_success() {
+                return Err(self.error_from_response(resp, &context).await);
+            }
+            let next = resp
+                .headers()
+                .get(reqwest::header::LINK)
+                .and_then(|v| v.to_str().ok())
+                .and_then(next_page_link);
+            let body: Value = resp.json().await.map_err(|e| {
+                ProviderError::Other(format!(
+                    "{context}: failed to parse GitHub response (page {page}): {e}"
+                ))
             })?;
-        Ok(secrets
-            .iter()
-            .filter_map(|s| s.get("name").and_then(|n| n.as_str()).map(String::from))
-            .collect())
+            let secrets = body
+                .get("secrets")
+                .and_then(|v| v.as_array())
+                .ok_or_else(|| {
+                    ProviderError::Other(format!(
+                        "{context}: response missing 'secrets' array (page {page})"
+                    ))
+                })?;
+            names.extend(
+                secrets
+                    .iter()
+                    .filter_map(|s| s.get("name").and_then(|n| n.as_str()).map(String::from)),
+            );
+            match next {
+                Some(n) => url = n,
+                None => return Ok(names),
+            }
+        }
+        Err(ProviderError::Other(format!(
+            "{context}: refusing to paginate past 100 pages (10000 secrets); check the repository"
+        )))
     }
 
     /// List every provider-facing secret name across the scopes in use,
@@ -583,6 +614,24 @@ fn percent_encode_path_segment(segment: &str) -> String {
     out
 }
 
+/// Extract the `rel="next"` URL from an RFC 5988 `Link` header, if present.
+fn next_page_link(header: &str) -> Option<String> {
+    for part in header.split(',') {
+        let mut it = part.split(';');
+        let Some(raw) = it.next() else {
+            continue;
+        };
+        let raw = raw.trim();
+        let Some(url) = raw.strip_prefix('<').and_then(|r| r.strip_suffix('>')) else {
+            continue;
+        };
+        if it.any(|p| p.trim() == "rel=\"next\"") {
+            return Some(url.to_string());
+        }
+    }
+    None
+}
+
 /// Encrypt `plaintext` for GitHub's sealed-box (NaCl `crypto_box_seal`)
 /// using the repository/environment public key.
 fn encrypt_sealed_box(public_key: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, ProviderError> {
@@ -633,7 +682,7 @@ mod tests {
 
     async fn mock_public_key(server: &MockServer, env_path: Option<&str>, body: Value) {
         let pk_path = match env_path {
-            Some(e) => format!("/repos/{REPO}/environments/{e}/actions/secrets/public-key"),
+            Some(e) => format!("/repos/{REPO}/environments/{e}/secrets/public-key"),
             None => format!("/repos/{REPO}/actions/secrets/public-key"),
         };
         Mock::given(method("GET"))
@@ -791,7 +840,7 @@ mod tests {
         mock_public_key(&server, Some("production"), public_key_body(&pk)).await;
         Mock::given(method("PUT"))
             .and(path(format!(
-                "/repos/{REPO}/environments/production/actions/secrets/FOO"
+                "/repos/{REPO}/environments/production/secrets/FOO"
             )))
             .respond_with(ResponseTemplate::new(201))
             .mount(&server)
@@ -831,7 +880,7 @@ mod tests {
         mock_public_key(&server, Some("staging"), public_key_body(&pk)).await;
         Mock::given(method("PUT"))
             .and(path(format!(
-                "/repos/{REPO}/environments/staging/actions/secrets/FOO"
+                "/repos/{REPO}/environments/staging/secrets/FOO"
             )))
             .respond_with(ResponseTemplate::new(201))
             .mount(&server)
@@ -985,7 +1034,7 @@ mod tests {
             .await;
         Mock::given(method("GET"))
             .and(path(format!(
-                "/repos/{REPO}/environments/production/actions/secrets"
+                "/repos/{REPO}/environments/production/secrets"
             )))
             .respond_with(
                 ResponseTemplate::new(200)
@@ -1007,7 +1056,83 @@ mod tests {
         let requests = server.received_requests().await.unwrap_or_default();
         let paths: Vec<&str> = requests.iter().map(|r| r.url.path()).collect();
         assert!(paths.iter().any(|p| p.ends_with("/actions/secrets")));
-        assert!(paths.iter().any(|p| p.contains("environments/production")));
+        assert!(paths
+            .iter()
+            .any(|p| p.ends_with("/environments/production/secrets")));
+    }
+
+    // ─── pagination ──────────────────────────────────────────
+
+    #[tokio::test]
+    async fn list_keys_follows_link_pagination() {
+        let server = MockServer::start().await;
+        let list_path = format!("/repos/{REPO}/actions/secrets");
+        let link = format!(
+            "<{}/repos/{REPO}/actions/secrets?per_page=100&page=2>; rel=\"next\"",
+            server.uri()
+        );
+        Mock::given(method("GET"))
+            .and(path(list_path.as_str()))
+            .and(wiremock::matchers::query_param("page", "1"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("Link", link)
+                    .set_body_json(json!({"total_count": 2, "secrets": [{"name": "PAGE_ONE"}]})),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(list_path.as_str()))
+            .and(wiremock::matchers::query_param("page", "2"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                json!({"total_count": 2, "secrets": [{"name": "PAGE_TWO"}]}),
+            ))
+            .mount(&server)
+            .await;
+        let p = provider(
+            &server,
+            None,
+            options_map(vec![("PAGE_ONE", opts(None, None)), ("PAGE_TWO", opts(None, None))]),
+        )
+        .await;
+        assert_eq!(p.list_keys().await.unwrap(), vec!["PAGE_ONE", "PAGE_TWO"]);
+    }
+
+    #[tokio::test]
+    async fn list_scope_names_errors_after_100_pages() {
+        let server = MockServer::start().await;
+        let list_path = format!("/repos/{REPO}/actions/secrets");
+        let link = format!(
+            "<{}/repos/{REPO}/actions/secrets?per_page=100&page=next>; rel=\"next\"",
+            server.uri()
+        );
+        Mock::given(method("GET"))
+            .and(path(list_path.as_str()))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("Link", link)
+                    .set_body_json(json!({"total_count": 10000, "secrets": []})),
+            )
+            .mount(&server)
+            .await;
+        let p = provider(&server, None, HashMap::new()).await;
+        let err = p.list_keys().await.unwrap_err();
+        assert!(err.to_string().contains("100 pages"), "{err}");
+    }
+
+    #[test]
+    fn next_page_link_parses_rel_next() {
+        let h = r#"<https://api.github.com/x?page=2>; rel="next", <https://api.github.com/x?page=9>; rel="last""#;
+        assert_eq!(
+            next_page_link(h).as_deref(),
+            Some("https://api.github.com/x?page=2")
+        );
+        assert_eq!(
+            next_page_link(r#"<https://api.github.com/x?page=9>; rel="last""#),
+            None
+        );
+        assert_eq!(next_page_link(""), None);
+        assert_eq!(next_page_link("garbage"), None);
     }
 
     // ─── error mapping ───────────────────────────────────────
@@ -1043,7 +1168,7 @@ mod tests {
         let p = provider(&server, None, options_map(vec![("FOO", opts(None, None))])).await;
         let err = p.set("FOO", "v").await.unwrap_err();
         assert!(matches!(err, ProviderError::Auth(_)), "{err}");
-        assert!(err.to_string().contains("secrets: write"), "{err}");
+        assert!(err.to_string().contains("Secrets (read and write)"), "{err}");
     }
 
     #[tokio::test]

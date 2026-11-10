@@ -36,9 +36,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   FR-PRV-1): repository and environment secret scopes, client-side sealed-box
   encryption (`crypto_box_seal` via libsodium), `exists()` probe, masked
   write-only `get_all()`, `list_keys()` reverse-mapping `key_name` overrides,
-  and mixed-scope listing. `push --dry-run` prints the effective plan
-  (`scope · KEY`) without credentials. Token from `GITHUB_TOKEN` (or
-  `token_env_var`); `SW_GITHUB_API_URL` selects an enterprise endpoint.
+  and mixed-scope listing with `Link`-header pagination. `push --dry-run`
+  prints the effective plan (`scope · KEY`) without credentials. Auth via a
+  PAT exposed through `GITHUB_TOKEN` (or `token_env_var`) — the automatic
+  `GITHUB_TOKEN` cannot manage Actions secrets; `SW_GITHUB_API_URL` selects
+  an enterprise endpoint. Environment secrets use the
+  `/repos/{o}/{r}/environments/{name}/secrets` endpoint family.
   Scope resolution: per-secret `provider_options.github_actions.scope`,
   defaulting to the stage provider's `environment:` (repository otherwise);
   `scope: environment` without a stage-level `environment:` fails fast.
@@ -68,6 +71,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Docs: Scenario D GitHub Actions example corrected (`environment` lives on
   the stage provider, not in `provider_options`); stale `.env` limitations
   updated (TRD §6, providers.md, cli-reference.md, faq.md).
+- Review follow-ups on the GitHub Actions provider: environment-secret
+  endpoints corrected (no `/actions` segment); secret listings paginate via
+  `Link` headers; authentication docs/hints no longer reference the
+  nonexistent `secrets: write` job permission (PAT guidance instead).
 
 ## [0.1.0] - 2026-11-10
 

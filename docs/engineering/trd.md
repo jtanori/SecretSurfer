@@ -142,11 +142,13 @@ else is false.
 - `exists` → GET returns 200/404. `delete` → 204/404. `list_keys` merges
   the scopes actually in use (repository + environment when mixed).
 - Error mapping (all actionable): 401 → `Auth` (token validity, CI
-  `env:` hint); 403 → `Auth` (permission remediation — fine-grained PAT
-  *Secrets (read and write)*, classic PAT `repo` scope, Actions
-  `permissions: secrets: write`; rate-limit message detected and called
-  out); 404 → `NotFound` (repository/environment spelling, hidden
-  resources, token visibility); 422 → `Validation` (secret-name rules).
+  `env:` hint); 403 → `Auth` (permission remediation — the automatic
+  GITHUB_TOKEN cannot manage Actions secrets; fine-grained PAT *Secrets
+  (read and write)* or classic PAT `repo` scope; rate-limit message
+  detected and called out); 404 → `NotFound` (repository/environment
+  spelling, hidden resources, token visibility); 422 → `Validation`
+  (secret-name rules). List endpoints follow `Link` pagination
+  (`per_page=100`).
 - `validate` on a github_actions stage makes HTTP calls (`list` endpoint)
   and needs a working token; presence/dependency logic applies, value
   checks are skipped. `push --dry-run` performs **no** provider calls and

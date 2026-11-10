@@ -39,9 +39,9 @@ jobs:
       - name: Validate schema-referenced secrets
         run: secretweaver validate --stage production --ci --format github-actions
         env:
-          # Provider credentials go here, e.g. GITHUB_TOKEN for the
-          # github_actions provider.
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Provider credentials go here — for the github_actions provider,
+          # the automatic GITHUB_TOKEN cannot manage secrets; use a PAT.
+          GITHUB_TOKEN: ${{ secrets.SECRETS_ADMIN_TOKEN }}
 ```
 
 Errors are emitted as `::error title=SecretWeaver::KEY: detail` annotations
@@ -109,15 +109,16 @@ the repository/environment public key and uploads them to GitHub — values
 never transit or persist unencrypted:
 
 ```yaml
-permissions:
-  secrets: write
 jobs:
   sync:
     runs-on: ubuntu-latest
     steps:
       - run: secretweaver push --stage production --ci
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # The automatic GITHUB_TOKEN cannot manage Actions secrets —
+          # use a fine-grained PAT (Secrets: read and write) stored as
+          # a repository secret, e.g. SECRETS_ADMIN_TOKEN.
+          GITHUB_TOKEN: ${{ secrets.SECRETS_ADMIN_TOKEN }}
 ```
 
 `push --dry-run` prints the effective plan (`scope · KEY` per secret) without
