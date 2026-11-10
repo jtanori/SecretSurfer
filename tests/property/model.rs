@@ -223,8 +223,10 @@ pub fn model_with_present() -> impl Strategy<Value = (GraphModel, HashSet<String
         let count = model.names.len();
         let names = model.names.clone();
         (Just(model), hash_set(0..count, 0..=count)).prop_map(move |(model, indices)| {
-            let present: HashSet<String> =
-                indices.into_iter().map(|index| names[index].clone()).collect();
+            let present: HashSet<String> = indices
+                .into_iter()
+                .map(|index| names[index].clone())
+                .collect();
             (model, present)
         })
     })
@@ -257,8 +259,14 @@ pub fn condition_case() -> impl Strategy<Value = ConditionCase> {
                 secrets.insert(name.clone(), stored.clone());
             }
             let (condition, holds) = match form {
-                0 => (format!("{name} == {compared}"), is_present && stored == compared),
-                1 => (format!("{name} != {compared}"), !is_present || stored != compared),
+                0 => (
+                    format!("{name} == {compared}"),
+                    is_present && stored == compared,
+                ),
+                1 => (
+                    format!("{name} != {compared}"),
+                    !is_present || stored != compared,
+                ),
                 2 => (format!("{name} exists"), is_present),
                 _ => (format!("{name} not_exists"), !is_present),
             };
@@ -422,12 +430,14 @@ pub fn is_topological_order(names: &[String], deps: &[Vec<String>], order: &[Str
             .map(Vec::as_slice)
             .unwrap_or_default()
             .iter()
-            .all(|dep| match (position.get(name.as_str()), position.get(dep.as_str())) {
-                (Some(&dependent), Some(&dependency)) => dependency < dependent,
-                // An undeclared dependency cannot be positioned; `build`
-                // rejects it before an order is ever produced.
-                _ => true,
-            })
+            .all(
+                |dep| match (position.get(name.as_str()), position.get(dep.as_str())) {
+                    (Some(&dependent), Some(&dependency)) => dependency < dependent,
+                    // An undeclared dependency cannot be positioned; `build`
+                    // rejects it before an order is ever produced.
+                    _ => true,
+                },
+            )
     })
 }
 
