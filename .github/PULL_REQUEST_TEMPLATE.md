@@ -12,5 +12,5 @@
 - [ ] User-facing behavior documented (`docs/user/` or `README.md`)
 - [ ] `docs/engineering/` updated if architecture/requirements changed
 - [ ] `CHANGELOG.md` updated under `[Unreleased]`
-- [ ] No secret values anywhere in the diff
+- [ ] No secret values anywhere in the diff (if one was pushed, a follow-up commit does not remove it: revoke it and follow `SECURITY.md`)
 - [ ] Commit message(s) follow Conventional Commits

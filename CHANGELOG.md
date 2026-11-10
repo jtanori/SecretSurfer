@@ -55,6 +55,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the stage provider, not in `provider_options`); stale `.env` limitations
   updated (TRD §6, providers.md, cli-reference.md, faq.md).
 
+### Security
+
+- Security response procedure (#38): `docs/engineering/security-response.md`
+  holds the runbooks for a leaked secret value and for a vulnerability
+  report, severity levels, the credential inventory, a pre-publication gate
+  and the notes of the first response exercise; `scripts/security-drill.sh`
+  replays that exercise. `SECURITY.md` gains a fallback contact, response
+  targets (48h acknowledgement, 7-day triage, 14 days for Critical/High, 90
+  days for Medium/Low), rotation duties and a disclosure timeline.
+- Known issue found by the exercise, not fixed yet: `validate` prints the
+  rejected value in format and enum errors, also for `sensitive` secrets and
+  in `--format json` / `github-actions`, and `list` prints schema `default:`
+  values unmasked. Treat the output of a failing `validate` run as sensitive.
+
 ## [0.1.0] - 2026-11-10
 
 Initial public release: Phase 1 (MVP) validated and CI-enforced.
