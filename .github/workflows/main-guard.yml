@@ -1,0 +1,62 @@
+name: Main guard
+
+# Advisory tripwire for the default branch on a private free-tier private repo,
+# where server-side branch protection is plan-gated (ADR-0011).
+# Every commit on main must belong to a merged PR; otherwise this job fails
+# loudly (it cannot block - the push already happened - but it is the signal).
+# Emergency bypass: put the literal string [direct-push-ok] in the commit message.
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  associated-pr:
+    name: every main commit has a merged PR
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check commits pushed to main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.after }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          python3 << 'PY'
+          import json, os, subprocess, sys
+
+          before, after, repo = os.environ["BEFORE"], os.environ["AFTER"], os.environ["REPO"]
+
+          def gh_api(path):
+              out = subprocess.run(["gh", "api", path], capture_output=True, text=True)
+              if out.returncode != 0:
+                  sys.exit(f"gh api {path} failed: {out.stderr.strip()}")
+              return json.loads(out.stdout)
+
+          if before == "0" * 40:
+              commits = [{"sha": after, "commit": gh_api(f"repos/{repo}/commits/{after}")["commit"]}]
+          else:
+              commits = gh_api(f"repos/{repo}/compare/{before}...{after}")["commits"]
+
+          bad = []
+          for c in commits:
+              sha, msg = c["sha"], c["commit"]["message"]
+              if "[direct-push-ok]" in msg:
+                  print(f"OK (bypassed): {sha[:10]} {msg.splitlines()[0]}")
+                  continue
+              prs = gh_api(f"repos/{repo}/commits/{sha}/pulls")
+              if any(p.get("merged_at") for p in prs):
+                  print(f"OK (merged PR): {sha[:10]} {msg.splitlines()[0]}")
+              else:
+                  bad.append(f"{sha} — {msg.splitlines()[0]}")
+          if bad:
+              print("Commits on main without a merged PR:")
+              for b in bad:
+                  print("  -", b)
+              sys.exit("direct push detected on main — see docs/engineering/decisions.md (ADR-0011)")
+          PY

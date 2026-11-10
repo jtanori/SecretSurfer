@@ -1,0 +1,122 @@
+# Architecture Decision Records
+
+Small ADR log — one decision per record. Numbered, dated, immutable: supersede
+with a new ADR instead of editing history.
+
+## ADR-0001 — Relative `env_file` paths resolve against the schema directory
+**Status**: accepted · **Phase**: 1
+
+Provider paths like `.env.local` are resolved relative to the directory
+containing `secretweaver.yaml`, not the process CWD — so
+`secretweaver -c dir/secretweaver.yaml validate --stage local` behaves
+identically from anywhere. Deviates from the design docs' CWD assumption;
+enables deterministic integration tests (`assert_cmd` CWD = crate root).
+`-c/--config`, `--from`, `--output` remain CWD-relative (explicit paths).
+
+## ADR-0002 — Only `env_file` ships in Phase 1
+**Status**: accepted · **Phase**: 1
+
+Other provider types (`github_actions`, `aws_secrets_manager`,
+`hashicorp_vault`, `vercel`, `shell`) parse — so `check` validates
+forward-looking schemas — but the factory rejects them with a Phase 2 error.
+Scope control; matches the docs' phasing.
+
+## ADR-0003 — Explicit serde renames on ProviderConfig
+**Status**: accepted · **Phase**: 1
+
+`#[serde(tag = "type")]` with plain `rename_all = "snake_case"` would yield
+`git_hub_actions` / `hash_i_corp_vault`. Explicit `#[serde(rename = …)]`
+per variant keeps the schema contract readable and stable.
+
+## ADR-0004 — Output formatting lives in the CLI only
+**Status**: accepted · **Phase**: 1
+
+The engine returns `ValidationReport` (issues as an enum); `main.rs` renders
+human/json/github-actions. Keeps the library usable without a terminal and
+JSON serialization decoupled from the issue enum (issues are not
+hand-`Serialize`d; the CLI builds `serde_json::json!` directly).
+
+## ADR-0005 — `Cargo.lock` policy & first-build commitment
+**Status**: accepted · **Phase**: 1
+
+Binary crate → lockfile belongs in git. The environment that created the
+project had no crates.io access, so `Cargo.lock` is **not** in the
+repository yet — the first `cargo build` generates it and it must be
+committed before any release. `.gitignore` explicitly allows it.
+
+## ADR-0006 — Exit codes 0/1 only; warnings vs errors via `--strict`
+**Status**: accepted · **Phase**: 1
+
+`0` pass / `1` fail. `SkippedDueToDependency` is a warning (dependency
+gated); every other issue is an error. `--strict` promotes warnings.
+No exit code 2+; unknown stage / bad schema / I/O all exit 1 with a
+message on stderr. CI behavior is predictable by construction.
+
+## ADR-0007 — Integration tests use `tests/cli/main.rs` / `tests/e2e/main.rs` shims
+**Status**: accepted · **Phase**: 1
+
+The design docs' layout (`tests/cli/*.rs` without a `main.rs`) compiles
+nothing on stable Cargo — test targets require an entry point. Each suite
+gets a 3-line `main.rs` with `mod …;` lines. Fixture-backed library tests
+live in `tests/fixtures.rs` with `mod common;` (helpers in `tests/common/`).
+
+## ADR-0008 — `publish = false` until v1.0.0
+**Status**: accepted · **Phase**: 1
+
+Prevents accidental `cargo publish` before the crates.io story (name,
+metadata polish, release automation) is an explicit decision. Revisit at
+v1.0.0 (see M5 issue: 1.0.0 decision gate).
+
+## ADR-0009 — Dependency-skipped required secrets are warnings, not errors
+**Status**: accepted · **Phase**: 1
+
+`STRIPE_WEBHOOK_SECRET` missing while `STRIPE_SECRET_KEY` is missing is
+meaningless noise, not a failure. `SkippedDueToDependency` + `#[strict]`
+gives operators the knob.
+
+## ADR-0010 — Push-on-demand model
+**Status**: accepted · **Phase**: all
+
+SecretWeaver never writes automatically (not on validate, not on check, not
+in CI). Mutation happens only via explicit `push`/`pull`/`generate`. See
+`docs/user/explanation/faq.md`.
+
+## ADR-0011 — Branch protection deferred on private free tier; soft guardrails + hard pre-production gate
+**Status**: accepted · **Phase**: 1 / until first production release · **Date**: 2026-11-08
+
+This repository is private on the GitHub Free plan. GitHub gates protected
+branches and rulesets for private repos behind a paid plan ("Upgrade to
+GitHub Pro or make this repository public to enable this feature", HTTP 403;
+same for `/rulesets`). No weaker payload relaxes this — the gate is the
+plan, not the configuration.
+
+**Decision**: do not fake enforcement. Ship soft guardrails instead and
+require real enforcement before the first production release:
+
+1. Local `.githooks/pre-push` hook blocks direct pushes to `main`
+   (opt-in per clone; `ALLOW_DIRECT_PUSH=1` emergency override with a
+   documented reason).
+2. `.github/workflows/main-guard.yml` — every push to `main` must resolve
+   each commit to a merged PR, else the job fails loudly (cannot block the
+   push; it is the alarm). `[direct-push-ok]` commit marker is the
+   documented bypass for verified hotfixes.
+3. CODEOWNERS + PR discipline as today.
+4. **Before the first production release**: enable server-side enforcement —
+   make the repository public (free) or upgrade the account plan. Payload
+   prepared at `scripts/branch-protection.json` (PR + 1 approving review +
+   `build-and-test` required, force pushes/deletions denied). Record the
+   flip as an ADR superseding this one.
+
+**Consequences**: merges to `main` are socially enforced, not technically.
+Acceptable for a pre-v0.1.0 private project; unacceptable for anything
+claiming production readiness — hence the hard gate.
+
+## ADR-0005a — ADR-0005 resolved: Cargo.lock committed
+**Status**: supersedes the interim state of ADR-0005 · **Date**: 2026-11-08
+
+CI ran the crate for the first time (no local Rust toolchain available at
+creation time). A `lockfile` job auto-generated `Cargo.lock` (version = 3,
+registry git index) and committed it as `019f23a` on
+`arena/29457f79-secretsurfer`. `cargo check --locked` works; the msrv job uses
+`--locked`. ADR-0005's "not committed" clause is retired; the lockfile policy
+(binary crate → commit the lock) now holds.

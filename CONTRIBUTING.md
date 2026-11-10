@@ -1,0 +1,93 @@
+# Contributing to SecretWeaver
+
+Thanks for helping make SecretWeaver better. This document is the short
+path to a landed change; deeper material lives in `docs/engineering/`.
+
+## Development Setup
+
+See [docs/engineering/development.md](docs/engineering/development.md) —
+in short: Rust 1.89+ (`rustup`), then `git clone`, `cargo build`,
+`cargo test`.
+
+## Ground Rules
+
+1. **The schema file must always be safe to commit.** Never introduce a
+   change that causes secret values to leak into logs, error messages,
+   diffs of committed files, or the schema itself.
+2. **Exit codes are a contract**: `0` = pass, `1` = fail. CI depends on it.
+3. **Providers must pass the conformance suite** (`cargo test` runs it for
+   `.env`; new providers must too).
+4. Keep `secretweaver.yaml` out of this repository — it is user data.
+
+## Workflow
+
+```bash
+git checkout -b feat/my-change
+# edit, test, format
+cargo fmt            # code must be rustfmt-clean
+cargo clippy         # no warnings
+cargo test           # all green
+git push origin feat/my-change
+```
+
+Then open a pull request against `main`. PRs must:
+
+- pass CI (`build-and-test`);
+- include tests for behavior changes;
+- update documentation (`README`, `docs/user/...` or `docs/engineering/...`
+  as appropriate) when behavior changes;
+- add a `CHANGELOG.md` entry under `[Unreleased]`;
+- use a Conventional Commit-style title (`feat:`, `fix:`, `docs:`, `chore:`
+  …) — releases are generated from commit history.
+
+Commits on `main` are merges that arrive through PRs. Server-side branch
+protection is plan-gated on this private free-tier repository, so enforcement
+is soft for now — see **Branch protection (private free tier)** below.
+
+## Branch protection (private free tier)
+
+GitHub only offers protected branches / rulesets for private repos on paid
+plans (or for public repos on any plan). Until then, `main` is guarded by
+three layers instead of one server-side rule:
+
+1. **Convention**: every change lands via a PR; merges are never direct
+   pushes. Review output lives in the PR.
+2. **Local hook**: `.githooks/pre-push` rejects direct pushes to `main`.
+   Enable once per clone:
+
+   ```bash
+   git config core.hooksPath .githooks
+   ```
+
+   Emergency override: `ALLOW_DIRECT_PUSH=1 git push origin main`, with the
+   reason written into the commit message.
+3. **CI tripwire** (`.github/workflows/main-guard.yml`): on every push to
+   `main`, each commit must resolve to a merged PR, else the `main guard`
+   workflow fails loudly. Bypass: literal `[direct-push-ok]` in the commit
+   message (e.g. a verified hotfix).
+
+**Hard gate**: before the first production release, server-side enforcement
+MUST be enabled — either make the repository public (unlocks branch
+protection on the free tier) or upgrade the account to a plan that includes
+private-repo protected branches. Enforce either via the web UI (Settings →
+Branches) using `scripts/branch-protection.json` as the payload (require PR +
+one approving review + CI `build-and-test`, no force pushes, no deletions).
+This requirement is tracked in `docs/engineering/decisions.md` (ADR-0011) and
+in the M5 spike review.
+
+## Release Process
+
+Releases are tagged from `main` after CI is green. See
+[docs/engineering/development.md](docs/engineering/development.md#release-procedure)
+for the checklist (and `docs/engineering/distribution.md` for installers and
+artifacts). Tags are annotated, `vX.Y.Z`, SemVer.
+
+## Reporting Bugs / Requesting Features
+
+Use the issue templates. For security reports, see
+[SECURITY.md](SECURITY.md) — do **not** open public issues.
+
+## License
+
+By contributing, you agree your contributions are licensed under the MIT
+license, like the rest of the project.

@@ -1,0 +1,210 @@
+name: CI
+
+on:
+  push:
+    branches: [main, arena/**]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # The only *required* check (also the name wired into branch protection).
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo registry and target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml') }}
+          restore-keys: ${{ runner.os }}-cargo-
+
+      - name: Build
+        run: cargo build --verbose
+
+      - name: Test
+        # Annotate failure details so they are visible via the Checks API.
+        run: |
+          set +e
+          cargo test --verbose 2>&1 | tee /tmp/secretweaver-test.log
+          CODE=${PIPESTATUS[0]}
+          if [ "$CODE" -ne 0 ]; then
+            bash scripts/ci_annotate.sh /tmp/secretweaver-test.log cargo-test error
+          fi
+          exit "$CODE"
+
+      - name: Smoke test the CLI
+        run: |
+          cargo run -- --help
+          cargo run -- init -c /tmp/ci-secretweaver.yaml
+          cargo run -- check -c /tmp/ci-secretweaver.yaml
+
+  # ── Blocking gates ──────────────────────────────────────────────
+  # Required since the first consecutive green runs (M1 complete).
+
+  fmt:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: |
+          set +e
+          cargo fmt --all -- --check 2>&1 | tee /tmp/secretweaver-fmt.log
+          CODE=${PIPESTATUS[0]}
+          if [ "$CODE" -ne 0 ]; then
+            bash scripts/ci_annotate.sh /tmp/secretweaver-fmt.log cargo-fmt warning
+          fi
+          exit "$CODE"
+
+
+  clippy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - run: |
+          set +e
+          cargo clippy --all-targets -- -D warnings 2>&1 | tee /tmp/clippy.log
+          CODE=${PIPESTATUS[0]}
+          if [ "$CODE" -ne 0 ]; then bash scripts/ci_annotate.sh /tmp/clippy.log clippy error; fi
+          exit "$CODE"
+
+
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: cargo audit (direct install; audit-check action needs checks:write)
+        run: |
+          cargo install cargo-audit --locked --quiet
+          cargo audit
+
+  msrv:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        toolchain: ["1.89.0", "stable"]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain ${{ matrix.toolchain }}
+        run: |
+          if [ "${{ matrix.toolchain }}" = "stable" ]; then
+            rustup default stable
+          else
+            rustup default "${{ matrix.toolchain }}"
+          fi
+      - run: |
+          set +e
+          cargo check --locked 2>&1 | tee /tmp/msrv.log
+          CODE=${PIPESTATUS[0]}
+          if [ "$CODE" -ne 0 ]; then bash scripts/ci_annotate.sh /tmp/msrv.log msrv-${{ matrix.toolchain }} error; fi
+          exit "$CODE"
+
+
+  doc:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
+
+  # Auto-commits the generated Cargo.lock for this branch (runs only on pushes
+  # to it; job-scoped as this is the one job allowed to write).
+  lockfile:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/arena/29457f79-secretsurfer'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Generate and commit Cargo.lock if absent
+        run: |
+          if [ ! -f Cargo.lock ]; then
+            cargo generate-lockfile
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add Cargo.lock
+            git commit -m "chore: commit Cargo.lock (auto-generated)"
+            git push
+          else
+            echo "Cargo.lock already committed"
+          fi
+
+  # Auto-commits cargo fmt output for this branch (GITHUB_TOKEN pushes do not
+  # retrigger CI). Keeps the fmt gate green without manual formatting runs.
+  fmt-fix:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/arena/29457f79-secretsurfer'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: |
+          cargo fmt --all
+          if ! git diff --quiet; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -am "style: cargo fmt (auto)"
+            git push
+          fi
+
+  # Release-profile verification. Runs only on `main` (after merge): this is
+  # the exact codegen/optimization path of the shipped binary. Not a PR gate —
+  # PRs keep the fast debug-profile suite above.
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Cache cargo registry and target (release)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-release-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-release-
+            ${{ runner.os }}-cargo-
+
+      - name: Release build
+        run: |
+          set +e
+          cargo build --release --locked --verbose 2>&1 | tee /tmp/release-build.log
+          CODE=${PIPESTATUS[0]}
+          if [ "$CODE" -ne 0 ]; then bash scripts/ci_annotate.sh /tmp/release-build.log release-build error; fi
+          exit "$CODE"
+
+      - name: Release-profile tests
+        run: |
+          set +e
+          cargo test --release --locked --verbose 2>&1 | tee /tmp/release-test.log
+          CODE=${PIPESTATUS[0]}
+          if [ "$CODE" -ne 0 ]; then bash scripts/ci_annotate.sh /tmp/release-test.log release-test error; fi
+          exit "$CODE"
+
+      - name: Smoke test the release binary
+        run: |
+          ./target/release/secretweaver --version
+          ./target/release/secretweaver init -c /tmp/ci-release.yaml
+          ./target/release/secretweaver check -c /tmp/ci-release.yaml

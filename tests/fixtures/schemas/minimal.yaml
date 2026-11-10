@@ -1,0 +1,12 @@
+version: "1"
+project:
+  name: "minimal-test"
+stages:
+  local:
+    providers:
+      - type: env_file
+        path: ".env.local"
+secrets:
+  API_KEY:
+    description: "A simple key"
+    required: [local]

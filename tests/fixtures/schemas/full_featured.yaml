@@ -1,0 +1,94 @@
+version: "1"
+project:
+  name: "full-featured"
+  description: "All features exercised"
+
+stages:
+  local:
+    description: "Local dev"
+    providers:
+      - type: env_file
+        path: ".env.local"
+  staging:
+    description: "Staging"
+    providers:
+      - type: env_file
+        path: ".env.staging"
+  production:
+    description: "Production"
+    providers:
+      - type: env_file
+        path: ".env.production"
+
+secrets:
+  DATABASE_URL:
+    description: "PostgreSQL connection"
+    required: [local, staging, production]
+    format: url
+    pattern: "^postgres(ql)?://"
+    sensitive: true
+
+  REDIS_URL:
+    description: "Redis connection"
+    required: [staging, production]
+    optional: [local]
+    format: url
+    default:
+      local: "redis://localhost:6379"
+
+  API_SECRET_KEY:
+    description: "JWT signing key"
+    required: [local, staging, production]
+    min_length: 32
+    sensitive: true
+    generate:
+      type: random
+      length: 64
+
+  STRIPE_SECRET_KEY:
+    description: "Stripe API key"
+    required: [staging, production]
+    optional: [local]
+    pattern: "^sk_(test|live)_"
+    sensitive: true
+
+  STRIPE_WEBHOOK_SECRET:
+    description: "Stripe webhook secret"
+    required: [staging, production]
+    depends_on: [STRIPE_SECRET_KEY]
+    sensitive: true
+
+  ENABLE_BILLING:
+    description: "Billing feature flag"
+    required: [local, staging, production]
+    format: boolean
+    default:
+      local: "false"
+      staging: "true"
+      production: "true"
+
+  LOG_LEVEL:
+    description: "Log level"
+    required: [local, staging, production]
+    format: enum
+    enum_values: [debug, info, warn, error]
+    default:
+      local: debug
+      staging: info
+      production: warn
+    sensitive: false
+
+  SENTRY_DSN:
+    description: "Sentry error tracking"
+    required: [production]
+    optional: [local, staging]
+    format: url
+    tags: [monitoring]
+
+groups:
+  billing:
+    description: "Billing secrets"
+    secrets: [STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, ENABLE_BILLING]
+  core:
+    description: "Core infra"
+    secrets: [DATABASE_URL, REDIS_URL, API_SECRET_KEY]
