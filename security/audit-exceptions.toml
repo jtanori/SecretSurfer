@@ -57,13 +57,15 @@ expires = "2027-02-08"
 rationale = """
 `unsafe-libyaml` 0.2.11 was archived upstream on 2024-03-25 and reaches this
 crate only through `serde_yaml` 0.9.34, which is itself deprecated. The
-advisory is informational (the crate is unmaintained) — it asserts no
-exploitable defect, and the two unsound advisories that do apply to this
-crate (RUSTSEC-2023-0075, unaligned u64 write on sub-64-bit platforms) are
-already patched in 0.2.11, so `cargo audit` does not report them. Removing
-the warning means replacing the YAML stack (a safe-Rust parser, or moving
-schema parsing off serde_yaml), which is a tracked migration with its own
-compat risk, not a version bump. Acknowledged rather than ignored: the
-warning stays visible in every CI log until the migration lands or this
-record expires, whichever comes first.
+advisory is informational (the crate is unmaintained): it asserts no
+exploitable defect, and the only other advisory against this crate
+(RUSTSEC-2023-0075, unaligned u64 write on sub-64-bit platforms) is already
+patched in 0.2.11, so `cargo audit` does not report it either. Removing the
+warning means replacing the YAML stack (a safe-Rust parser, or moving schema
+parsing off serde_yaml) — a migration with its own compatibility risk, not a
+version bump, and not something to sneak into a dependency PR. Acknowledged
+rather than ignored: the warning stays visible in every CI log until the
+migration lands or this record expires, whichever comes first. Removal work
+is not tracked by an issue yet; opening one is the renewal condition for this
+record.
 """
