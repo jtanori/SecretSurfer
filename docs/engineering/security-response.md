@@ -21,6 +21,7 @@ is reported, and the record of the exercises that tested the procedure.
 | Incident lead | @jtanori | Decides severity, containment and disclosure. This is the only account with admin rights and there is no backup: if the lead is unreachable, the response waits. Accepted for a single-maintainer project; revisit when a second maintainer joins. |
 | Credential owner | Whoever issued the leaked credential | Revokes and rotates it at the provider. Nobody else can, except for GitHub tokens (step A1). |
 | Automation | Coding-agent sessions that push `arena/*` branches for the maintainer; Dependabot | They hold clones and push branches, so they are stopped before a history rewrite and restarted from new clones after it (step A5). They do not rotate credentials or decide disclosure. |
+| Third-party scanner | GitGuardian GitHub App | Scans the commits of every pull request, when it is opened and after each push, and reports within half a minute in the "GitGuardian Security Checks" check run. What it flags and who is alerted has not been tested (F1). It is also a reader: a value pushed to a pull request has reached GitGuardian. |
 | GitHub Support | [support.github.com](https://support.github.com) | The only party that can remove pull-request refs, cached views and unreachable commits. The Free plan carries no response-time commitment. |
 
 ## Severity
@@ -39,7 +40,8 @@ authoritative copy of every target quoted on this page.
 ## Runbook A: leaked secret value
 
 Use it when a real secret value has reached a commit, a pull request, an
-issue or comment, or a CI log of this repository.
+issue or comment, or a CI log of this repository. A "GitGuardian Security
+Checks" run that reports a secret on a pull request is such a report.
 
 Treat the value as compromised from the moment it was pushed: CI ran on it,
 everyone with read access could fetch it, and every clone keeps it. The order
@@ -149,7 +151,7 @@ Then the places that are not git objects:
 | Actions logs, annotations, job summaries, artifacts | runs of the branch (A4) | Delete the runs |
 | Actions caches | caches of the branch and of `refs/pull/N/merge` (A4) | Delete them |
 | Release assets, published packages | by hand | Delete the asset. Assume a published package version stays available somewhere |
-| Clones, forks, notification e-mail, agent session transcripts | cannot be listed | Cannot be recalled. This is why A1 comes first |
+| Clones, forks, notification e-mail, agent session transcripts, third-party apps that read the repository (GitGuardian) | cannot be listed | Cannot be recalled. This is why A1 comes first |
 
 ```bash
 (
@@ -263,7 +265,9 @@ What the exercise showed about this step:
   Support removes it.
 - **Branch protection will be in the way.** The rule planned in ADR-0011
   denies force pushes, so once it is applied the push to `main` is refused
-  until the rule is lifted for the purge. No rule is applied today.
+  until the rule is lifted for the purge. No rule is applied today. Expect
+  the advisory `Main guard` workflow to fail on the rewritten `main`: its
+  commits no longer belong to a merged pull request.
 - **`--replace-text` is not always literal.** A line that contains `==>`, or
   starts with `regex:`, `glob:` or `literal:`, is interpreted
   (`git filter-repo -h`).
@@ -328,7 +332,9 @@ already public or being exploited has no embargo.
 |---|---|---|---|
 | `GITHUB_TOKEN` of each Actions job | Issued by GitHub per job. Its scope comes from `permissions:` in `.github/workflows/`; only the `lockfile` and `fmt-fix` jobs ask for `contents: write` | GitHub | None: it expires with the job |
 | The maintainer's GitHub account: password, 2FA, tokens, SSH keys, authorised apps | github.com | Maintainer | Review at every exercise; rotate on suspicion |
-| Repository secrets, deploy keys, webhooks | Repository settings | Maintainer | **Unverified.** The exercise could not read these lists (HTTP 403 for its token). Confirm they are empty, or add a row for each entry |
+| The GitHub token of a coding-agent session | Held by the agent platform. The session's sandbox has a placeholder, and the platform adds the token to the session's requests. It is a user access token of the platform's GitHub App: it acts as @jtanori (this exercise's branch and pull request carry that name), it expires within hours, and the app is installed on all repositories of the account, not only this one | The agent platform; the maintainer authorised the app | Expires by itself. On suspicion, revoke the app's authorisation (Settings, Applications) |
+| Other GitHub Apps | GitGuardian. Its permissions: read contents; write checks, issues and pull requests | Maintainer | Review the list at every exercise; remove what is unused |
+| Repository secrets and variables (Actions, Dependabot), deploy keys, webhooks | Repository settings | Maintainer | **Unverified.** The exercise could not read these lists (HTTP 403 for its token). Confirm they are empty, or add a row for each entry |
 | Planned (M2): provider credentials for integration tests | Actions secrets; test accounts with least privilege | Maintainer | 90 days at most; on suspicion |
 | Planned (M4): publishing credentials (Homebrew tap, npm, container registry; crates.io after 1.0) | Short-lived per-job credentials (OIDC) where the registry offers them; otherwise an Actions secret scoped to one repository or package, with an expiry date | Maintainer | 90 days at most; on suspicion; when someone with access leaves |
 
@@ -345,7 +351,9 @@ branch-protection gate of ADR-0011.
 
 Before the switch:
 
-1. Close the action items marked "before publication" in the [log](#log).
+1. Close the action items marked "before publication" in the [log](#log),
+   and look in the GitGuardian dashboard for open incidents on this
+   repository. The exercise had no access to it.
 2. Audit history, pull-request refs included. The scanner sees every version
    of every file once:
 
@@ -530,7 +538,7 @@ final script on a 2-core Linux sandbox:
 
 | Phase | Replay | What sets the time in a real incident |
 |---|---|---|
-| Detect | not measured | A person noticing. Nothing automated watches this repository today (F1) |
+| Detect | not measured | A person noticing, or the GitGuardian check if it flags the value (F1) |
 | Revoke and rotate | paper step | The credential owner and the provider |
 | Scope: mirror clone, scan of all history | 38 to 55 ms | Minutes |
 | Contain: delete the branch | 8 to 9 ms | Minutes, plus the GitHub UI for text and logs |
@@ -550,7 +558,7 @@ Detection:
 
 | # | Finding | Consequence |
 |---|---|---|
-| F1 | **Nothing detects the leak.** `.gitignore` stops `.env` and `.env.*`, not `billing_local.env` and not a schema file. GitHub secret scanning and push protection are not available for a private repository owned by a user account. No CI job looks for values | Detection is a person reading the diff, and the time to detect is unbounded. Actions 3 and 4 |
+| F1 | **Detection depends on one third-party check, and the exercise did not test it.** `.gitignore` stops `.env` and `.env.*`, not `billing_local.env` and not a schema file. GitHub secret scanning and push protection are not available for a private repository owned by a user account, and no workflow here looks for values. The GitGuardian GitHub App scans pull requests: every time one was opened or pushed to (35 times up to 06:10 UTC), it posted a check run within half a minute, and every one says "No secrets detected". The drill ran on a local stand-in, so whether the check flags the scenario's value, and who is alerted, is unknown. The 20 pushes to `main` or to a branch that had no pull request yet have no check run, and no rule makes a failed check block a merge | Time to detect is unknown: seconds if the check flags the value and the alert is read, unbounded if not. Actions 3, 4 and 9 |
 | F2 | **A generic scanner sees half of it.** detect-secrets 1.5.0 flags the `.env` line and misses the same value under a schema `default:` or `example:` when it is prefixed hex or a human-chosen password: the key next to the value is the stage name, so only entropy can catch it. It does catch base64-like tokens and URLs with credentials there | The CI scan of #35 has to understand the schema; until then the gate lists those values for reading. Action 3 |
 | F3 | **Fixing forward hides the leak.** After the second commit every ref tip scans clean, while the leak commit stays fetchable from the branch and from `refs/pull/1/head`. After the merge it was reachable from 7 refs | A3 scans history, not tips |
 
@@ -579,7 +587,7 @@ Process:
 | # | Finding | Consequence |
 |---|---|---|
 | F13 | **The reporting channel did not exist.** SECURITY.md named only GitHub private vulnerability reporting. That feature exists for public repositories only, must be switched on, and notifies the maintainer only with the right watch setting. There was no fallback | Fixed in SECURITY.md; gate steps 6 and 7 |
-| F14 | **One responder, no inventory.** Nobody stands in for the maintainer, and no list said which credentials the project holds | Roles and the inventory above. Action 5 |
+| F14 | **One responder, no inventory.** Nobody stands in for the maintainer, and no list said which credentials the project holds. The first inventory of this exercise was written from the files in the repository and missed what only GitHub's API shows: the GitGuardian app, noticed when it checked this exercise's own pull request, and the reach of the agent sessions' token | Roles and the inventory above. Action 5 |
 | F15 | **The bug template invites pasted `validate` output**, which F10 can fill with a value. The templates hold issue-form YAML in `.md` files, and GitHub documents `.yml` for forms, so the form and its "I redacted all secret values" checkbox may not be shown. Not verified | Action 7 |
 
 A side audit of the real repository, read-only, with the commands of the
@@ -600,10 +608,11 @@ a repository that other sessions were pushing to; the gate repeats it.
 | 2 | `list`: mask a `default:` on a sensitive secret. `check`: warn when a sensitive secret has a `default:`. Fix the example in `schema-reference.md` (F11) | Medium, before publication | New issue; related to #30 |
 | 3 | Detection: the CI scan and the pre-commit hook read `default:` and `example:` and scan fixtures. Ignore `*.env` by default, with one explicit exception per fixture file (F1, F2) | Medium | #35, #33 |
 | 4 | Run the [pre-publication gate](#pre-publication-gate) | Before publication | With the ADR-0011 gate |
-| 5 | Confirm repository secrets, deploy keys and webhooks; complete the inventory (F14) | Low, five minutes | Maintainer |
+| 5 | Confirm repository secrets, deploy keys and webhooks, and the apps installed on or authorised for the account; complete the inventory (F14) | Low, ten minutes | Maintainer |
 | 6 | Timed [walk-through](#walk-through-for-the-maintainer) | Low, thirty minutes | Maintainer |
 | 7 | Check that the issue templates render as forms; rename them to `.yml` if not (F15) | Low | New issue |
 | 8 | Report F5 upstream: git-filter-repo (`changed-refs`), GitHub docs (plain clone) | Low | Upstream |
+| 9 | Find out what the GitGuardian check catches and who is alerted: in a throw-away repository that has the app, open a pull request with the drill's two fixture files and a value shaped like a real key. Then decide whether the check joins `build-and-test` as a required check in `scripts/branch-protection.json` (F1) | Medium, before publication | Maintainer |
 
 #### Limits
 
@@ -612,8 +621,9 @@ a repository that other sessions were pushing to; the gate repeats it.
 - No real credential was used. Revocation and the provider's logs were not
   exercised.
 - The target was not GitHub. The stand-in models read-only pull-request refs
-  and nothing else. Not exercised: GitHub Support, cached views, the web UI,
-  deleting runs, caches and comment revisions, notification e-mail.
+  and nothing else. Not exercised: the GitGuardian check, GitHub Support,
+  cached views, the web UI, deleting runs, caches and comment revisions,
+  notification e-mail.
 - `secretweaver` was not run. F10 and F11 come from reading the code and from
   the output documented in the tutorial.
 
@@ -625,7 +635,7 @@ SECURITY.md.
 
 | # | Inject | Question | Step | Minutes |
 |---|---|---|---|---|
-| 1 | A pull request adds `tests/fixtures/schemas/billing.yaml` with a real-looking `default:`, and `tests/fixtures/env_files/billing_local.env`. CI is green | Would you have noticed? Who owns the key, and how do you reach them? | A1 | |
+| 1 | A pull request adds `tests/fixtures/schemas/billing.yaml` with a real-looking `default:`, and `tests/fixtures/env_files/billing_local.env`. CI is green | Did the GitGuardian check flag it, and did it reach you? Would you have noticed otherwise? Who owns the key, and how do you reach them? | A1 | |
 | 2 | The author pushes "fix: remove real key from fixtures" | Is it gone? How do you check? | A3 | |
 | 3 | The pull request was merged an hour ago and a release was tagged | Rewrite or not? What has to stop first? | A5 | |
 | 4 | An agent session pushes a branch while you rewrite | What does your push do to it? | A5 | |

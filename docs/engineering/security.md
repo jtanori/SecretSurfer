@@ -81,8 +81,10 @@ exercises. The first exercise ran on 2026-11-10; replay it with
   FR-SEC-2 and FR-CLI-12. Until fixed, the output of a failing `validate` run
   is sensitive (findings F10 and F11 in
   [security-response.md](security-response.md#findings)).
-- Nothing automated stops a real value from being committed in a schema
-  `default:` or `example:`, or in a fixture: the parser checks only the shape
-  of `default:`, the scanner is not wired into the CLI or CI yet (#30, #35),
-  and GitHub secret scanning is not available while the repository is private
+- Nothing in this repository stops a real value from being committed in a
+  schema `default:` or `example:`, or in a fixture: the parser checks only
+  the shape of `default:`, the scanner is not wired into the CLI or CI yet
+  (#30, #35), and GitHub secret scanning is not available while the
+  repository is private. The one automated detector is the third-party
+  GitGuardian check on pull requests, and what it catches there is untested
   (findings F1 and F2).
