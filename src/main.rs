@@ -395,11 +395,12 @@ async fn cmd_validate(
             );
             println!();
 
-            for (name, def) in &schema.secrets {
+            for name in schema.secrets.keys() {
                 let is_required = requirement_for(&effective, name)
                     .map(|r| r.is_required())
                     .unwrap_or(false);
-                let is_optional = requirement_for(&effective, name) == Some(&SecretRequirement::Optional);
+                let is_optional =
+                    requirement_for(&effective, name) == Some(&SecretRequirement::Optional);
                 if !is_required && !is_optional {
                     continue;
                 }
@@ -715,14 +716,18 @@ async fn cmd_diff(config: &str, stage: &str) -> Result<i32> {
 
     let effective = effective_for(&schema, &stage);
 
-    for (name, def) in &schema.secrets {
+    for name in schema.secrets.keys() {
         if !effective.contains_key(name) {
             continue;
         }
         if keys.contains(name) {
             continue;
         }
-        let tag = if effective.get(name).map(|r| r.is_required()).unwrap_or(false) {
+        let tag = if effective
+            .get(name)
+            .map(|r| r.is_required())
+            .unwrap_or(false)
+        {
             "required"
         } else {
             "optional"
