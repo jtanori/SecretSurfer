@@ -12,6 +12,8 @@ grep -aE -A6 '^(error|warning)(\[[^]]+\])?: ' "$LOG" | sed -e '/^--$/d' | head -
 grep -aiE '^(failures:$|test result: FAILED|failures::|test .* \.\.\. FAILED)' "$LOG" | head -n 40 | emit
 # 2) context after each failure header (panic message, left/right assertions)
 grep -aE -A12 '^---- .* stdout ----' "$LOG" | sed -e '/^--$/d' | head -n 80 | emit
+# 2b) panic messages (line following 'panicked at')
+grep -aE -A2 'panicked at ' "$LOG" | sed -e '/^--$/d' | head -n 60 | emit
 # 3) if nothing matched, emit the tail
 if ! grep -aqE '^(error|failures:|---- .* stdout)(\[[^]]+\])?: ' "$LOG"; then tail -n 40 "$LOG" | emit; fi
 exit 0
