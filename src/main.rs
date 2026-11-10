@@ -629,8 +629,8 @@ async fn cmd_list(config: &str, stage: &str, show_values: bool) -> Result<i32> {
     println!("{}", "─".repeat(70));
 
     let effective = effective_for(&schema, stage);
-    let chain = resolver::resolve_inheritance(&schema, stage)
-        .unwrap_or_else(|_| vec![stage.to_string()]);
+    let chain =
+        resolver::resolve_inheritance(&schema, stage).unwrap_or_else(|_| vec![stage.to_string()]);
 
     for (name, def) in &schema.secrets {
         let is_relevant = effective.contains_key(name);
