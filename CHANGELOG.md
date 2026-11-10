@@ -68,6 +68,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Updated Rust dependencies and adapted secret generation to the rand 0.10 API.
+
 - FRD/TRD/schema-reference updated for the above; ADR-0012, ADR-0013,
   ADR-0014, ADR-0015, ADR-0016 and ADR-0017.
 

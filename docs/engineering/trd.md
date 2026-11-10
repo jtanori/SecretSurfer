@@ -173,7 +173,7 @@ else is false.
 
 Allowed: clap (derive), tokio, async-trait, serde/serde_yaml/serde_json,
 indexmap (ordered maps + serde), regex, url, base64, thiserror, anyhow,
-colored, rand 0.8, uuid (v4). Dev-only: tempfile, assert_cmd, predicates.
+colored, rand 0.10, uuid (v4). Dev-only: tempfile, assert_cmd, predicates.
 Anything else requires an issue + justification (binary size, audit surface).
 No `openssl-sys` in Phase 1 (Phase 2 cloud providers may pull it — then §
 setup gains OpenSSL prerequisites).
