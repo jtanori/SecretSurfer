@@ -75,6 +75,17 @@ impl Scope {
     }
 }
 
+impl std::fmt::Debug for GitHubActionsProvider {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GitHubActionsProvider")
+            .field("repository", &self.repository)
+            .field("environment", &self.environment)
+            .field("api_base", &self.api_base)
+            .field("token", &"[redacted]")
+            .finish_non_exhaustive()
+    }
+}
+
 pub struct GitHubActionsProvider {
     repository: String,
     environment: Option<String>,
@@ -263,7 +274,7 @@ impl GitHubActionsProvider {
         let url = format!("{}{}", self.api_base, path);
         let mut req = self
             .client
-            .request(method, &url)
+            .request(method, url.as_str())
             .bearer_auth(&self.token)
             .header(reqwest::header::ACCEPT, "application/vnd.github+json")
             .header("X-GitHub-Api-Version", API_VERSION)
@@ -277,7 +288,8 @@ impl GitHubActionsProvider {
         req.send().await.map_err(|e| {
             ProviderError::Other(format!(
                 "GitHub API request to {url} failed: {e}. Check network access and, if set, the \
-                 SW_GITHUB_API_URL value (default {DEFAULT_API_BASE})."
+                 SW_GITHUB_API_URL value (default {}).",
+                DEFAULT_API_BASE
             ))
         })
     }
@@ -624,7 +636,7 @@ mod tests {
             None => format!("/repos/{REPO}/actions/secrets/public-key"),
         };
         Mock::given(method("GET"))
-            .and(path(pk_path))
+            .and(path(pk_path.as_str()))
             .and(header("authorization", "Bearer test-token"))
             .respond_with(ResponseTemplate::new(200).set_body_json(body))
             .mount(server)
