@@ -35,4 +35,6 @@ tutorial (learning) · how-to (tasks) · reference (lookup) · explanation (unde
 
 [README](../README.md) · [CONTRIBUTING](../CONTRIBUTING.md) ·
 [SECURITY](../SECURITY.md) · [CHANGELOG](../CHANGELOG.md) ·
-[LICENSE](../LICENSE) (MIT)
+[LICENSE](../LICENSE) (MIT) ·
+[audit-exceptions.toml](../security/audit-exceptions.toml) (dependency-advisory
+exceptions)

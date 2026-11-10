@@ -64,18 +64,39 @@ jobs:
       - name: Install nightly toolchain
         uses: dtolnay/rust-toolchain@nightly
 
-      - name: Cache cargo registry and fuzz target directory
+      # $CARGO_HOME (registry, git checkouts, and the installed `cargo-fuzz`
+      # binary) goes through rust-cache like every other cargo job in ci.yml —
+      # see the "Cargo caching" section of docs/engineering/development.md.
+      # `shared-key: fuzz` keeps it out of the `debug`/`clippy`/`release`
+      # families, whose artifacts are built by a different toolchain (this job
+      # is nightly) for a different workspace.
+      - name: Restore cargo cache (registry + cargo-fuzz binary)
+        id: cargo-cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: fuzz
+          cache-targets: "false"
+
+      # The fuzz *workspace* has its own target directory, which rust-cache
+      # cannot see: `fuzz/` declares `[workspace] members = ["."]`, so
+      # `fuzz/target` is not the root `target/` that rust-cache caches.
+      # Building two nightly sanitizer-instrumented targets from scratch is
+      # the slowest part of this job, so it gets a cache of its own.
+      - name: Cache the fuzz workspace target directory
         uses: actions/cache@v6
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            fuzz/target
-          key: ${{ runner.os }}-cargo-fuzz-${{ hashFiles('fuzz/Cargo.toml', 'fuzz/fuzz_targets/**', 'src/**') }}
-          restore-keys: ${{ runner.os }}-cargo-fuzz-
+          path: fuzz/target
+          key: ${{ runner.os }}-fuzz-target-${{ hashFiles('fuzz/Cargo.toml', 'fuzz/fuzz_targets/**', 'fuzz/common/**', 'src/**') }}
+          restore-keys: ${{ runner.os }}-fuzz-target-
 
       - name: Install cargo-fuzz
-        run: cargo install cargo-fuzz --locked --quiet
+        run: |
+          set -eu
+          if command -v cargo-fuzz >/dev/null 2>&1; then
+            echo "cargo-fuzz $(cargo fuzz --version 2>&1 | head -1) restored from cache"
+            exit 0
+          fi
+          cargo install cargo-fuzz --locked --quiet
 
       # The committed corpus is fixture-derived, so it must not drift from
       # tests/fixtures or from the edge cases the seeding script writes.
@@ -187,4 +208,11 @@ jobs:
             else
               echo "none"
             fi
+            echo
+            echo "### Cargo cache"
+            echo
+            echo "| signal | value |"
+            echo "| --- | --- |"
+            echo "| exact rust-cache hit (\`shared-key: fuzz\`) | \`${{ steps.cargo-cache.outputs.cache-hit }}\` |"
+            echo "| nightly | $(rustc +nightly --version 2>/dev/null || echo unknown) |"
           } >> "$GITHUB_STEP_SUMMARY"

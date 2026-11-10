@@ -19,6 +19,26 @@ in short: Rust 1.89+ (`rustup`), then `git clone`, `cargo build`,
    `.env`; new providers must too).
 4. Keep `secretweaver.yaml` out of this repository — it is user data.
 
+## Code Style and Formatting
+
+Formatting is `rustfmt` with the repository's committed configuration,
+[`rustfmt.toml`](rustfmt.toml) — rustfmt's default style on **edition 2021**,
+matching `edition` in `Cargo.toml`. It is deliberately minimal (ADR-0015):
+
+- **Run `cargo fmt` before every push.** CI enforces `cargo fmt --all -- --check`
+  in the `fmt` job; formatting diff = red build.
+- **Do not hand-format around rustfmt.** If rustfmt output looks wrong, change
+  the code (split the expression, extract a function) — the layout is not
+  yours to optimize.
+- **`#[rustfmt::skip]` is a last resort**, for generated or table-like code
+  only, and needs a comment saying why.
+- **Never add a nightly-only option** to `rustfmt.toml`: stable rustfmt warns
+  and ignores it, so local and CI results would silently diverge. Any new
+  option needs a comment explaining why the default was insufficient, and a
+  reformatting change lands as its own `style:` commit.
+- Editors: enable format-on-save with rust-analyzer. It picks up the committed
+  `rustfmt.toml` automatically, so no per-editor configuration is needed.
+
 ## Workflow
 
 ```bash
@@ -32,7 +52,8 @@ git push origin feat/my-change
 
 Then open a pull request against `main`. PRs must:
 
-- pass CI (`build-and-test`);
+- pass CI — required checks are `build-and-test` and `audit`; every other gate
+  (`fmt`, `clippy -D warnings`, `msrv`, `doc`) is blocking too;
 - include tests for behavior changes;
 - update documentation (`README`, `docs/user/...` or `docs/engineering/...`
   as appropriate) when behavior changes;
@@ -54,6 +75,16 @@ Two extra habits that CI checks for you:
 Commits on `main` are merges that arrive through PRs. Server-side branch
 protection is plan-gated on this private free-tier repository, so enforcement
 is soft for now — see **Branch protection (private free tier)** below.
+
+## Dependency Advisories
+
+If the `audit` job goes red, fix the dependency first (`cargo update`, or a
+bump/replacement PR). Suppressing an advisory is possible but never anonymous:
+add a record to [`security/audit-exceptions.toml`](security/audit-exceptions.toml)
+with the advisory ID, crate, owner, rationale, tracking link and an expiry no
+more than 180 days out — and mirror it into `.cargo/audit.toml` when the
+action is `ignore`. `python3 scripts/check_audit_exceptions.py` is the same
+check CI runs. Full policy: [SECURITY.md](SECURITY.md#dependency-advisories-cargo-audit).
 
 ## Branch protection (private free tier)
 

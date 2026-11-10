@@ -32,6 +32,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   double-quoted blocks (raw newlines and `\n` escapes), quoted values with
   trailing comments. Conformance suite gained a special-characters round
   trip.
+- CI caching with `Swatinem/rust-cache@v2` in every job that invokes cargo
+  (#26, ADR-0014): one shared key per artifact family (`debug`, `clippy`,
+  `check-<toolchain>`, `release`, `audit`) with exactly one writer per key, the
+  compiled `cargo-audit` binary cached and version-pinned, and a
+  cache-hit/timing report in every job summary.
+- `rustfmt.toml` (edition 2021, rustfmt default style) and a documented
+  formatting policy in `CONTRIBUTING.md` (#28, ADR-0015).
+- `cargo audit` exceptions policy (#29, ADR-0016): the
+  `security/audit-exceptions.toml` registry (advisory, crate, kind, action,
+  owner, rationale, added/expires, tracking), the machine-readable
+  `.cargo/audit.toml`, and `scripts/check_audit_exceptions.py`, which fails on
+  malformed or expired records and on drift between the two files.
 - Property-based tests (`tests/property`, proptest — #27): the dependency
   graph, the requirement evaluator and the `.env` provider are now checked
   against independent oracles. A cyclic graph is never reported as acyclic (or
@@ -56,17 +68,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - FRD/TRD/schema-reference updated for the above; ADR-0012 and ADR-0013.
+- CI also runs weekly on the default branch: it surfaces advisories published
+  since the last push and keeps the shared caches warm. Workflow permissions
+  now default to `contents: read`.
+- `audit` is a required status check next to `build-and-test`
+  (`scripts/branch-protection.json`), and `cargo audit` is pinned to
+  `CARGO_AUDIT_VERSION` 0.22.2 (declared on the `audit` job, not the workflow,
+  so bumping it rotates only that job's cache) for reproducible results. The
+  single live informational advisory (RUSTSEC-2024-0449, `unsafe-libyaml`
+  unmaintained via `serde_yaml`) is acknowledged, not suppressed: no advisory
+  is ignored today.
 - CI: the `lockfile` job now re-resolves a `Cargo.lock` that no longer
-  satisfies `Cargo.toml` (minimal update via `cargo metadata`, keeping
-  every locked version) and commits the result — otherwise the `--locked`
-  jobs (MSRV, release) fail on any dependency change until somebody with a
-  working toolchain re-commits the lock by hand.
-  working branch instead of one hard-coded branch name, and `lockfile` now also
-  refreshes a `Cargo.lock` that no longer satisfies `Cargo.toml` — otherwise
-  the `--locked` jobs (MSRV, release) fail on any dependency change.
-- `proptest` is held at `~1.6` deliberately: it is the last release built on
-  the rand 0.8 line this crate already uses. 1.7+ moved to rand 0.9/0.10 and
-  would add a second rand tree to the dev-dependency graph.
+  satisfies `Cargo.toml` (a minimal update via `cargo metadata`, keeping
+  every already-locked version) and commits the result — otherwise the
+  `--locked` jobs (MSRV, release) fail on any dependency change until
+  somebody with a working toolchain re-commits the lock by hand.
+- `proptest` is held at `~1.6` deliberately: it is the last release built
+  on the rand 0.8 line this crate already uses. 1.7+ moved to rand
+  0.9/0.10 and would add a second rand tree to the dev-dependency graph.
 
 ### Fixed
 
