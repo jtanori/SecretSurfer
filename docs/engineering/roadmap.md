@@ -2,13 +2,15 @@
 
 **Status as of 2026-11-08.** Phase 1 code is written but has never been
 built — see PR #1 and [development.md](development.md). The backlog lives on
-GitHub as milestones M1–M5 with issues BF-001…BF-052. Issues are created in
-backlog order; their GitHub numbers follow the order below once the bootstrap
-script runs.
+GitHub as milestones M1–M5 with issues BF-001…BF-062. The bootstrap batch was
+created in backlog order, so its GitHub numbers follow the order below
+(#2…#53); an issue filed later keeps the GitHub number it was given, so its BF
+number sits outside that run — BF-062 is #63, filed 2026-11-10.
 
 > **Backlog state**: milestones M1–M5 and labels `area:*`/`kind:*` exist on
-> GitHub; all 52 issues were created 2026-11-08 (#2…#53). The ordered,
-> idempotent bootstrap remains at
+> GitHub; 52 issues were created 2026-11-08 (#2…#53) and one more, BF-062
+> (#63), was added 2026-11-10 — 53 in total. The ordered, idempotent
+> bootstrap remains at
 > [`scripts/create-backlog.py`](../../scripts/create-backlog.py).
 > Note: GitHub issue #7 (BF-006) keeps its original title — this session's
 > token cannot edit issues; BF-006/#7's scope was superseded by ADR-0011
@@ -83,6 +85,7 @@ Legend — FRD trace IDs refer to [frd.md](frd.md). Order = creation order = BF 
 | BF-035 (#36) | `secretweaver scan` standalone command | kind:feature, area:security | FR-SEC-9 |
 | BF-036 (#37) | Production safety rules pack (test keys/localhost) | kind:feature, area:security | FR-SEC-10 |
 | BF-037 (#38) | Security response tabletop exercise — **shipped** (agent-run drill, notes and runbook in [security-response.md](security-response.md); timed walk-through by the maintainer pending) | kind:chore, area:security | SECURITY.md (process) |
+| BF-062 (#63) | Run the security-response drill in CI (guard the runbook's assumptions) | kind:chore, area:ci | FR-DEV-1 (CI) |
 
 ### M4 — Distribution & Ecosystem (v1.0.0 candidate)
 *Exit criteria: public docs site live (mdBook + Pages); install paths on brew, scoop, winget, npm, Docker, GHA; OpenSSF Scorecard ≥ 7; coverage reporting; release-notes automation.*
@@ -118,7 +121,7 @@ Legend — FRD trace IDs refer to [frd.md](frd.md). Order = creation order = BF 
   FR-DEV-1/4; everything else traces as shown above. FR-SEC-1/2 are design
   properties (verified by inspection, never "done-done").
 - **Every milestone exit criterion → issues** — shown inline above.
-- **Counts**: M1 6 · M2 22 · M3 9 · M4 9 · M5 6 = **52 issues**.
+- **Counts**: M1 6 · M2 22 · M3 10 · M4 9 · M5 6 = **53 issues**.
 - **Shipped (Phase 1)**: see [frd.md](frd.md) Phase-1 rows; acceptance
   evidence pending CI (M1).
 - **Gap rule**: if you spot an orphan requirement or milestone gap, open an
