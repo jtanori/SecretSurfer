@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Documented the agent-assisted code review and promotion workflow, including
+  readiness, review, branch synchronization and post-merge verification (#66).
+
 - `secretweaver completions <bash|zsh|fish|powershell|elvish>` prints a shell
   completion script to stdout. Generated at runtime from the live `clap`
   definition (new dependency: `clap_complete`), so completions never drift from
