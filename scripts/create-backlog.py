@@ -534,6 +534,32 @@ Run one tabletop: simulated leaked schema+value in a PR; time the response; refi
 - [ ] SECURITY.md updated with contact SLA
 
 **FRD**: SECURITY.md (process)"""),
+(M3, "kind:chore,area:ci", "Run the security-response drill in CI (guard the runbook's assumptions)",
+"""## Scope
+`docs/engineering/security-response.md` records what happened in the 2026-11-10 exercise, and `scripts/security-drill.sh` exits 1 when a step the runbook relies on stops behaving as recorded. Nothing runs the script: CI does not, and the next exercise is only due before publication, after a real incident, or in 12 months. A runbook assumption that silently becomes false would therefore be discovered mid-incident.
+
+Two failures of that kind have already happened once each, and both are invisible today unless someone runs the drill by hand:
+
+- **Finding F5** - the documented purge under-counts. GitHub's article prescribes a plain clone; with it, `git-filter-repo` 2.47.0 reported 0 affected pull requests instead of 2. That is the number GitHub Support asks for. The runbook therefore clones with `--mirror`. Replacing that `--mirror` with a plain clone plus an explicit `refs/pull/*` fetch makes the drill fail.
+- The stand-in server models GitHub's read-only pull-request refs with `receive.hideRefs refs/pull`. Removing that makes the drill fail the check that a closed pull request keeps serving the value.
+
+Add a CI job that runs `scripts/security-drill.sh`. It needs `git-filter-repo` >= 2.47 (`pip install git-filter-repo`) and about a second: the script is hermetic (temp dir, bare stand-in server, random canary that is never printed) and never contacts the real remote.
+
+Decide and record how it reports. The drill guards documentation, not the binary, so a failure should probably not block a merge - but it must be visible. Options: a required check, a non-blocking job, or a weekly `schedule` run that opens an issue on failure.
+
+## Docs
+- docs/engineering/security-response.md (Runbook A, Findings, Replay)
+- scripts/security-drill.sh
+- .github/workflows/ci.yml
+- SECURITY.md (process)
+
+## Acceptance criteria
+- [ ] A workflow job runs `scripts/security-drill.sh`, installing `git-filter-repo` >= 2.47 first
+- [ ] A drill failure reaches the maintainer: a failing check or an opened issue. Whether it blocks a merge is decided here and recorded in the runbook
+- [ ] The job's runtime is added to the Timings table in the runbook if it differs from the local measurements (0.8 to 1.2 s)
+- [ ] The runbook's "Exercise again" line and the header of `scripts/security-drill.sh` say that CI runs the drill
+
+**FRD**: FR-DEV-1 (CI); guards docs/engineering/security-response.md"""),
 # ---------- M4 ----------
 (M4, "kind:chore,area:docs", "mdBook documentation site + GitHub Pages",
 """## Scope

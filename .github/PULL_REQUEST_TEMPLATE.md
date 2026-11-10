@@ -21,6 +21,6 @@
 - [ ] I completed the author checklist in [review and promotion](https://github.com/jtanori/SecretSurfer/blob/main/docs/engineering/review-and-promotion.md), or described exceptions and sought a scope decision.
 - [ ] I checked the latest base, integrated it if needed, and inspected the full diff.
 - [ ] Tests, documentation and the Unreleased changelog are updated where applicable; N/A reasons are above.
-- [ ] No secret values are included in the diff, evidence or PR description.
+- [ ] No secret values are included in the diff, evidence or PR description. If one was pushed, a follow-up commit does not remove it: revoke it and follow [SECURITY.md](https://github.com/jtanori/SecretSurfer/blob/main/SECURITY.md#if-a-secret-value-was-exposed).
 
 <!-- Record head/base SHAs and request a separate review-agent pass where available. -->
