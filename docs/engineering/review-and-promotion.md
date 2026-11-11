@@ -153,6 +153,28 @@ follow-ups without revealing secrets. An emergency bypass is an operator-only,
 exceptional decision with reason, scope, audit trail and follow-up; see the
 existing hook/tripwire overrides in CONTRIBUTING. Never bypass silently.
 
+### Temporary exception: GitHub Actions cannot start jobs
+
+Decided by the maintainer on 2026-11-11, when a billing problem on the account
+stopped every Actions job from starting. It applies only while that lasts.
+
+- **Merge evidence.** The summary table of `scripts/ci-local.sh --strict`, with
+  exit code 0, is accepted in place of the CI checks. Bring the checkout up to
+  date first, with the commands that `scripts/ci-local.sh --help` prints for the
+  branch; they differ for `main` and for a feature branch. The table must be
+  for the head of the pull request, as a clean commit, and is posted on the
+  pull request with the head and base SHAs.
+- **What does not change.** Each merge still needs the maintainer's
+  authorization, a current review and resolved blockers. The record on the
+  pull request says that it was merged under this exception.
+- **Afterwards.** CI must run on `main` and pass before v0.2.0 is tagged. Until
+  it has, a merge made under this exception is not verified in the sense of
+  Gate D.
+
+In the agent sandbox `--strict` cannot pass (one unofficial toolchain, no
+rustdoc, no cargo-audit), so the table comes from a developer machine. See
+[the CI checks, locally](development.md#the-ci-checks-locally).
+
 ## Enforcement and permission failures
 
 On the current private GitHub Free plan, server-side branch protection and

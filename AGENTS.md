@@ -19,6 +19,8 @@ short operational reminder, not an enforcement mechanism.
 - Merge only with authorization, a current review, resolved blockers and green
   applicable checks. No reviewer comment or docs-only classification bypasses
   CI. Follow post-merge verification and the separate release procedure.
+  While GitHub Actions cannot start jobs, the procedure's temporary exception
+  says which local evidence replaces the checks; it changes nothing else.
 - On a GitHub permission failure, stop the affected operation and ask the
   operator to run the exact scoped command; verify its result before proceeding.
   Never expose secrets in code, logs, issues or review comments.

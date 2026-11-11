@@ -217,7 +217,11 @@ stale `Cargo.lock` fails here, where CI's `lockfile` job would repair it on an
 
 It does not replace CI. It runs on your operating system with the toolchain
 `cargo` resolves to, not on a clean `ubuntu-latest` runner with the current
-stable, and it does not cover the Fuzz and Main guard workflows.
+stable, and it does not cover the Fuzz and Main guard workflows. There is one
+exception, limited in time: while GitHub Actions cannot start jobs, the
+`--strict` summary is accepted as merge evidence. The
+[procedure](review-and-promotion.md#temporary-exception-github-actions-cannot-start-jobs)
+states the conditions.
 
 Property tests (`tests/property`) run as part of `cargo test`; to run only
 those, or many more cases than the default:

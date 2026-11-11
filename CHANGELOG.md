@@ -122,6 +122,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   milestones, and the roadmap, FRD, README and the phase labels in the user
   docs follow.
 
+- **Promotion procedure, temporary exception**: while GitHub Actions cannot
+  start jobs (billing, since 2026-11-11), the summary table of
+  `scripts/ci-local.sh --strict` is accepted as merge evidence in place of the
+  CI checks. CI must run on `main` and pass before v0.2.0 is tagged. See
+  `docs/engineering/review-and-promotion.md`.
+
 - Updated Rust dependencies and adapted secret generation to the rand 0.10 API.
 
 - FRD/TRD/schema-reference updated for the above; ADR-0012, ADR-0013,
