@@ -192,6 +192,22 @@ scripts/ci-local.sh --only fmt,clippy  # a subset
 scripts/ci-local.sh --strict           # a skipped or partial step fails the run
 ```
 
+`scripts/ci-local.sh --help` prints, after the usage text, the commands that
+bring the checkout up to date before the checks run. They depend on the branch
+the checkout is on:
+
+- On `main`: `git pull --ff-only origin main`, then the checks with
+  `--strict --release`, because CI also runs the release-profile job there.
+- On a feature branch: `git fetch origin`, a fast-forward to what was pushed
+  to the branch, `git merge --no-edit origin/main`, then the checks with
+  `--strict`.
+
+Both lists also update the tools: `rustup update stable`, the MSRV toolchain
+and the pinned cargo-audit. Every line of the list is a plain command, so the
+list can be pasted into a shell. The help only reads the repository. It does
+not fetch, so the numbers it shows (commits behind `origin/main`, commits not
+pushed) are the state at the last fetch.
+
 A step whose tool is missing is reported as `SKIP` and says how to install it:
 the MSRV step needs `rustup toolchain install 1.89.0 --profile minimal`, and
 `audit` needs `cargo install cargo-audit --locked --version 0.22.2`. `PARTIAL`
@@ -201,7 +217,11 @@ stale `Cargo.lock` fails here, where CI's `lockfile` job would repair it on an
 
 It does not replace CI. It runs on your operating system with the toolchain
 `cargo` resolves to, not on a clean `ubuntu-latest` runner with the current
-stable, and it does not cover the Fuzz and Main guard workflows.
+stable, and it does not cover the Fuzz and Main guard workflows. There is one
+exception, limited in time: while GitHub Actions cannot start jobs, the
+`--strict` summary is accepted as merge evidence. The
+[procedure](review-and-promotion.md#temporary-exception-github-actions-cannot-start-jobs)
+states the conditions.
 
 Property tests (`tests/property`) run as part of `cargo test`; to run only
 those, or many more cases than the default:

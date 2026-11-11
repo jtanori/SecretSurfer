@@ -17,7 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   MSRV, audit; `--release` for the release-profile job) and prints a Markdown
   summary to paste into a pull request. A step whose tool is missing is
   reported as `SKIP`, a step that ran in part as `PARTIAL`; `--strict` fails
-  on both. It does not replace CI. See
+  on both. `--help` also prints the commands that bring the checkout up to
+  date before the checks run, for the branch it is on: `main` or a feature
+  branch. It does not replace CI. See
   `docs/engineering/development.md#the-ci-checks-locally`.
 - **Offline builds for agent sandboxes** that cannot reach crates.io:
   `scripts/crates-snapshot.py` (run on a machine with internet access) pushes
@@ -119,6 +121,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   code change: `scripts/phase2-backlog.py` applies it to the GitHub issues and
   milestones, and the roadmap, FRD, README and the phase labels in the user
   docs follow.
+
+- **Promotion procedure, temporary exception**: while GitHub Actions cannot
+  start jobs (billing, since 2026-11-11), the summary table of
+  `scripts/ci-local.sh --strict` is accepted as merge evidence in place of the
+  CI checks. CI must run on `main` and pass before v0.2.0 is tagged. See
+  `docs/engineering/review-and-promotion.md`.
 
 - Updated Rust dependencies and adapted secret generation to the rand 0.10 API.
 
