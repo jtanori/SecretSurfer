@@ -154,6 +154,48 @@ secrets:
     depends_on: ["a\nb"]
 YAML
 
+# Names holding characters that `serde_json` leaves literal but YAML will not:
+# U+2028/U+2029/U+0085 are *line breaks* to YAML (so the encoded scalar would
+# span lines and the splice would fail exactly as the multiline seed above
+# describes), and U+007F..=U+009F plus U+FFFE/U+FFFF are refused by YAML's reader
+# outright. Each is written here as a double-quoted escape, so the parsed name
+# holds the literal character — and libyaml then re-escapes it with YAML's own
+# shorthand (\L, \P, \Nb, \x7F, \uFFFE), none of which is valid JSON, so the
+# harness cannot borrow the round trip's encoding. This seed is what makes
+# `yaml_scalar`'s extra escaping load-bearing rather than merely defensive.
+cat > "$PARSER_CORPUS/edge_unicode_breaks.yaml" <<'YAML'
+version: "1"
+project:
+  name: "unicode-breaks"
+stages:
+  local:
+    providers:
+      - type: env_file
+        path: ".env.local"
+secrets:
+  "ls\u2028name":
+    description: "U+2028 LINE SEPARATOR is a line break to YAML"
+    required: [local]
+  "ps\u2029name":
+    description: "U+2029 PARAGRAPH SEPARATOR is a line break to YAML"
+    required: [local]
+  "nel\u0085name":
+    description: "U+0085 NEL is a line break to YAML"
+    required: [local]
+  "del\u007fname":
+    description: "U+007F..U+009F are refused by YAML's reader"
+    required: [local]
+  "apc\u009fname":
+    description: "U+009F APC is refused by YAML's reader"
+    required: [local]
+  "nonchar\ufffename":
+    description: "U+FFFE/U+FFFF are refused by YAML's reader"
+    required: [local]
+  PLAIN:
+    required: [local]
+    depends_on: ["ls\u2028name", "nonchar\ufffename"]
+YAML
+
 # Not UTF-8: the target returns early for these, and the seed keeps that path
 # honest (it must never reach the YAML parser).
 printf '\xff\xfe\x80\x81\x00\x41' > "$PARSER_CORPUS/edge_invalid_utf8.bin"

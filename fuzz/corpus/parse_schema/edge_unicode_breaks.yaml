@@ -1,0 +1,30 @@
+version: "1"
+project:
+  name: "unicode-breaks"
+stages:
+  local:
+    providers:
+      - type: env_file
+        path: ".env.local"
+secrets:
+  "ls\u2028name":
+    description: "U+2028 LINE SEPARATOR is a line break to YAML"
+    required: [local]
+  "ps\u2029name":
+    description: "U+2029 PARAGRAPH SEPARATOR is a line break to YAML"
+    required: [local]
+  "nel\u0085name":
+    description: "U+0085 NEL is a line break to YAML"
+    required: [local]
+  "del\u007fname":
+    description: "U+007F..U+009F are refused by YAML's reader"
+    required: [local]
+  "apc\u009fname":
+    description: "U+009F APC is refused by YAML's reader"
+    required: [local]
+  "nonchar\ufffename":
+    description: "U+FFFE/U+FFFF are refused by YAML's reader"
+    required: [local]
+  PLAIN:
+    required: [local]
+    depends_on: ["ls\u2028name", "nonchar\ufffename"]

@@ -76,12 +76,39 @@ pub fn schema_yaml(secrets: &[(String, Vec<String>)]) -> String {
 /// this helper was added to remove, now reachable through a different door, and
 /// one the blocking corpus replay would fail CI on with nothing to fix.
 ///
-/// A JSON string literal is always exactly one line — the format requires every
-/// control character to be escaped — and is also a valid YAML double-quoted
-/// scalar, so it splices by construction rather than by inspection of what one
-/// serializer happened to emit for the inputs thought of in advance.
+/// A JSON string literal is also a valid YAML double-quoted scalar, so it splices
+/// by construction rather than by inspection of what one serializer happened to
+/// emit for the inputs thought of in advance.
+///
+/// "Always one line" is nevertheless a property of JSON's rules, not YAML's, and
+/// the loop below closes the difference. `serde_json` escapes only characters
+/// below U+0020, while YAML has more line breaks and a narrower repertoire:
+///
+/// - U+2028 and U+2029 are *line breaks* to YAML, so emitted literally the
+///   scalar spans lines again and the splice fails exactly as it did above.
+/// - U+007F..=U+009F and U+FFFE/U+FFFF are refused outright by YAML's reader
+///   ("control characters are not allowed").
+///
+/// Those names are reachable, not theoretical: `"a\u{2028}b":` in a source
+/// document parses to a key holding the literal character, and it survives
+/// `parse_schema`'s whole-document round trip because libyaml re-escapes it using
+/// YAML's own shorthand (`\L`, `\P`, `\Nb`, `\x7F`), none of which is valid JSON.
+/// Re-escaping as `\uXXXX` — which both formats accept and both decode to the
+/// same code point — keeps the output a single-line JSON literal *and* a valid
+/// YAML scalar. Checked over every code point a Rust `str` can hold (1,112,064):
+/// with this, no name fails to splice.
 fn yaml_scalar(value: &str) -> String {
-    serde_json::to_string(value).expect("a &str always serializes")
+    let encoded = serde_json::to_string(value).expect("a &str always serializes");
+    let mut scalar = String::with_capacity(encoded.len());
+    for ch in encoded.chars() {
+        match ch {
+            '\u{7f}'..='\u{9f}' | '\u{2028}' | '\u{2029}' | '\u{fffe}' | '\u{ffff}' => {
+                scalar.push_str(&format!("\\u{:04x}", ch as u32));
+            }
+            literal => scalar.push(literal),
+        }
+    }
+    scalar
 }
 
 /// Everything that must hold for a schema that parsed.
