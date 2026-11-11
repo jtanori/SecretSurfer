@@ -246,19 +246,22 @@ pub struct ConditionCase {
 ///
 /// `any::<Option<String>>()` produces any given string — `"on"` included —
 /// essentially never, so a property that compares against a specific token
-/// silently never takes that branch. Two cases are pinned so it does, and the
-/// third stays arbitrary so the "must not hold" side stays covered.
+/// silently never takes that branch. One third of draws are pinned to
+/// `Some("on")` so it does, one third to `None`, and the last third stays
+/// arbitrary so the "must not hold" side keeps its coverage.
 ///
-/// This is a named generator rather than an inline `prop_oneof!` in the
-/// `proptest!` argument list because there the branch types have nothing to
-/// anchor against and inference lands on `Option<Option<String>>`. Declaring
-/// `Value` here pins it, the same way `condition_case` below does.
+/// Deliberately a `prop_map` over a selector rather than `prop_oneof!`: three
+/// branches each valued `Option<String>` do not unify (`TupleUnion` resolves its
+/// `Value` to `Option<Option<String>>` and fails), while mapping a single
+/// `(usize, String)` draw has one obvious result type. The two-branch union in
+/// `condition_case` below is fine because both of its branches are plain
+/// `String`.
 pub fn optional_condition_value() -> impl Strategy<Value = Option<String>> {
-    prop_oneof![
-        Just(None::<Option<String>>),
-        Just(Some::<String>("on".to_string())),
-        any::<String>().prop_map(Some::<String>)
-    ]
+    (0..3usize, any::<String>()).prop_map(|(selector, value)| match selector {
+        0 => None,
+        1 => Some("on".to_string()),
+        _ => Some(value),
+    })
 }
 
 /// Covers all four supported forms (`==`, `!=`, `exists`, `not_exists`) with
