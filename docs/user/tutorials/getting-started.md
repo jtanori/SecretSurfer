@@ -108,7 +108,7 @@ secretweaver push --stage staging --from .env.local
 ```
 
 For real providers (GitHub Actions, AWS Secrets Manager, …) see the [provider
-matrix](../reference/providers.md) — those land in Phase 2.
+matrix](../reference/providers.md) — those land in Phase 2 and 2.1.
 
 ## 8. Where to go next
 

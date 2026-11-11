@@ -1,7 +1,7 @@
 # Distribution & Packaging
 
 How SecretWeaver reaches users and how releases are produced. The v0.1.0
-release is manual; automation follows (M2/M4 issues).
+release is manual; automation follows (M4 issues).
 
 ## Installation Methods
 
@@ -9,7 +9,7 @@ release is manual; automation follows (M2/M4 issues).
 |---|---|---|
 | `cargo install --path .` (from clone) | ✅ now | the auditable path; requires Rust 1.89+ |
 | GitHub Release binaries (manual build matrix) | 🔜 v0.1.0 | maintainer builds on Linux/macOS/Windows, attaches artifacts |
-| cargo-dist shell/PowerShell installers | 🔜 M2/M4 | `curl ... | sh` one-liners, checksums |
+| cargo-dist shell/PowerShell installers | 🔜 M4 | `curl ... | sh` one-liners, checksums |
 | Homebrew tap (`jtanori/homebrew-secretweaver`) | 🔜 M4 | formula + CI bump on release |
 | npm wrapper (`@secretweaver/cli`) | 🔜 M4 | thin shim that downloads the right binary |
 | Docker (distroless, GHCR) | 🔜 M4 | `ghcr.io/jtanori/secretweaver` |
@@ -45,8 +45,8 @@ targets = [ ...same matrix... ]
 
 Milestones: `cargo dist init` PR (review plan), `cargo dist plan` dry run,
 tag release → artifacts + `secretweaver-installer.sh` + `.ps1` + checksums +
-Homebrew formula. Note: not exercised by CI until the first release —
-verify everything on the v0.2.0 dry run, or v0.1.0 manual artifacts.
+Homebrew formula. Note: not exercised by CI until the first automated
+release — verify everything on a `cargo dist plan` dry run first (#20).
 
 ## npm Wrapper (M4)
 
@@ -73,7 +73,7 @@ validate --stage … --ci --format github-actions`.
 
 1. PR merged into `main`; CI green **on `main`**; `cargo build --release --locked` and `cargo test --release --locked` pass. `CHANGELOG.md` `[0.1.0]` dated; commit (`chore(release): 0.1.0 [direct-push-ok]`) — the `[direct-push-ok]` marker lets the `main guard` tripwire accept the documented direct release push (ADR-0011) without weakening the check.
 2. Tag **on `main`, never on a branch**: `git tag -a v0.1.0 -m "SecretWeaver v0.1.0" && git push origin v0.1.0` — annotated tag, SemVer 2.0.0 (`vX.Y.Z`), always created after the merge, never retagged.
-3. Build artifacts or wait for cargo-dist run (M2+).
+3. Build artifacts or wait for cargo-dist run (M4, #20).
 4. `gh release create v0.1.0 --notes-file notes.md`; attach checksums.
 5. Verify install one-liner on a clean machine/VM.
 6. Update docs (README badge/version) — same PR as the changelog bump.

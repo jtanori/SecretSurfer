@@ -40,8 +40,9 @@ and Phase 3 wires enforcement.
 
 ### Multiple providers per stage?
 
-Yes, in Phase 2: providers are tried in schema order (read) / written in
-order (configurable policy). Phase 1 uses the first provider only.
+Yes, in Phase 2: providers are tried in schema order (read) and all of them
+are written, in order; a configurable write policy follows in Phase 2.1.
+Phase 1 uses the first provider only.
 
 ### Can I use a provider SecretWeaver doesn't support?
 

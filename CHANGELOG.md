@@ -92,6 +92,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Phase 2 re-scoped to "Environment Featured"**
+  (`plans/phase-2-environment-featured.md`): v0.2.0 is the Shell, Vercel and
+  GitHub Actions providers, provider capabilities, provider inheritance and
+  multi-provider orchestration. AWS Secrets Manager, Vault, diff expansion and
+  `doctor` move to the new Phase 2.1; the npm wrapper, cargo-dist, the Docker
+  image, the composite Action and release-plz move to milestone 4, so v0.2.0
+  is released with the manual procedure. Backlog and documentation only, no
+  code change: `scripts/phase2-backlog.py` applies it to the GitHub issues and
+  milestones, and the roadmap, FRD, README and the phase labels in the user
+  docs follow.
+
 - Updated Rust dependencies and adapted secret generation to the rand 0.10 API.
 
 - FRD/TRD/schema-reference updated for the above; ADR-0012, ADR-0013,

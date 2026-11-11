@@ -220,13 +220,16 @@ and what to do with a crash or a `proptest-regressions` file (commit it).
 5. `Cargo.lock` is committed (since 019f23a); release tags build with `--locked`.
 6. Verify: clone fresh, build, smoke-test against `examples/`.
 
-### From v0.2.0 onward
+### Once release-plz lands (#23)
 
 `release-plz` opens a release PR on each merge that bumps `Cargo.toml`'s
 version and rolls the changelog; merging it tags and publishes the GitHub
 Release automatically. `cargo-dist` attaches installers on the tag (see
 [distribution.md](distribution.md)). Manual checklist above remains the
-documented fallback.
+documented fallback. Until then every release, v0.2.0 included, follows the
+manual checklist with its own version number: release-plz and cargo-dist are
+milestone 4 work since the Phase 2 re-scope
+([plan](../../plans/phase-2-environment-featured.md)).
 
 Rules: never tag from a branch; never retag; breaking changes only in
 minor/major bumps pre-1.0 with changelog notes; schema format (`version:

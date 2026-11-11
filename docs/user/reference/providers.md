@@ -24,8 +24,8 @@ pub trait SecretProvider: Send + Sync {
 |-------------------|---------------------------|-------|
 | `env_file`        | ✅ implemented             | local `.env` files; MVP |
 | `github_actions`  | ✅ implemented             | write-only REST API (sealed-box); environment/repository scopes; Phase 2 |
-| `aws_secrets_manager` | 🧩 typed + factory stub | Phase 2 |
-| `hashicorp_vault` | 🧩 typed + factory stub    | token/approle/kubernetes auth; Phase 2 |
+| `aws_secrets_manager` | 🧩 typed + factory stub | Phase 2.1 |
+| `hashicorp_vault` | 🧩 typed + factory stub    | token/approle/kubernetes auth; Phase 2.1 |
 | `vercel`          | 🧩 typed + factory stub    | production/preview/development targets; Phase 2 |
 | `shell`           | 🧩 typed + factory stub    | generic escape hatch via push/pull commands; Phase 2 |
 

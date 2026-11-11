@@ -174,10 +174,13 @@ Tutorial: [`docs/user/tutorials/getting-started.md`](docs/user/tutorials/getting
 
 - **Phase 1 — MVP (this repo)** — schema, `.env` provider, validation,
   dependency graph, CI mode, `init|check|validate|push|pull|list|generate|diff|info`.
-- **Phase 2 — Environments** — GitHub Actions provider (repository and
-  environment scopes — shipped), AWS Secrets Manager, Vault and Vercel
-  providers, stage inheritance (`inherits_from` — shipped), richer `diff`,
-  `.env` quoting hardening (shipped).
+- **Phase 2 — Environment Featured (v0.2.0)** — GitHub Actions provider
+  (repository and environment scopes — shipped), Shell and Vercel providers,
+  provider capabilities, stage inheritance for requirements (`inherits_from` —
+  shipped) and for providers, multi-provider orchestration (push to all, pull
+  the first hit, merged `list` and `diff`), `.env` quoting hardening (shipped).
+- **Phase 2.1 — Cloud providers and CLI follow-ups** — AWS Secrets Manager and
+  Vault providers, orchestration policies, richer `diff`, `doctor`.
 - **Phase 3 — Security** — rotation tracking, policy enforcement, pre-commit
   hooks, audit log (`.secretweaver/`), optional AI assistant, and the
   heuristic scanner in `src/security/` wired into `validate --strict`.
