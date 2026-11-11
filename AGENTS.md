@@ -9,6 +9,10 @@ short operational reminder, not an enforcement mechanism.
   into the existing task branch; handle conflicts without overwriting others.
 - Complete the author checklist and report actual checks, failures and N/A
   reasons. A draft is not a ready PR.
+- A sandbox without a Rust toolchain or crates.io access can still build and
+  test: `python3 scripts/agent-sandbox.py setup`, `crates`, then `ci`
+  ([how and with what limits](docs/engineering/development.md#building-without-cratesio-agent-sandboxes)).
+  Report its result as what it is: one unofficial toolchain, no rustdoc, not CI.
 - Prefer a separate review agent; if unavailable, perform a fresh pass and
   explicitly disclose self-review. Record findings and a decision on the PR;
   never fabricate a review, approval or CI result.

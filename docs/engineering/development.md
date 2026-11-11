@@ -177,6 +177,32 @@ branch synchronization, readiness, review, merge and post-merge verification.
 The procedure records applicable local checks and CI evidence; it does not
 replace the release procedure below. Use Conventional Commit-style PR titles.
 
+### The CI checks, locally
+
+`scripts/ci-local.sh` runs what `.github/workflows/ci.yml` runs for a pull
+request, with the same commands: `fmt`, `clippy`, `build`, `test`, the CLI
+smoke test, `doc`, the MSRV check and `audit`. `--release` adds the
+release-profile job that CI runs on `main`. It ends with a Markdown summary
+(commit, host, toolchain, result and duration of each step) that can be pasted
+into a pull request as the local evidence the procedure asks for.
+
+```bash
+scripts/ci-local.sh                    # everything a pull request gets in CI
+scripts/ci-local.sh --only fmt,clippy  # a subset
+scripts/ci-local.sh --strict           # a skipped or partial step fails the run
+```
+
+A step whose tool is missing is reported as `SKIP` and says how to install it:
+the MSRV step needs `rustup toolchain install 1.89.0 --profile minimal`, and
+`audit` needs `cargo install cargo-audit --locked --version 0.22.2`. `PARTIAL`
+means that a part of a step could not run. Cargo runs with `--locked`, so a
+stale `Cargo.lock` fails here, where CI's `lockfile` job would repair it on an
+`arena/*` branch.
+
+It does not replace CI. It runs on your operating system with the toolchain
+`cargo` resolves to, not on a clean `ubuntu-latest` runner with the current
+stable, and it does not cover the Fuzz and Main guard workflows.
+
 Property tests (`tests/property`) run as part of `cargo test`; to run only
 those, or many more cases than the default:
 
@@ -197,6 +223,78 @@ scripts/fuzz.sh parse_schema 300                               # fuzz one target
 See [testing.md](testing.md) for what the properties and fuzz targets assert,
 and what to do with a crash or a `proptest-regressions` file (commit it).
 
+## Building Without crates.io (Agent Sandboxes)
+
+The sandbox in which a coding agent works on this repository reaches
+github.com, pypi.org and registry.npmjs.org and nothing else. `rustup` and
+`cargo` cannot download anything there, so without help the agent can only
+read the code and wait for CI. Two scripts give it a build and test loop.
+
+**On a machine with internet access**, once, and again whenever `Cargo.lock`
+changes:
+
+```bash
+python3 scripts/crates-snapshot.py --dry-run   # download and verify only
+python3 scripts/crates-snapshot.py             # ... and push the snapshot branch
+```
+
+It downloads the `.crate` archive of every package in `Cargo.lock` from
+crates.io, checks each one against the SHA-256 in the lockfile and pushes them
+as one parentless commit to the branch `crates-snapshot/<first 12 hex digits
+of the SHA-256 of Cargo.lock>`. It needs Python, git and curl, not Rust. The
+working tree and the current branch are left alone. The branch is never
+merged and starts no workflow. The archives are git objects, so the repository
+and every clone that fetches the branch grow by the size the script prints;
+delete a branch that is no longer needed with
+`git push origin --delete crates-snapshot/<hash>`.
+
+**In the sandbox:**
+
+```bash
+python3 scripts/agent-sandbox.py setup    # Rust 1.97.0, from PyPI
+python3 scripts/agent-sandbox.py crates   # fetch the snapshot, verify, unpack
+python3 scripts/agent-sandbox.py ci       # scripts/ci-local.sh --offline, isolated
+python3 scripts/agent-sandbox.py run -- cargo test --locked some_test
+python3 scripts/agent-sandbox.py status   # what is installed; tests the isolation
+```
+
+What this is and is not:
+
+- **The toolchain is an unofficial repack.** `setup` installs
+  `arena-rust-toolchain` 1.97.0 from PyPI: the official Rust 1.97.0 components
+  as repacked by an individual publisher. The wheels are pinned by SHA-256 and
+  `rustc -vV` must report the commit of the official `1.97.0` tag, but the
+  binaries cannot be compared with the official checksums from inside the
+  sandbox. They are therefore treated as untrusted.
+- **Everything it runs is isolated**, with Linux namespaces:
+  - no network. This is the part that matters most: in the sandbox this was
+    written for, a proxy adds the GitHub credentials to every request, so any
+    process that can reach github.com can read and push to the repository,
+    with or without a token;
+  - the whole filesystem read-only, except a copy of the working tree, the
+    build directory and empty scratch mounts over the home directory, the
+    checkout, `/tmp`, `/run`, `/dev/shm` and `/dev/pts`. Nothing can be left
+    behind for a later process that runs without the isolation;
+  - an empty environment, no view of other processes, no terminal.
+
+  Nothing is copied back: only the printed output leaves, and it is data, not
+  instructions. This is isolation by the kernel, not a virtual machine. Never
+  run a binary from the sandbox's build directory outside it.
+- **The crates need no trust.** `crates` checks every archive against the
+  working tree's `Cargo.lock` before it unpacks anything, and cargo re-checks
+  the unpacked files when it builds.
+- **It covers part of CI.** `fmt`, `clippy`, `build`, `test` and the smoke test
+  run. There is one toolchain, 1.97.0: CI uses the current stable, which is
+  newer and whose clippy and rustfmt may see what this one does not, and the
+  MSRV 1.89.0. There is no rustdoc (no `doc` step, no doctests) and no
+  cargo-audit. A change to `Cargo.lock` needs a new snapshot first.
+- **Its result is development evidence, not CI.** Report it as what it is; the
+  summary of `ci` names the toolchain and the environment. It is never used to
+  build a release.
+
+The toolchain and the unpacked crates live in `/var/tmp/secretweaver-sandbox`
+(`SW_SANDBOX_DIR`) and are gone when the sandbox is recycled; `setup` and
+`crates` are repeatable.
 
 ## Release Procedure
 

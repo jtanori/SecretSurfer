@@ -12,6 +12,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Documented the agent-assisted code review and promotion workflow, including
   readiness, review, branch synchronization and post-merge verification (#66).
 
+- **Local equivalent of CI** (`scripts/ci-local.sh`): runs the commands of
+  `.github/workflows/ci.yml` (fmt, clippy, build, test, CLI smoke test, doc,
+  MSRV, audit; `--release` for the release-profile job) and prints a Markdown
+  summary to paste into a pull request. A step whose tool is missing is
+  reported as `SKIP`, a step that ran in part as `PARTIAL`; `--strict` fails
+  on both. It does not replace CI. See
+  `docs/engineering/development.md#the-ci-checks-locally`.
+- **Offline builds for agent sandboxes** that cannot reach crates.io:
+  `scripts/crates-snapshot.py` (run on a machine with internet access) pushes
+  the archives that `Cargo.lock` pins, each verified against the lockfile
+  checksum, as the branch `crates-snapshot/<hash>`;
+  `scripts/agent-sandbox.py` installs a pinned Rust 1.97.0 from PyPI, verifies
+  and unpacks that snapshot and runs cargo without network, without
+  credentials and on a read-only filesystem. One toolchain, no rustdoc, no
+  cargo-audit: development evidence, not CI. See
+  `docs/engineering/development.md#building-without-cratesio-agent-sandboxes`.
+
 - `secretweaver completions <bash|zsh|fish|powershell|elvish>` prints a shell
   completion script to stdout. Generated at runtime from the live `clap`
   definition (new dependency: `clap_complete`), so completions never drift from
