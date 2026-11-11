@@ -158,7 +158,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 - The GitHub Actions provider no longer forwards the PAT to a URL taken from a
-  response header. `list_scope_names` follows the API's `Link` pagination and
+  response header (#70). `list_scope_names` follows the API's `Link` pagination and
   `next_page_link` returned the `rel="next"` target verbatim — peer-controlled
   data, which `send_url` then attached the bearer token to with nothing
   comparing it against the configured API base. An endpoint could answer a list
