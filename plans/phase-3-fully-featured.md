@@ -1,6 +1,6 @@
 # Phase 3 "Fully Featured" and Phase 3.2: evaluation and backlog plan
 
-- **Status:** evaluation complete. Decisions D4–D6 were resolved by the maintainer on 2026-11-11 (D5 as "maintain current plus new additions"); the two milestone changes of the update were applied to GitHub the same day; D3 (the scanners) awaits the maintainer's choice and the rewrites below assume the recommended reading until then. No Phase 3 code has been built.
+- **Status:** evaluation complete; all four decisions (D3–D6) resolved by the maintainer on 2026-11-11 — D3 "keep both scanners", D5 "maintain current plus new additions". The two milestone changes of the update were applied to GitHub the same day; the 16 issue changes wait for the maintainer's token (`scripts/phase3-backlog.py`). No Phase 3 code has been built.
 - **Date:** 2026-11-11.
 - **Proposal:** six documents pasted by the maintainer across two messages: "Phase 3 Plan: Fully Featured + Phase 3.1 Providers" in four parts and "Phase 3.2" in two parts. The original messages are kept verbatim in [`proposals/`](proposals/): [`phase-3-part-1-scanner-policy.md`](proposals/phase-3-part-1-scanner-policy.md), [`phase-3-part-2-audit-rotation-hooks.md`](proposals/phase-3-part-2-audit-rotation-hooks.md), [`phase-3-part-3-encryption-aws.md`](proposals/phase-3-part-3-encryption-aws.md), [`phase-3-part-4-vault-1password-gitlab.md`](proposals/phase-3-part-4-vault-1password-gitlab.md), [`phase-3.2-part-1-gcp-azure.md`](proposals/phase-3.2-part-1-gcp-azure.md), [`phase-3.2-part-2-netlify-kubernetes.md`](proposals/phase-3.2-part-2-netlify-kubernetes.md).
 - **Baseline:** `main` at `8afc334` (PR #76 merged 2026-11-11; Phase 2 re-scoped and its backlog applied the same day).
@@ -14,7 +14,7 @@ The documents cannot be run as written (§3.2): from part 4 on they implement a 
 
 The scope maps onto the roadmap only partially (§3.1): about half of M3 (Security & Compliance, #30–#37) is covered with naming conflicts, two issues are untouched, and two of them would regress because the proposal deletes the scanner they build on. Encryption is new scope with no issue, and six of the eight providers have no issue at all.
 
-This plan follows the Phase 2 rule: the proposal is the specification and is implemented on top of `main` (Option A). Where it contradicts work that is already approved and shipped (the schema model, `provider_options`, ADR-0003, ADR-0012, the Phase 2 trait), the approved work stands and the proposal's code is adapted. Section 4 records the maintainer's decisions of 2026-11-11 (D4–D6 resolved, D3 pending).
+This plan follows the Phase 2 rule: the proposal is the specification and is implemented on top of `main` (Option A). Where it contradicts work that is already approved and shipped (the schema model, `provider_options`, ADR-0003, ADR-0012, the Phase 2 trait), the approved work stands and the proposal's code is adapted. Section 4 records the maintainer's decisions of 2026-11-11 (D3–D6, all resolved).
 
 ## 2. The proposal as specified
 
@@ -86,13 +86,12 @@ Fetched read-only on 2026-11-11. These are wrong in the documents' code, whateve
 
 ## 4. Decisions (maintainer, 2026-11-11)
 
-The maintainer answered on 2026-11-11: D4 "go with your recommendation";
-D5 "maintain current plus new additions"; D6 "yes"; and asked for an
-explanation of D3 before choosing. The resolutions below are recorded as
-understood; D5's reading is spelled out as a command surface so it can be
-corrected cheaply.
+The maintainer answered on 2026-11-11: D3 "keep both" (after the
+explanation below); D4 "go with your recommendation"; D5 "maintain current
+plus new additions"; D6 "yes". D5's reading was spelled out as a command
+surface and confirmed.
 
-**D3 — The two scanners (pending; the plan assumes the recommendation: keep both).** Two different things are called "the scanner". The value/safety scanner on `main` (`SecurityScanner`) scores secret *values* of a stage (weak patterns like `password`/`example`, production-safety problems like `sk_live` in a dev key) and backs `validate --strict` (#30) and the rules pack (#37). The documents' leak scanner searches *files* for leaked secret strings (AWS/GitHub/Slack/Stripe/OpenAI/Google/JWT/PEM patterns, plus known values behind `--include-known`) and backs `scan` (#36), the hook (#33) and the CI job (#35). Keeping both means two small engines over one policy file and the known-value list; keeping only the leak scanner drops the ADR-0011 value-quality checks and forces #30/#36/#37 to be dropped or rewritten; keeping only the value scanner drops file-leak scanning entirely — no `scan` of files, no hook, no CI job as specified. The rewrites of #35/#36 in `scripts/phase3-backlog.py` assume "keep both" and are revised if the maintainer decides otherwise.
+**D3 — The two scanners: resolved — keep both.** Two different things are called "the scanner". The value/safety scanner on `main` (`SecurityScanner`) scores secret *values* of a stage (weak patterns like `password`/`example`, production-safety problems like `sk_live` in a dev key) and backs `validate --strict` (#30) and the rules pack (#37). The documents' leak scanner searches *files* for leaked secret strings (AWS/GitHub/Slack/Stripe/OpenAI/Google/JWT/PEM patterns, plus known values behind `--include-known`) and backs `scan` (#36), the hook (#33) and the CI job (#35). Keeping both means two small engines over one policy file and the known-value list; keeping only the leak scanner would have dropped the ADR-0011 value-quality checks and forced #30/#36/#37 to be dropped or rewritten; keeping only the value scanner would have dropped file-leak scanning entirely. The maintainer resolved D3 as "keep both" on 2026-11-11; the rewrites of #35/#36 in `scripts/phase3-backlog.py` reflect it.
 
 **D4 — Schema model and provider trait: resolved — `main`'s stand.** The part-4-onwards `types.rs` and the `push_secret` trait are design notes, not code to paste. The providers are adapted to the current `SecretProvider` trait (plus `capabilities()` once #71 lands) and to the current schema model, keeping `provider_options`, the explicit `#[serde(rename)]` variant names of ADR-0003 and the strict parser of ADR-0012.
 
@@ -128,7 +127,7 @@ corrected cheaply.
 | #32 policies | Rewritten: `.secretweaver/policies.yaml` and `policies check` kept, `policies init` + the proposal's sections added (D5); criteria keep unknown-key rejection (ADR-0012), `min_score`, `forbidden_patterns`, `examples/` |
 | #33 pre-commit hook | Rewritten: `scan --staged` and the snippet kept, `hook install\|uninstall\|status` added (D5); criteria keep staged-only scanning, the bypass documentation and foreign-hook protection |
 | #34 audit log | Rewritten: opt-in switch kept; hash chain and `audit list\|verify` added (D5); criteria keep "no secrets in log (tested)" and rotate/truncate guidance |
-| #35 CI secret-scan job | Rewritten: the job runs `secretweaver scan` (the leak engine; per D3-keep-both); criteria keep the ".env with values fails" behaviour and false-positive tuning |
+| #35 CI secret-scan job | Rewritten: the job runs `secretweaver scan` (the leak engine; D3 = keep both); criteria keep the ".env with values fails" behaviour and false-positive tuning |
 | #36 `scan` command | Rewritten: `scan` name and exit-0-unless-`--strict` kept; leak patterns and `--include-known`\|`--stage`\|`--staged` added (D5; `--staged` exits 1 on critical for the hook); per-secret provider scoring moves to #30 |
 | #37 production safety rules | Unchanged |
 | #11 AWS, #12 Vault | One line appended: the Phase 3 proposal contains an implementation candidate (§3.3 fixes needed) |

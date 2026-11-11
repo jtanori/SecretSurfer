@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Phase 3 "Fully Featured" + Phase 3.2 backlog update for jtanori/SecretSurfer.
 
-Applies the issue and milestone changes proposed in
-plans/phase-3-fully-featured.md (section 5), once the maintainer approves the
-decisions of its section 4:
+Applies the issue and milestone changes of
+plans/phase-3-fully-featured.md (section 5), approved by the maintainer on
+2026-11-11 (decisions D3-D6 of its section 4):
 
   milestones  create "Phase 3.2 — Provider expansion (v0.3.x)"; extend the
               description of milestone 3 (Security & Compliance)
