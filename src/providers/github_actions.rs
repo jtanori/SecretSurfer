@@ -1267,7 +1267,10 @@ mod tests {
             .and(path(list_path.as_str()))
             .respond_with(
                 ResponseTemplate::new(200)
-                    .insert_header("Link", format!("<{}/collect>; rel=\"next\"", attacker.uri()))
+                    .insert_header(
+                        "Link",
+                        format!("<{}/collect>; rel=\"next\"", attacker.uri()),
+                    )
                     .set_body_json(json!({"total_count": 1, "secrets": [{"name": "PAGE_ONE"}]})),
             )
             .mount(&server)
@@ -1277,7 +1280,10 @@ mod tests {
         let err = p.list_keys().await.unwrap_err();
         let msg = err.to_string();
         assert!(msg.contains("refusing to send the GitHub token"), "{msg}");
-        assert!(msg.contains(format!("{}/collect", attacker.uri()).as_str()), "{msg}");
+        assert!(
+            msg.contains(format!("{}/collect", attacker.uri()).as_str()),
+            "{msg}"
+        );
 
         // The assertion that matters: nothing reached the other origin, so the
         // token was never put on a request to it.
@@ -1286,7 +1292,10 @@ mod tests {
             forwarded.is_empty(),
             "attacker origin received {} request(s): {:?}",
             forwarded.len(),
-            forwarded.iter().map(|r| r.url.to_string()).collect::<Vec<_>>()
+            forwarded
+                .iter()
+                .map(|r| r.url.to_string())
+                .collect::<Vec<_>>()
         );
     }
 
@@ -1331,7 +1340,9 @@ mod tests {
             .unwrap()
             .with_api_base("https://api.github.com");
         // Default port folded in, host and scheme case-insensitive.
-        assert!(p.assert_on_api_origin("https://api.github.com:443/repos/x").is_ok());
+        assert!(p
+            .assert_on_api_origin("https://api.github.com:443/repos/x")
+            .is_ok());
         assert!(p
             .assert_on_api_origin("HTTPS://API.GitHub.COM/repos/x")
             .is_ok());
@@ -1339,8 +1350,12 @@ mod tests {
         assert!(p
             .assert_on_api_origin("https://api.github.com:8443/repos/x")
             .is_err());
-        assert!(p.assert_on_api_origin("http://api.github.com/repos/x").is_err());
-        assert!(p.assert_on_api_origin("https://evil.example/repos/x").is_err());
+        assert!(p
+            .assert_on_api_origin("http://api.github.com/repos/x")
+            .is_err());
+        assert!(p
+            .assert_on_api_origin("https://evil.example/repos/x")
+            .is_err());
         assert!(p.assert_on_api_origin("not a url").is_err());
         assert!(p.assert_on_api_origin("file:///etc/passwd").is_err());
     }
@@ -1355,7 +1370,9 @@ mod tests {
         assert!(p
             .assert_on_api_origin("https://ghe.example.com/api/v3/repos/x")
             .is_ok());
-        assert!(p.assert_on_api_origin("https://api.github.com/repos/x").is_err());
+        assert!(p
+            .assert_on_api_origin("https://api.github.com/repos/x")
+            .is_err());
     }
 
     #[test]
