@@ -1375,6 +1375,22 @@ mod tests {
             .is_err());
     }
 
+    /// The guard is origin-scoped, so this pins the boundary rather than
+    /// leaving it to prose: a same-origin URL under a *different path* than the
+    /// configured base is still accepted, and therefore still receives the
+    /// token. Documented in `providers.md` and the CHANGELOG as a known
+    /// limitation. If this ever starts failing, the guard grew path scoping and
+    /// those two notes are stale.
+    #[test]
+    fn origin_guard_does_not_scope_by_path() {
+        let p = GitHubActionsProvider::new(REPO, None, TOKEN)
+            .unwrap()
+            .with_api_base("https://ghe.example.com/api/v3");
+        assert!(p
+            .assert_on_api_origin("https://ghe.example.com/elsewhere/x")
+            .is_ok());
+    }
+
     #[test]
     fn origin_guard_reports_an_unusable_api_base() {
         let p = GitHubActionsProvider::new(REPO, None, TOKEN)
