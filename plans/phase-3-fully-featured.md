@@ -1,6 +1,6 @@
 # Phase 3 "Fully Featured" and Phase 3.2: evaluation and backlog plan
 
-- **Status:** evaluation complete; the decisions of §4 are proposed, not yet approved; nothing is applied to GitHub and no code has been built.
+- **Status:** evaluation complete. Decisions D4–D6 were resolved by the maintainer on 2026-11-11 (D5 as "maintain current plus new additions"); the two milestone changes of the update were applied to GitHub the same day; D3 (the scanners) awaits the maintainer's choice and the rewrites below assume the recommended reading until then. No Phase 3 code has been built.
 - **Date:** 2026-11-11.
 - **Proposal:** six documents pasted by the maintainer across two messages: "Phase 3 Plan: Fully Featured + Phase 3.1 Providers" in four parts and "Phase 3.2" in two parts. The original messages are kept verbatim in [`proposals/`](proposals/): [`phase-3-part-1-scanner-policy.md`](proposals/phase-3-part-1-scanner-policy.md), [`phase-3-part-2-audit-rotation-hooks.md`](proposals/phase-3-part-2-audit-rotation-hooks.md), [`phase-3-part-3-encryption-aws.md`](proposals/phase-3-part-3-encryption-aws.md), [`phase-3-part-4-vault-1password-gitlab.md`](proposals/phase-3-part-4-vault-1password-gitlab.md), [`phase-3.2-part-1-gcp-azure.md`](proposals/phase-3.2-part-1-gcp-azure.md), [`phase-3.2-part-2-netlify-kubernetes.md`](proposals/phase-3.2-part-2-netlify-kubernetes.md).
 - **Baseline:** `main` at `8afc334` (PR #76 merged 2026-11-11; Phase 2 re-scoped and its backlog applied the same day).
@@ -14,7 +14,7 @@ The documents cannot be run as written (§3.2): from part 4 on they implement a 
 
 The scope maps onto the roadmap only partially (§3.1): about half of M3 (Security & Compliance, #30–#37) is covered with naming conflicts, two issues are untouched, and two of them would regress because the proposal deletes the scanner they build on. Encryption is new scope with no issue, and six of the eight providers have no issue at all.
 
-This plan follows the Phase 2 rule: the proposal is the specification and is implemented on top of `main` (Option A). Where it contradicts work that is already approved and shipped (the schema model, `provider_options`, ADR-0003, ADR-0012, the Phase 2 trait), the approved work stands and the proposal's code is adapted. Four decisions (§4) need the maintainer before the backlog update is applied.
+This plan follows the Phase 2 rule: the proposal is the specification and is implemented on top of `main` (Option A). Where it contradicts work that is already approved and shipped (the schema model, `provider_options`, ADR-0003, ADR-0012, the Phase 2 trait), the approved work stands and the proposal's code is adapted. Section 4 records the maintainer's decisions of 2026-11-11 (D4–D6 resolved, D3 pending).
 
 ## 2. The proposal as specified
 
@@ -84,15 +84,30 @@ Fetched read-only on 2026-11-11. These are wrong in the documents' code, whateve
 - **Test files are not registered.** None of the parts updates `tests/cli/main.rs`, so Cargo would not run the new integration tests (ADR-0007). Some assertions are vacuous (`assert!(!out.status.success() || true)` in parts 4 and 3.2).
 - **The documents' "final state" tables are marketing, not scope**: "SecretWeaver v1.0", 12 providers, "zero runtime dependencies beyond libsodium" (the binary needs none; libsodium is a build-time C library). The roadmap's versioning stands.
 
-## 4. Decisions (proposed; awaiting the maintainer)
+## 4. Decisions (maintainer, 2026-11-11)
 
-**D3 — The two scanners (proposed: keep both).** The value-heuristics scanner on `main` stays and serves #30 (`validate --strict`), #36 (per-secret scoring moves here, behind `scan --stage`) and #37. The documents' leak scanner lands as the engine of `secretweaver scan` (paths), of #35's CI job and of #33's hook. *Alternative:* one scanner only, chosen from the two.
+The maintainer answered on 2026-11-11: D4 "go with your recommendation";
+D5 "maintain current plus new additions"; D6 "yes"; and asked for an
+explanation of D3 before choosing. The resolutions below are recorded as
+understood; D5's reading is spelled out as a command surface so it can be
+corrected cheaply.
 
-**D4 — Schema model and provider trait (proposed: `main`'s stand).** The part-4-onwards `types.rs` and the `push_secret` trait are design notes, not code to paste. The providers are adapted to the current `SecretProvider` trait (plus `capabilities()` once #71 lands) and to the current schema model, keeping `provider_options`, the explicit `#[serde(rename)]` variant names of ADR-0003 and the strict parser of ADR-0012. *Alternative:* adopt the documents' model and migrate `main` to it (large, breaks #9/#10/#24).
+**D3 — The two scanners (pending; the plan assumes the recommendation: keep both).** Two different things are called "the scanner". The value/safety scanner on `main` (`SecurityScanner`) scores secret *values* of a stage (weak patterns like `password`/`example`, production-safety problems like `sk_live` in a dev key) and backs `validate --strict` (#30) and the rules pack (#37). The documents' leak scanner searches *files* for leaked secret strings (AWS/GitHub/Slack/Stripe/OpenAI/Google/JWT/PEM patterns, plus known values behind `--include-known`) and backs `scan` (#36), the hook (#33) and the CI job (#35). Keeping both means two small engines over one policy file and the known-value list; keeping only the leak scanner drops the ADR-0011 value-quality checks and forces #30/#36/#37 to be dropped or rewritten; keeping only the value scanner drops file-leak scanning entirely — no `scan` of files, no hook, no CI job as specified. The rewrites of #35/#36 in `scripts/phase3-backlog.py` assume "keep both" and are revised if the maintainer decides otherwise.
 
-**D5 — Command and file names (proposed: the proposal's win).** `rotate`, `policy`, `audit`, `hook`, `encrypt`, `secretweaver.policy.yaml`. Issue texts of #31–#36 are rewritten to them; acceptance criteria the proposal does not meet (atomic save, `rotate_every_days`, unknown-key rejection, `min_score`, `forbidden_patterns`, the pre-commit snippet, exit-code contract) are kept as criteria, as Phase 2 did for Shell and Vercel.
+**D4 — Schema model and provider trait: resolved — `main`'s stand.** The part-4-onwards `types.rs` and the `push_secret` trait are design notes, not code to paste. The providers are adapted to the current `SecretProvider` trait (plus `capabilities()` once #71 lands) and to the current schema model, keeping `provider_options`, the explicit `#[serde(rename)]` variant names of ADR-0003 and the strict parser of ADR-0012.
 
-**D6 — Where the providers and encryption go (proposed: new milestone M3.2, encryption in M3).** #11 (AWS) and #12 (Vault) stay in M2.1 as the approved Phase 2 plan says; the documents' code for them becomes their implementation candidate. The six remaining providers go to a new milestone **`Phase 3.2 — Provider expansion (v0.3.x)`** (the mirror of the Phase 2.1 pattern). git-crypt integration and schema splitting become two new issues in M3 (Security & Compliance), and M3's exit criteria gain one line. *Alternatives:* (a) all six providers into M2.1 (v0.2.x grows); (b) all six into M3 (v0.3.0 grows past its exit criteria).
+**D5 — Command and file names: resolved — "maintain current plus new additions".** The names the issues already specify stay; the proposal's capabilities are added to them, and its brand-new command groups (`audit`, `hook`, `encrypt`) come in with its names. Issue texts of #31–#36 are rewritten to this surface; acceptance criteria the proposal does not meet stay criteria (atomic save, `rotate_every_days`, unknown-key rejection, `min_score`, `forbidden_patterns`, the pre-commit snippet, exit-code contract). The resulting surface:
+
+| Area | Kept (the issues' names) | Added (the proposal) |
+|---|---|---|
+| Rotation (#31) | `rotation status`, `rotation mark KEY` | `rotation check-stale`, `rotation push-new --max-age-days N`; `.secretweaver/rotation.json`; schema `rotate_every_days` stays a criterion |
+| Policies (#32) | `.secretweaver/policies.yaml`, `policies check` | `policies init`; the min_length, required_fields, provider_rules, rotation and naming sections beside `min_score` and `forbidden_patterns` |
+| Hook (#33) | `scan --staged`, the pre-commit snippet | `hook install`, `hook uninstall`, `hook status` (a shim running `scan --staged` + `policies check`); foreign-hook protection |
+| Scan (#36) | `scan`; exit 0 unless `--strict` | `--path`, `--include-known`, `--stage`, the leak patterns; `--staged` exits 1 on critical (the hook contract) |
+| Audit (#34) | opt-in, no values in the log | `audit list`, `audit verify`, the SHA-256 hash chain |
+| New groups | — | `encrypt git-crypt-init`, `encrypt git-crypt-status`, `encrypt split`, `encrypt status` (N1, N2) |
+
+**D6 — Placement: resolved — new milestone M3.2, encryption in M3.** #11 (AWS) and #12 (Vault) stay in M2.1 as the approved Phase 2 plan says; the documents' code for them becomes their implementation candidate. The six remaining providers go to the new milestone **`Phase 3.2 — Provider expansion (v0.3.x)`** (the mirror of the Phase 2.1 pattern). git-crypt integration and schema splitting become two new issues in M3 (Security & Compliance), and M3's exit criteria gain one line. The two milestone changes were applied to GitHub on 2026-11-11 with `scripts/phase3-backlog.py --milestones-only`.
 
 ## 5. Plan (the proposals above applied)
 
@@ -109,12 +124,12 @@ Fetched read-only on 2026-11-11. These are wrong in the documents' code, whateve
 | Issue | Change |
 |---|---|
 | #30 heuristic scanner in `validate --strict` | Unchanged (D3 keeps it on the value scanner) |
-| #31 rotation | Rewritten: `rotate` command family per D5; criteria keep `rotate_every_days`, atomic state writes, no values in the state file |
-| #32 policies | Rewritten: `secretweaver.policy.yaml`, `policy check\|init` per D5; criteria keep unknown-key rejection (ADR-0012), `min_score`, `forbidden_patterns`, `examples/` |
-| #33 pre-commit hook | Rewritten: `hook install\|uninstall\|status` per D5; criteria keep the staged-file behaviour, the bypass documentation and the pre-commit snippet |
-| #34 audit log | Rewritten: opt-in switch, hash chain and `audit list\|verify` from the proposal; criteria keep "no secrets in log (tested)" and rotate/truncate guidance |
-| #35 CI secret-scan job | Rewritten: the job runs `secretweaver scan` (the proposal's engine); criteria keep the ".env with values fails" behaviour and false-positive tuning |
-| #36 `scan` command | Rewritten: leak scan of paths, `--include-known`/`--stage`, exit 1 on critical (load-bearing for the hook); per-secret provider scoring moves to #30 |
+| #31 rotation | Rewritten: `rotation status\|mark` kept, `rotation check-stale\|push-new` added (D5); criteria keep `rotate_every_days`, atomic state writes, no values in the state file |
+| #32 policies | Rewritten: `.secretweaver/policies.yaml` and `policies check` kept, `policies init` + the proposal's sections added (D5); criteria keep unknown-key rejection (ADR-0012), `min_score`, `forbidden_patterns`, `examples/` |
+| #33 pre-commit hook | Rewritten: `scan --staged` and the snippet kept, `hook install\|uninstall\|status` added (D5); criteria keep staged-only scanning, the bypass documentation and foreign-hook protection |
+| #34 audit log | Rewritten: opt-in switch kept; hash chain and `audit list\|verify` added (D5); criteria keep "no secrets in log (tested)" and rotate/truncate guidance |
+| #35 CI secret-scan job | Rewritten: the job runs `secretweaver scan` (the leak engine; per D3-keep-both); criteria keep the ".env with values fails" behaviour and false-positive tuning |
+| #36 `scan` command | Rewritten: `scan` name and exit-0-unless-`--strict` kept; leak patterns and `--include-known`\|`--stage`\|`--staged` added (D5; `--staged` exits 1 on critical for the hook); per-secret provider scoring moves to #30 |
 | #37 production safety rules | Unchanged |
 | #11 AWS, #12 Vault | One line appended: the Phase 3 proposal contains an implementation candidate (§3.3 fixes needed) |
 

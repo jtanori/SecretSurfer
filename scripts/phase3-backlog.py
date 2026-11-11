@@ -86,23 +86,24 @@ Schema `rotate_every_days` per secret; `.secretweaver/rotation.json` (gitignored
 """
 
 NEW_31 = """## Scope
-Rotation tracking: `rotate <KEY>` (mark as rotated), `rotate --check-stale`,
-and `rotate --push-new [--max-age-days N]` per the Phase 3 proposal;
+Rotation tracking on the names this issue has always specified, with the
+Phase 3 proposal's capabilities added: `rotation status`, `rotation mark KEY`,
+`rotation check-stale`, `rotation push-new [--max-age-days N]`;
 `.secretweaver/rotation.json` (gitignored) records last-rotated per (stage,
 key); a schema `rotate_every_days` per secret overrides the default age;
 CI-friendly output (json) + exit codes.
 
-Command names follow the Phase 3 proposal (plans/phase-3-fully-featured.md,
-D5). Implementation candidate:
-plans/proposals/phase-3-part-2-audit-rotation-hooks.md (its save() must be
-made atomic).
+"Maintain current plus new additions" (maintainer decision 2026-11-11).
+Implementation candidate: plans/proposals/phase-3-part-2-audit-rotation-hooks.md
+(its save() must be made atomic).
 
 ## Docs
 - docs/engineering/security.md (Rotation & Policy)
 - docs/user/reference/cli-reference.md
 
 ## Acceptance criteria
-- [ ] `rotate --check-stale` lists overdue secrets; `rotate <KEY>` marks a rotation
+- [ ] `rotation status` lists overdue/soon secrets; `rotation mark KEY` records a rotation
+- [ ] `rotation check-stale` and `rotation push-new --max-age-days N` behave as the proposal specifies
 - [ ] The state file is written atomically (temp file + rename)
 - [ ] state file contains no values
 - [ ] Schema `rotate_every_days` per secret overrides the default age
@@ -126,16 +127,17 @@ Load per-stage policies: min_score, forbidden_patterns, allowed_enums?; validate
 """
 
 NEW_32 = """## Scope
-Policy file `secretweaver.policy.yaml` (separate from the schema) with
-min_length, required_fields, provider_rules (allowed / forbidden /
-production_forbidden), rotation and naming sections per the Phase 3 proposal;
-`secretweaver policy check` enforces it and `secretweaver policy init`
-scaffolds it; `validate --strict` fails on a breach (together with #30).
+Per-stage policies in `.secretweaver/policies.yaml` (the file this issue has
+always specified), with the Phase 3 proposal's sections added beside the
+scope's own `min_score` and `forbidden_patterns`: min_length,
+required_fields, provider_rules (allowed / forbidden /
+production_forbidden), rotation and naming. `secretweaver policies check`
+enforces the file (for CI) and `secretweaver policies init` scaffolds it;
+`validate --strict` fails on a breach (together with #30).
 
-Command names and the file name follow the proposal
-(plans/phase-3-fully-featured.md, D5); the criteria the proposal does not
-meet are kept below. Implementation candidate:
-plans/proposals/phase-3-part-1-scanner-policy.md.
+"Maintain current plus new additions" (maintainer decision 2026-11-11).
+Implementation candidate: plans/proposals/phase-3-part-1-scanner-policy.md
+(its policy engine, adapted to this file name and these keys).
 
 ## Docs
 - docs/engineering/security.md
@@ -144,7 +146,7 @@ plans/proposals/phase-3-part-1-scanner-policy.md.
 ## Acceptance criteria
 - [ ] Policies parse, validate, enforce
 - [ ] Unknown policy keys rejected (ADR-0012)
-- [ ] `min_score` threshold and `forbidden_patterns` supported
+- [ ] `min_score`, `forbidden_patterns` and the proposal's sections all supported
 - [ ] Example policies committed under examples/
 
 **FRD**: FR-SEC-6
@@ -165,15 +167,17 @@ OLD_33 = """## Scope
 """
 
 NEW_33 = """## Scope
-`secretweaver hook install|uninstall|status` installs a pre-commit hook that
-runs `secretweaver scan` on the staged files and `secretweaver policy check`
-(a snippet for the pre-commit framework is documented alongside). The hook
+The hook this issue specifies (scan staged files for likely secrets +
+validate the schema; install documented via pre-commit config and a manual
+hook), with the Phase 3 proposal's installer added:
+`secretweaver hook install|uninstall|status` installs a shim that runs
+`secretweaver scan --staged` and `secretweaver policies check`. The hook
 fails the commit on critical findings; the bypass is documented with a
 warning.
 
-Command names follow the Phase 3 proposal (plans/phase-3-fully-featured.md,
-D5); the staged-file behaviour of the original scope is kept.
-Implementation candidate: plans/proposals/phase-3-part-2-audit-rotation-hooks.md.
+"Maintain current plus new additions" (maintainer decision 2026-11-11).
+Implementation candidate: plans/proposals/phase-3-part-2-audit-rotation-hooks.md
+(its installer; the scanning itself is `scan --staged`).
 
 ## Docs
 - docs/engineering/security.md
@@ -182,7 +186,7 @@ Implementation candidate: plans/proposals/phase-3-part-2-audit-rotation-hooks.md
 - [ ] Hook fails commit on critical findings; only staged files are scanned
 - [ ] Bypass documented with warning
 - [ ] pre-commit config snippet verified
-- [ ] A foreign existing hook is never overwritten without --force and never deleted
+- [ ] `hook install|uninstall|status` work; a foreign existing hook is never overwritten without --force and never deleted
 
 **FRD**: FR-SEC-7
 """
@@ -270,14 +274,16 @@ Standalone advisory scan of a stage's provider: prints per-secret score + findin
 """
 
 NEW_36 = """## Scope
-`secretweaver scan [--path .] [--include-known] [--stage S]` — the standalone
-leak scan of the Phase 3 proposal: pattern library (AWS, GitHub, Slack,
-Stripe, OpenAI, Google, JWT, PEM, generic), known secret values from a
-stage's providers with `--include-known`, JSON output, findings redacted.
-Exit 1 on critical findings (the pre-commit hook of #33 depends on this),
-exit 0 otherwise. Per-secret value scoring belongs to the heuristic scanner
-wired by #30.
+`secretweaver scan [--path .] [--include-known] [--stage S]` with the Phase 3
+proposal's leak scanner added: pattern library (AWS, GitHub, Slack, Stripe,
+OpenAI, Google, JWT, PEM, generic), known secret values from a stage's
+providers with `--include-known`, JSON output, findings redacted. The exit
+behaviour stays as this issue specifies — exit 0 unless `--strict` (then 1 on
+below-threshold findings) — and the new `--staged` mode for the pre-commit
+hook (#33) exits 1 on critical findings. Per-secret value scoring belongs to
+the heuristic scanner wired by #30.
 
+"Maintain current plus new additions" (maintainer decision 2026-11-11).
 Implementation candidate: plans/proposals/phase-3-part-1-scanner-policy.md.
 
 ## Docs
@@ -285,8 +291,8 @@ Implementation candidate: plans/proposals/phase-3-part-1-scanner-policy.md.
 
 ## Acceptance criteria
 - [ ] `scan --stage --include-known` scans with known provider values
+- [ ] `scan --staged` exits 1 on critical findings (hook contract); plain `scan` stays exit 0 unless --strict
 - [ ] json output schema-stable; matched values always redacted
-- [ ] Exit 1 on critical findings, 0 otherwise (documented)
 - [ ] Documented in CLI reference
 
 **FRD**: FR-SEC-9
