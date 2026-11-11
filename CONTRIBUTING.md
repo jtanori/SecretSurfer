@@ -48,6 +48,10 @@ need passing applicable CI, even documentation-only PRs; a reviewer classificati
 is informational. Keep tests, docs and the Unreleased changelog current or
 explain why they do not apply. Agent instructions are summarized in [AGENTS.md](AGENTS.md).
 
+`scripts/ci-local.sh` runs the CI checks locally and prints a summary to paste
+into the pull request as local evidence; see
+[development.md](docs/engineering/development.md#the-ci-checks-locally).
+
 Server-side enforcement is deferred for this private free-tier repository;
 CI and the soft safeguards below do not prevent a merge. See ADR-0011 and #7.
 

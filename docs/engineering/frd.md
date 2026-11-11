@@ -16,6 +16,7 @@ review), **Demo** (walkthrough on a real project).
 | FR-SCH-4 | Enum-format secrets SHALL declare non-empty `enum_values`; regexes SHALL compile; `min_length <= max_length` SHALL hold | P0 | 1 | Test |
 | FR-SCH-5 | The `depends_on` graph SHALL be acyclic; evaluation SHALL downgrade dependency-gated missing secrets to warnings | P0 | 1 | Test |
 | FR-SCH-6 | Stage inheritance (`inherits_from`) SHALL resolve base-first with cycles rejected; requirements merge with Required winning over Optional | P1 | 2 | Test |
+| FR-SCH-7 | Stages SHALL inherit providers through `inherits_from`: the effective providers are those of the whole chain, base first and child last; `providers` MAY be omitted on a stage that inherits; a chain without any provider SHALL be an error that names the stage | P1 | 2 | Test |
 
 ## FR-VAL — Validation Engine
 
@@ -44,8 +45,8 @@ review), **Demo** (walkthrough on a real project).
 | FR-CLI-10 | Output formats: `human` (TTY-aware), `json`, `github-actions` (`::error`/`::warning` annotations) | P0 | 1 | Test |
 | FR-CLI-11 | Global flags `-c/--config`, `-f/--format`, `--ci`, `-v/--verbose` SHALL be usable before or after the subcommand | P0 | 1 | Test |
 | FR-CLI-12 | All commands SHALL be non-interactive and never print secret values (except with explicit consent flags) | P0 | 1 | Inspection |
-| FR-CLI-13 | `doctor` SHALL diagnose the environment: schema discovery, provider health checks, PATH resolution, Rust vs MSRV | P2 | 2 | Demo |
-| FR-CLI-14 | `diff --stage S` SHALL report created/updated/unchanged keys (not only missing/extra) | P1 | 2 | Test |
+| FR-CLI-13 | `doctor` SHALL diagnose the environment: schema discovery, provider health checks, PATH resolution, Rust vs MSRV | P2 | 2.1 | Demo |
+| FR-CLI-14 | `diff --stage S` SHALL report created/updated/unchanged keys (not only missing/extra) | P1 | 2.1 | Test |
 | FR-CLI-15 | `explain` SHALL provide human-readable explanations for validation failures (offline heuristics first) | P2 | 5 | Demo |
 | FR-CLI-16 | `completions <SHELL>` SHALL emit a valid completion script for `bash`, `zsh`, `fish`, `powershell`, `elvish` to stdout, generated from the live CLI definition | P1 | 2 | Test |
 
@@ -57,10 +58,11 @@ review), **Demo** (walkthrough on a real project).
 | FR-PRV-2 | The `env_file` provider SHALL read/write classic dotenv with quoting/escaping round-trips and parent-dir creation | P0 | 1 | Test |
 | FR-PRV-3 | Relative `env_file` paths SHALL resolve against the schema file's directory | P0 | 1 | Test |
 | FR-PRV-4 | GitHub Actions provider: environment/repository secret scope, `exists` probe, masked `get_all` | P0 | 2 | Test |
-| FR-PRV-5 | AWS Secrets Manager, HashiCorp Vault, Vercel, Shell providers (per spec in roadmap issues) | P0 | 2 | Test |
+| FR-PRV-5 | AWS Secrets Manager, HashiCorp Vault, Vercel, Shell providers (per spec in roadmap issues) | P0 | 2 (Vercel, Shell), 2.1 (AWS, Vault) | Test |
 | FR-PRV-6 | `provider_options` per secret: `scope` (`repository`/`environment`), `key_name` override | P1 | 2 | Test |
-| FR-PRV-7 | Multi-provider orchestration: ordered read/write policy per stage | P1 | 2 | Demo |
+| FR-PRV-7 | Multi-provider orchestration: the providers of a stage SHALL be driven in schema order — write to all, read the first readable hit, merged `list` and `diff`; a write policy configurable per provider block and conflicting-value detection follow | P1 | 2 (fixed policy), 2.1 (configurable policy, conflicts) | Test |
 | FR-PRV-8 | `env_file` hardening: `export KEY=…` lines, unquoted inline `#` comments after values, and quoted multiline blocks (opt-in) | P1 | 2 | Test |
+| FR-PRV-9 | Every provider SHALL declare its capabilities (`can_read_values`, `can_list_keys`, `can_delete`, `supports_scoping`) through `capabilities()`; the CLI and the shared conformance suite SHALL act on them: value checks, `pull` and round-trip tests apply only where values are readable | P0 | 2 | Test |
 
 ## FR-SEC — Security
 
@@ -87,7 +89,7 @@ review), **Demo** (walkthrough on a real project).
 | FR-DIST-4 | Docker image (distroless) on GHCR | P1 | 4 | Demo |
 | FR-DIST-5 | Composite GitHub Action for PR validation | P1 | 4 | Demo |
 | FR-DIST-6 | GitHub Release process documented (SemVer, annotated tags on green main) | P0 | 4 | Inspection |
-| FR-DIST-7 | Release automation: release-plz SHALL open release PRs from Conventional Commits (from v0.2.0) | P1 | 2 | Demo |
+| FR-DIST-7 | Release automation: release-plz SHALL open release PRs from Conventional Commits | P1 | 4 | Demo |
 | FR-DIST-8 | Ecosystem CI examples (GitLab CI, Bitbucket Pipelines) SHALL live in docs | P2 | 4 | Inspection |
 
 ## FR-DEV — Development Process

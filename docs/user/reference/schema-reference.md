@@ -37,8 +37,8 @@ Supported providers in this build:
 |------------------|---------------|--------------------------------|
 | `env_file`       | ✅ implemented | `path`, `create_if_missing` (default `true`) |
 | `github_actions` | ✅ implemented | `repository`, `environment` (optional), `token_env_var` (default `GITHUB_TOKEN`); write-only |
-| `aws_secrets_manager` | parsed, rejected at runtime | Phase 2 |
-| `hashicorp_vault` | parsed, rejected at runtime | Phase 2 |
+| `aws_secrets_manager` | parsed, rejected at runtime | Phase 2.1 |
+| `hashicorp_vault` | parsed, rejected at runtime | Phase 2.1 |
 | `vercel`         | parsed, rejected at runtime | Phase 2 |
 | `shell`          | parsed, rejected at runtime | Phase 2 (escape hatch) |
 
