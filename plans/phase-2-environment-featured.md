@@ -1,10 +1,10 @@
 # Phase 2 "Environment Featured": evaluation and backlog plan
 
-- **Status:** approved by the maintainer on 2026-11-11 (decisions in §4). The milestone changes of §5.1 are applied. The issue changes of §5.2 to §5.4 are applied by the maintainer with `scripts/phase2-backlog.py` (§5.6). No source code has been changed.
+- **Status:** approved by the maintainer on 2026-11-11 (decisions in §4) and applied to GitHub the same day (§5.6). The new issues are #71 to #75. No source code has been changed.
 - **Date:** 2026-11-11.
-- **Proposal:** two shell scripts pasted by the maintainer, "Phase 2: Environment Featured" and its completion patch. The maintainer wants them kept in the repository. They are not committed yet; until then §2 is the reference.
+- **Proposal:** two shell scripts pasted by the maintainer, "Phase 2: Environment Featured" and its completion patch. The original message with both scripts is kept verbatim in [`proposals/phase-2-environment-featured.md`](proposals/phase-2-environment-featured.md).
 - **Baseline:** `main` at `f83b282` (v0.1.0 released 2026-11-10, CI green on that commit).
-- **Not verified by building:** this sandbox has no Rust toolchain and cannot reach crates.io. Every statement about what compiles or passes comes from reading the code.
+- **Not verified by building:** the evaluation was written in a sandbox without a Rust toolchain and without access to crates.io. Every statement about what compiles or passes comes from reading the code. An offline build loop for the sandbox was added afterwards (`scripts/agent-sandbox.py`, [development.md](../docs/engineering/development.md#building-without-cratesio-agent-sandboxes)).
 
 ## 1. Summary
 
@@ -16,7 +16,7 @@ Two decisions were needed before the update: how the proposal supersedes existin
 
 ## 2. The proposal as specified
 
-Transcribed from the two scripts pasted in the session: "Phase 2: Environment Featured" and its completion patch. The scripts are not in the repository yet. The maintainer agreed to add them under `plans/`, so that the issues can link to the exact text; until then this section is the reference.
+Transcribed from the two scripts pasted in the session: "Phase 2: Environment Featured" and its completion patch. The exact text is in [`proposals/phase-2-environment-featured.md`](proposals/phase-2-environment-featured.md); this section is a summary of it.
 
 Headline scope: Shell provider, GitHub Actions provider, Vercel provider, stage inheritance, multi-provider orchestration, version 0.2.0. The scripts end with `cargo build` and `cargo test`.
 
@@ -175,6 +175,8 @@ They are #16 (diff expansion), #18 (`doctor`) and #19–#23 (npm wrapper, cargo-
 | N5 | Orchestration policies: configurable write policy and conflicting-value detection | Phase 2.1 | `kind:feature`, `area:providers` |
 
 N4 is not from the proposal; it comes from §3.4. The maintainer kept it. N5 carries the two criteria removed from #15.
+
+Created on 2026-11-11: N1 is #71, N2 is #72, N3 is #73, N4 is #74 and N5 is #75. The rest of this document keeps the references N1 to N5, because §5.4 is the text `scripts/phase2-backlog.py` wrote.
 
 Coverage of the proposal:
 
@@ -424,10 +426,10 @@ Left as they are, each with the issue that picks it up:
 
 1. **Done.** `scripts/phase2-backlog.py` is idempotent, has `--dry-run`, uses `gh` and follows `scripts/create-backlog.py`. It creates the Phase 2.1 milestone, edits milestones 2 and 4, creates N1–N5, rewrites #8, #13, #14 and #15, moves #11, #12, #16 and #18–#23 and prints the numbers it created. It checks every precondition before the first write, never overwrites a body it does not recognise, stops at the first failed write and compares the result with this plan.
 2. **Done, 2026-11-11.** The three milestone changes are applied (`--milestones-only`, run with the agent's token). Phase 2.1 is GitHub milestone 6. The script skips them from now on.
-3. **Open.** The maintainer runs `python3 scripts/phase2-backlog.py --dry-run`, then the same command without the flag: 18 changes. The issue changes need this because of the permission limit in §3.4.
-4. **Open.** The agent reads the result back from GitHub, fills the new issue numbers into `roadmap.md`, runs the checks in §5.7 and opens the pull request under `docs/engineering/review-and-promotion.md`. The review is a disclosed self-review. Merging waits for the maintainer's authorization.
+3. **Done, 2026-11-11.** The maintainer ran `python3 scripts/phase2-backlog.py`: 18 changes, issues #71 to #75 created. The issue changes needed this because of the permission limit in §3.4.
+4. **Done, 2026-11-11, except the merge.** The agent read the result back from GitHub (the script's dry run reports nothing left to change and all checks passed), filled the new issue numbers into `roadmap.md`, ran the checks in §5.7 and opened the pull request under `docs/engineering/review-and-promotion.md`. The review is a disclosed self-review. Merging waits for the maintainer's authorization.
 
-The script was tested against a stand-in for `gh` seeded with a snapshot of the live repository: a full run, a repeated run, a failure injected at each of the 21 writes followed by a resumed run, thirteen violated preconditions, a login without issue access, shifted issue numbers, CRLF bodies and pagination. The stand-in and these tests are scratch files and are not in the repository. Against GitHub itself, the dry run and the `--milestones-only` run were executed; the issue writes were not.
+The script was tested against a stand-in for `gh` seeded with a snapshot of the live repository: a full run, a repeated run, a failure injected at each of the 21 writes followed by a resumed run, thirteen violated preconditions, a login without issue access, shifted issue numbers, CRLF bodies and pagination. The stand-in and these tests are scratch files and are not in the repository. Against GitHub itself, the agent executed the dry run and the `--milestones-only` run; the maintainer executed the issue writes.
 
 ### 5.7 Checks after the update
 
@@ -447,7 +449,7 @@ The script was tested against a stand-in for `gh` seeded with a snapshot of the 
 5. #8, the remaining criteria and the live test.
 6. N4, then N3, the release.
 
-Each item is its own pull request. Because this sandbox cannot build, CI on the task branch is the only build-and-test loop, as it was for the earlier pull requests.
+Each item is its own pull request. CI on the task branch is the reference for build and tests, as it was for the earlier pull requests. The sandbox can also build and test offline once a crates snapshot for the current `Cargo.lock` exists ([development.md](../docs/engineering/development.md#building-without-cratesio-agent-sandboxes)); that result is development evidence and does not replace CI.
 
 ## Appendix: Option B, literal replacement
 

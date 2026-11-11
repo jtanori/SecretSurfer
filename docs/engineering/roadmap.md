@@ -13,19 +13,15 @@ number it was given, so its BF number (that number minus one) sits outside
 that run — BF-062 is #63, filed 2026-11-10.
 
 > **Backlog state**: milestones M1–M5 and M2.1 and labels `area:*`/`kind:*`
-> exist on GitHub; 52 issues were created 2026-11-08 (#2…#53) and BF-062
-> (#63) was added 2026-11-10. The Phase 2 re-scope adds five more (N1…N5
-> below) — 58 in total. The ordered, idempotent bootstrap remains at
-> [`scripts/create-backlog.py`](../../scripts/create-backlog.py); it holds the
-> original backlog. The re-scope is applied by
+> exist on GitHub; 52 issues were created 2026-11-08 (#2…#53), BF-062 (#63)
+> was added 2026-11-10 and the Phase 2 re-scope added five on 2026-11-11
+> (BF-070…BF-074, #71…#75) — 58 in total. The ordered, idempotent bootstrap
+> remains at [`scripts/create-backlog.py`](../../scripts/create-backlog.py);
+> it holds the original backlog. The re-scope was applied on 2026-11-11 with
 > [`scripts/phase2-backlog.py`](../../scripts/phase2-backlog.py): the
 > milestone changes, the five new issues, the rewritten bodies of #8, #13, #14
-> and #15, and the moves to M2.1 and M4.
-> **Pending**: the milestone changes are applied (2026-11-11). The issue
-> changes need a run of that script by a login that may write issues. Until
-> then `N1`…`N5` stand for the numbers of the five new issues, and on GitHub
-> #11, #12, #16 and #18–#23 still sit in milestone 2. The tables below show
-> the state after the run.
+> and #15, and the moves to M2.1 and M4. Read back from GitHub the same day:
+> every row below sits in the milestone of its section.
 > Note: GitHub issue #7 (BF-006) keeps its original title — this session's
 > token cannot edit issues; BF-006/#7's scope was superseded by ADR-0011
 > (see FR-DEV-2). An operator with `issues: write` may rename it to:
@@ -76,10 +72,10 @@ Legend — FRD trace IDs refer to [frd.md](frd.md). Order = creation order = BF 
 | BF-026 (#27) | Property-based tests (graph, evaluator, env round-trip) — **shipped** | kind:chore, area:schema | FR-VAL-6, FR-PRV-2 |
 | BF-027 (#28) | rustfmt.toml + documented formatting policy — **shipped** (ADR-0015) | kind:chore, area:ci | FR-DEV-1 |
 | BF-028 (#29) | cargo audit exceptions policy — **shipped** (ADR-0016) | kind:chore, area:ci | FR-DEV-3 |
-| BF-N1 (#N1) | Provider capabilities: `ProviderCapabilities` and `capabilities()` replace `values_readable()` | kind:feature, area:providers | FR-PRV-1, FR-PRV-9 |
-| BF-N2 (#N2) | Stage inheritance for providers: `effective_providers`, optional `providers` on child stages, `info` shows the parent | kind:feature, area:schema, area:engine | FR-SCH-6, FR-SCH-7 |
-| BF-N3 (#N3) | Release v0.2.0 "Environment Featured" | kind:chore, area:distribution | FR-DIST-6 |
-| BF-N4 (#N4) | `sodiumoxide` is unmaintained (RUSTSEC-2021-0137): record the exception, decide on a replacement | kind:chore, area:security, dependencies | FR-DEV-3 |
+| BF-070 (#71) | Provider capabilities: `ProviderCapabilities` and `capabilities()` replace `values_readable()` | kind:feature, area:providers | FR-PRV-1, FR-PRV-9 |
+| BF-071 (#72) | Stage inheritance for providers: `effective_providers`, optional `providers` on child stages, `info` shows the parent | kind:feature, area:schema, area:engine | FR-SCH-6, FR-SCH-7 |
+| BF-072 (#73) | Release v0.2.0 "Environment Featured" | kind:chore, area:distribution | FR-DIST-6 |
+| BF-073 (#74) | `sodiumoxide` is unmaintained (RUSTSEC-2021-0137): record the exception, decide on a replacement | kind:chore, area:security, dependencies | FR-DEV-3 |
 
 ### M2.1 — Phase 2.1: Cloud Providers & CLI follow-ups (v0.2.x)
 *Exit criteria: AWS Secrets Manager and Vault providers shipped and tested against the capability contract; the write policy is configurable per provider block and conflicting values between providers are reported; `diff` reports created/updated/unchanged keys; `doctor` diagnoses the environment.*
@@ -90,7 +86,7 @@ Legend — FRD trace IDs refer to [frd.md](frd.md). Order = creation order = BF 
 | BF-011 (#12) | HashiCorp Vault provider (token, AppRole, Kubernetes) | kind:feature, area:providers | FR-PRV-5, FR-PRV-1 |
 | BF-015 (#16) | Diff expansion: created/updated/unchanged | kind:feature, area:cli | FR-CLI-14 |
 | BF-017 (#18) | `secretweaver doctor` — environment diagnostics | kind:feature, area:cli | FR-CLI-13 |
-| BF-N5 (#N5) | Orchestration policies: configurable write policy and conflicting-value detection | kind:feature, area:providers | FR-PRV-7 |
+| BF-074 (#75) | Orchestration policies: configurable write policy and conflicting-value detection | kind:feature, area:providers | FR-PRV-7 |
 
 ### M3 — Phase 3: Security & Compliance (v0.3.0)
 *Exit criteria: `validate --strict` enforces the scanner with policy-configurable thresholds; rotation + audit log opt-in shipped; `secretweaver scan` documented; CI secret-scan job in place; pre-commit hook published.*
