@@ -157,6 +157,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- The GitHub Actions provider no longer forwards the PAT to a URL taken from a
+  response header. `list_scope_names` follows the API's `Link` pagination and
+  `next_page_link` returned the `rel="next"` target verbatim — peer-controlled
+  data, which `send_url` then attached the bearer token to with nothing
+  comparing it against the configured API base. An endpoint could answer a list
+  request with a link to a host it also controls and collect the token there.
+  `send_url` now refuses any URL whose origin (scheme, host and port, with
+  default ports folded in, so `:443` and no port agree) differs from
+  `api_base`'s, and fails closed with a validation error naming the refused URL
+  and stating that the token was not sent. The check sits at the one
+  `bearer_auth` call site rather than in the `Link` parser, so a caller added
+  later is covered without remembering to. It compares against the *configured*
+  base, not a hardcoded `api.github.com`, because `SW_GITHUB_API_URL`
+  legitimately points at GitHub Enterprise Server. Cross-origin redirects
+  needed no matching guard: `reqwest` already drops `Authorization` when a
+  redirect changes host.
 - Security response procedure (#38): `docs/engineering/security-response.md`
   holds the runbooks for a leaked secret value and for a vulnerability
   report, severity levels, the credential inventory, a pre-publication gate
