@@ -128,6 +128,32 @@ YAML
 printf 'version: "1"\nproject:\n\tname: "tabbed"\nstages:\n  local:\n    providers: [{type: env_file, path: ".env.local"}]\nsecrets:\n  KEY:\n    required:\n      - local\n' \
   > "$PARSER_CORPUS/edge_tabs_and_flow.yaml"
 
+# A key containing a line break, written as a double-quoted escape so the parsed
+# name is "a<LF>b". The product accepts that; what the seed asks is whether the
+# *harness* can re-render it. `assert_graph_invariants` feeds every parsed name
+# back through `schema_yaml`, so a scalar encoder that emits more than one line
+# yields a document that cannot be spliced into a mapping — panicking on a name
+# the parser had already accepted. Exercised by the blocking corpus replay, which
+# is the only step in CI that runs this path (`fuzz_seed.sh` writes its seeds
+# directly and never calls the helper, so the freshness gate cannot catch it).
+cat > "$PARSER_CORPUS/edge_multiline_key.yaml" <<'YAML'
+version: "1"
+project:
+  name: "multiline-key"
+stages:
+  local:
+    providers:
+      - type: env_file
+        path: ".env.local"
+secrets:
+  "a\nb":
+    description: "name contains a line break"
+    required: [local]
+  PLAIN:
+    required: [local]
+    depends_on: ["a\nb"]
+YAML
+
 # Not UTF-8: the target returns early for these, and the seed keeps that path
 # honest (it must never reach the YAML parser).
 printf '\xff\xfe\x80\x81\x00\x41' > "$PARSER_CORPUS/edge_invalid_utf8.bin"

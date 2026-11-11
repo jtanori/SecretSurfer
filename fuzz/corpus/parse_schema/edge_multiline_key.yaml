@@ -1,0 +1,15 @@
+version: "1"
+project:
+  name: "multiline-key"
+stages:
+  local:
+    providers:
+      - type: env_file
+        path: ".env.local"
+secrets:
+  "a\nb":
+    description: "name contains a line break"
+    required: [local]
+  PLAIN:
+    required: [local]
+    depends_on: ["a\nb"]

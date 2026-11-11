@@ -40,7 +40,10 @@ secrets:
 /// positive that, now the corpus replay is blocking, would fail CI on a
 /// checked-in seed with nothing to fix.
 ///
-/// Quoting only when required means ordinary names render exactly as before.
+/// Every key comes out quoted, so the document differs textually from the old
+/// bare form (`"S0":` rather than `S0:`) while parsing to the same name. The
+/// committed corpus is unaffected: `scripts/fuzz_seed.sh` writes its seeds
+/// directly and never calls this helper.
 pub fn schema_yaml(secrets: &[(String, Vec<String>)]) -> String {
     let mut yaml = String::from(SCHEMA_PREAMBLE);
     if secrets.is_empty() {
@@ -60,16 +63,25 @@ pub fn schema_yaml(secrets: &[(String, Vec<String>)]) -> String {
     yaml
 }
 
-/// Render `value` as a YAML scalar, quoted exactly when quoting is required.
+/// Render `value` as a YAML scalar that is safe to splice into a mapping.
 ///
-/// Delegated to the serializer rather than hand-rolled: the rules for when a
-/// plain scalar is legal are long, and getting them wrong here produces a
-/// harness bug wearing a product bug's clothes.
+/// Delegated to `serde_json`, not `serde_yaml`, and the choice is load-bearing.
+/// `serde_yaml::to_string` is a *document* serializer: it picks whatever style
+/// libyaml prefers, and for a value containing a line break that is a
+/// single-quoted scalar folded across several lines. Perfectly correct at the
+/// top level of a document — but this output is spliced after two spaces of
+/// indentation inside a mapping, where a continuation line changes the document's
+/// meaning or makes it unparseable. The result was that `assert_graph_invariants`
+/// panicked on a name the product had already accepted: the same false positive
+/// this helper was added to remove, now reachable through a different door, and
+/// one the blocking corpus replay would fail CI on with nothing to fix.
+///
+/// A JSON string literal is always exactly one line — the format requires every
+/// control character to be escaped — and is also a valid YAML double-quoted
+/// scalar, so it splices by construction rather than by inspection of what one
+/// serializer happened to emit for the inputs thought of in advance.
 fn yaml_scalar(value: &str) -> String {
-    serde_yaml::to_string(value)
-        .expect("a &str always serializes")
-        .trim_end()
-        .to_string()
+    serde_json::to_string(value).expect("a &str always serializes")
 }
 
 /// Everything that must hold for a schema that parsed.
