@@ -243,38 +243,43 @@ pub struct ConditionCase {
 }
 
 /// Covers all four supported forms (`==`, `!=`, `exists`, `not_exists`) with
-/// the referenced secret both present and absent.
+/// the referenced secret both present and absent, *and* with its value both
+/// matching and not matching the compared token — that last part has to be
+/// arranged, see the comment inside.
 pub fn condition_case() -> impl Strategy<Value = ConditionCase> {
-    (
-        secret_name(),
-        value_token(),
-        value_token(),
-        any::<bool>(),
-        0..4usize,
+    (secret_name(), value_token(), any::<bool>(), 0..4usize).prop_flat_map(
+        |(name, compared, is_present, form)| {
+            // The stored value is drawn *from* the compared one half the time
+            // rather than independently. Two independent draws from a
+            // 14-character alphabet at 1-6 characters collide roughly once in
+            // 7.5 million, so `==` never held and `!=` never failed: two of the
+            // four forms had their interesting branch silently untested, while
+            // the property still reported thousands of passing cases.
+            prop_oneof![Just(compared.clone()), value_token()].prop_map(move |stored| {
+                let mut secrets = HashMap::new();
+                if is_present {
+                    secrets.insert(name.clone(), stored.clone());
+                }
+                let (condition, holds) = match form {
+                    0 => (
+                        format!("{name} == {compared}"),
+                        is_present && stored == compared,
+                    ),
+                    1 => (
+                        format!("{name} != {compared}"),
+                        !is_present || stored != compared,
+                    ),
+                    2 => (format!("{name} exists"), is_present),
+                    _ => (format!("{name} not_exists"), !is_present),
+                };
+                ConditionCase {
+                    condition,
+                    secrets,
+                    holds,
+                }
+            })
+        },
     )
-        .prop_map(|(name, compared, stored, is_present, form)| {
-            let mut secrets = HashMap::new();
-            if is_present {
-                secrets.insert(name.clone(), stored.clone());
-            }
-            let (condition, holds) = match form {
-                0 => (
-                    format!("{name} == {compared}"),
-                    is_present && stored == compared,
-                ),
-                1 => (
-                    format!("{name} != {compared}"),
-                    !is_present || stored != compared,
-                ),
-                2 => (format!("{name} exists"), is_present),
-                _ => (format!("{name} not_exists"), !is_present),
-            };
-            ConditionCase {
-                condition,
-                secrets,
-                holds,
-            }
-        })
 }
 
 /// Conditions that are *not* one of the four supported forms. Only 2- and

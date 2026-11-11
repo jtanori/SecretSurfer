@@ -31,21 +31,45 @@ secrets:
 
 /// Render a schema document from `(secret name, depends_on)` pairs.
 ///
-/// Names are emitted unquoted, so callers must only pass YAML-safe scalars
-/// (`[A-Za-z][A-Za-z0-9_]*`): the point of this helper is to produce documents
-/// that parse, so the graph code underneath gets covered.
+/// Keys go through `yaml_scalar` rather than being emitted bare. On the
+/// `parse_schema` path the names come out of the fuzzed document, so anything
+/// the parser accepted can arrive here — including `*alias`, `&anchor`,
+/// `#comment` and `a: b`, which are only legal as quoted scalars. Emitting those
+/// bare made the *re-rendered* document unparseable, so `assert_graph_invariants`
+/// panicked on a bug in this helper instead of one in the product: a false
+/// positive that, now the corpus replay is blocking, would fail CI on a
+/// checked-in seed with nothing to fix.
+///
+/// Quoting only when required means ordinary names render exactly as before.
 pub fn schema_yaml(secrets: &[(String, Vec<String>)]) -> String {
     let mut yaml = String::from(SCHEMA_PREAMBLE);
     if secrets.is_empty() {
         yaml.push_str("  {}\n");
     }
     for (name, depends_on) in secrets {
-        yaml.push_str(&format!("  {name}:\n    required: [local]\n"));
+        yaml.push_str(&format!(
+            "  {}:\n    required: [local]\n",
+            yaml_scalar(name)
+        ));
         if !depends_on.is_empty() {
-            yaml.push_str(&format!("    depends_on: [{}]\n", depends_on.join(", ")));
+            // Dependencies are names too, and reach here from the same document.
+            let deps: Vec<String> = depends_on.iter().map(|dep| yaml_scalar(dep)).collect();
+            yaml.push_str(&format!("    depends_on: [{}]\n", deps.join(", ")));
         }
     }
     yaml
+}
+
+/// Render `value` as a YAML scalar, quoted exactly when quoting is required.
+///
+/// Delegated to the serializer rather than hand-rolled: the rules for when a
+/// plain scalar is legal are long, and getting them wrong here produces a
+/// harness bug wearing a product bug's clothes.
+fn yaml_scalar(value: &str) -> String {
+    serde_yaml::to_string(value)
+        .expect("a &str always serializes")
+        .trim_end()
+        .to_string()
 }
 
 /// Everything that must hold for a schema that parsed.

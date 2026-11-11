@@ -156,9 +156,21 @@ proptest! {
     /// A `required_when` condition gates exactly the secrets it selects:
     /// `ConditionalMissing` appears iff the condition holds and the secret is
     /// absent.
+    ///
+    /// The flag is not `any::<Option<String>>()`. That draw yields `Some("on")`
+    /// essentially never, so `condition_holds` below was always false and the
+    /// branch asserting one `ConditionalMissing` never ran — the property looked
+    /// like it covered both halves of the "iff" and only ever tested one. Two of
+    /// the three cases are pinned deliberately so the holds-branch is reached
+    /// about a third of the time; the third keeps arbitrary values, which must
+    /// all leave the condition false.
     #[test]
     fn conditional_requirements_follow_the_condition(
-        flag in any::<Option<String>>(),
+        flag in prop_oneof![
+            Just(None::<Option<String>>),
+            Just(Some("on".to_string())),
+            any::<String>().prop_map(Some)
+        ],
         gated_present in any::<bool>()
     ) {
         let schema = parse_schema(CONDITIONAL_SCHEMA).expect("the static schema must parse");
