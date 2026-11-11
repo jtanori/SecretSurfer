@@ -165,6 +165,9 @@ def sha256_file(name: str) -> str:
 
 def snapshot_module():
     """scripts/crates-snapshot.py: the lockfile parser and the branch naming."""
+    # No bytecode cache: it would be written to scripts/__pycache__/ in the checkout,
+    # and `ci` would then report the commit as having an uncommitted change.
+    sys.dont_write_bytecode = True
     spec = importlib.util.spec_from_file_location("crates_snapshot", os.path.join(ROOT, "scripts", "crates-snapshot.py"))
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
