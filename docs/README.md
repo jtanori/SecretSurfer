@@ -26,7 +26,7 @@ tutorial (learning) · how-to (tasks) · reference (lookup) · explanation (unde
 | [engineering/trd.md](engineering/trd.md) | Technical design (TRD): architecture, contracts, policies, known limits |
 | [engineering/development.md](engineering/development.md) | Environment setup, build, test, dev workflow, release procedure |
 | [engineering/review-and-promotion.md](engineering/review-and-promotion.md) | Author and agent review gates, merge and post-merge verification |
-| [engineering/testing.md](engineering/testing.md) | Test pyramid, layout, conformance suite, "what we don't test" |
+| [engineering/testing.md](engineering/testing.md) | Test pyramid, layout, conformance suite, property tests, fuzzing, "what we don't test" |
 | [engineering/distribution.md](engineering/distribution.md) | Packaging, installers, release checklist |
 | [engineering/security.md](engineering/security.md) | Threat model, `.env` handling, rotation/policies (Phase 3) |
 | [engineering/security-response.md](engineering/security-response.md) | Incident response: leaked-secret and vulnerability-report runbooks, credential inventory, pre-publication gate, exercise log |

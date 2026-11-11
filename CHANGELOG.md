@@ -65,6 +65,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   owner, rationale, added/expires, tracking), the machine-readable
   `.cargo/audit.toml`, and `scripts/check_audit_exceptions.py`, which fails on
   malformed or expired records and on drift between the two files.
+- Property-based tests (`tests/property`, proptest — #27): the dependency
+  graph, the requirement evaluator and the `.env` provider are now checked
+  against independent oracles. A cyclic graph is never reported as acyclic (or
+  vice versa), a topological order respects every edge and is a fixpoint,
+  `read(write(x)) == x` for generated keys and values, dependency skips stay
+  warnings (FR-VAL-6), and unsupported condition shapes fail safe. Failures
+  shrink automatically and replay from committed `proptest-regressions/` files.
+- Schema fuzzing (`fuzz/`, cargo-fuzz — #53): `parse_schema` drives arbitrary
+  bytes through the parser and asserts a serialize → parse fixpoint;
+  `graph_model` drives an `arbitrary`-derived graph model through the
+  dependency-graph invariants. The seed corpus is committed and fixture-derived
+  (`scripts/fuzz_seed.sh`), and CI fails if it drifts from `tests/fixtures`.
+- `scripts/fuzz.sh` (runs against a scratch copy of the corpus, so the
+  committed seeds stay clean) and `.github/workflows/fuzz.yml`: weekly short
+  run, dispatchable long run, and a smoke run when `fuzz/**` or `src/schema/**`
+  change. The deterministic half is blocking — the targets compile, the
+  requested target exists, the corpus matches the fixtures, and every committed
+  seed replays without crashing a target (`scripts/fuzz.sh --replay-corpus`);
+  the timed exploratory run is advisory, with annotations, a job summary and
+  uploaded crash artifacts. Splitting them is what stops a broken seed from
+  hiding behind `continue-on-error`.
+- Docs: `docs/engineering/testing.md` gained "Property-Based Testing" and
+  "Fuzzing" sections; `CONTRIBUTING.md`, `docs/engineering/development.md`,
+  `docs/README.md` and `fuzz/README.md` point at them.
 
 ### Changed
 
@@ -83,6 +107,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   single live informational advisory (RUSTSEC-2024-0449, `unsafe-libyaml`
   unmaintained via `serde_yaml`) is acknowledged, not suppressed: no advisory
   is ignored today.
+- CI: the `lockfile` job now re-resolves a `Cargo.lock` that no longer
+  satisfies `Cargo.toml` (a minimal update via `cargo fetch`, keeping
+  every already-locked version) and commits the result — otherwise the
+  `--locked` jobs (MSRV, release) fail on any dependency change until
+  somebody with a working toolchain re-commits the lock by hand.
+- `proptest` is pinned to `~1.12` deliberately: it is the first release built
+  on the rand 0.10 line this crate uses, so it adds no second rand tree to the
+  dev-dependency graph. proptest <= 1.11 is built on rand 0.8/0.9 and would.
+  Moving off `~1.12` means moving `rand` with it — review both together.
 
 ### Fixed
 
@@ -101,6 +134,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Docs: Scenario D GitHub Actions example corrected (`environment` lives on
   the stage provider, not in `provider_options`); stale `.env` limitations
   updated (TRD §6, providers.md, cli-reference.md, faq.md).
+- `DependencyGraph::topological_sort` no longer depends on `HashMap`/`HashSet`
+  iteration order, which Rust randomizes: among the secrets whose dependencies
+  are satisfied, the earliest declared one is emitted first. The order is now
+  reproducible across runs (found by the property tests above).
+- `parse_schema` is idempotent again: a schema that parsed could fail to parse
+  once re-serialized. An absent `generate` (or `pattern`, `example`,
+  `min_length`, `max_length`, `charset`, `inherits_from`, `scope`, `key_name`)
+  deserialized to `None` and serde wrote it back as an explicit `null`, which
+  the unknown-key walker then rejected — `secrets.API_KEY.generate: expected a
+  mapping`. Every schema without a `generate` block was affected, including the
+  template `secretweaver init` writes. `Option<T>` fields now carry
+  `skip_serializing_if`, and the walker treats an explicit null as absent
+  everywhere rather than only for `provider_options.scope`/`key_name` — which
+  also means hand-written `generate:`, `required_when:` or `default:` (all
+  equivalent to `None` for serde) are no longer rejected. Found by the
+  `parse_schema` fuzz target replaying its own committed seed corpus.
 - Review follow-ups on the GitHub Actions provider: environment-secret
   endpoints corrected (no `/actions` segment); secret listings paginate via
   `Link` headers; authentication docs/hints no longer reference the
@@ -108,6 +157,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- The GitHub Actions provider no longer forwards the PAT to a URL taken from a
+  response header (#70). `list_scope_names` follows the API's `Link` pagination and
+  `next_page_link` returned the `rel="next"` target verbatim — peer-controlled
+  data, which `send_url` then attached the bearer token to with nothing
+  comparing it against the configured API base. An endpoint could answer a list
+  request with a link to a host it also controls and collect the token there.
+  `send_url` now refuses any URL whose origin (scheme, host and port, with
+  default ports folded in, so `:443` and no port agree) differs from
+  `api_base`'s, and fails closed with a validation error naming the refused URL
+  and stating that the token was not sent. The check sits at the one
+  `bearer_auth` call site rather than in the `Link` parser, so a caller added
+  later is covered without remembering to. It compares against the *configured*
+  base, not a hardcoded `api.github.com`, because `SW_GITHUB_API_URL`
+  legitimately points at GitHub Enterprise Server. Cross-origin redirects
+  needed no matching guard: `reqwest` already drops `Authorization` when a
+  redirect changes host or port. The guard is origin-scoped, not
+  path-scoped: a `Link` URL on the same host and port but a different path
+  still receives the token, so a base on a host that serves more than the API
+  is not fully isolated.
 - Security response procedure (#38): `docs/engineering/security-response.md`
   holds the runbooks for a leaked secret value and for a vulnerability
   report, severity levels, the credential inventory, a pre-publication gate

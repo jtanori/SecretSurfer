@@ -65,3 +65,9 @@ tempfile = "3"
 assert_cmd = "2"
 predicates = "3"
 wiremock = "0.6"
+# Property-based tests (issue #27). Pinned to the proptest that sits on the same
+# rand line as the dependency above: 1.12 requires rand ^0.10 and MSRV 1.88,
+# which is under this repo's 1.89 floor. Older proptest (<= 1.11) is built on
+# rand 0.8/0.9 and would pull a second rand tree into the dev-dependency graph,
+# so moving off ~1.12 means moving rand with it — review both together.
+proptest = "~1.12"

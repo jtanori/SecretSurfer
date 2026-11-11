@@ -282,8 +282,11 @@ jobs:
           save-if: "false"
       - run: RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
 
-  # Auto-commits the generated Cargo.lock on arena/* branches (job-scoped
+  # Keeps Cargo.lock in step with Cargo.toml on arena/* branches (job-scoped
   # as this is the one job allowed to write).
+  #
+  # Refresh an absent or stale lockfile with cargo fetch, retaining existing
+  # pins where they still satisfy Cargo.toml.
   lockfile:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/arena/')
     runs-on: ubuntu-latest

@@ -1,0 +1,20 @@
+version: "1"
+project:
+  name: "conditional-test"
+stages:
+  local:
+    providers:
+      - type: env_file
+        path: ".env.local"
+  staging:
+    providers:
+      - type: env_file
+        path: ".env.staging"
+secrets:
+  FEATURE_FLAG:
+    required: [local, staging]
+    format: boolean
+  CONDITIONAL_KEY:
+    required_when:
+      - condition: "FEATURE_FLAG == true"
+        stages: [staging]

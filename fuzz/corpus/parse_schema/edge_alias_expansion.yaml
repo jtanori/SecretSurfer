@@ -1,0 +1,13 @@
+version: "1"
+project:
+  name: "expansion"
+stages:
+  local:
+    providers:
+      - type: env_file
+        path: ".env.local"
+secrets:
+  A: &a ["x", "x", "x", "x", "x", "x", "x", "x"]
+  B: &b [*a, *a, *a, *a, *a, *a, *a, *a]
+  C: &c [*b, *b, *b, *b, *b, *b, *b, *b]
+  D: [*c, *c, *c, *c, *c, *c, *c, *c]

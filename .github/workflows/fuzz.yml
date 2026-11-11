@@ -1,0 +1,284 @@
+name: Fuzz
+
+# Schema fuzzing (issue #53), split into a blocking half and an advisory half.
+#
+# **Blocking** — everything that is deterministic, because a failure there is a
+# regression rather than a discovery: the targets compile, the requested target
+# exists, the committed corpus still matches the fixtures, and every committed
+# seed replays without crashing a target. These steps fail the job. Note that
+# the job is not a *required status check*, and neither is anything else yet:
+# server-side enforcement is deferred until before the first production release
+# (ADR-0011, #7), so today "CI and the soft safeguards do not prevent a merge"
+# (CONTRIBUTING.md). `scripts/branch-protection.json` — the payload to apply
+# when that gate is switched on — lists `build-and-test` and `audit`, not this
+# job.
+#
+# **Advisory** — the timed exploratory run. A crash it finds is a *finding* to
+# triage, so it is annotated, summarized and uploaded as an artifact without
+# blocking. That step tells a finding apart from a broken harness by whether
+# libFuzzer wrote an artifact: a real crash, timeout or OOM always lands in
+# `fuzz/artifacts/<target>/`, so a non-zero exit with nothing there means the
+# harness itself failed and is reported as an error.
+#
+# The split matters. Before it existed, a checked-in seed that crashed
+# `parse_schema` on every run was absorbed by the advisory step's
+# `continue-on-error` and the job reported success — a green run that had never
+# completed a corpus replay.
+
+on:
+  # Weekly short run.
+  schedule:
+    - cron: "17 6 * * 1" # Mondays 06:17 UTC
+
+  # Longer run on demand: pick a target and a budget.
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: "Seconds per fuzz target"
+        required: false
+        default: "600"
+      target:
+        description: "Fuzz target (empty = every target in fuzz/fuzz_targets)"
+        required: false
+        default: ""
+
+  # Smoke-budget runs on the paths that can break the targets, so they cannot
+  # rot between weekly runs. (GitHub Actions has no YAML anchors, so this list
+  # is repeated for pull_request below.)
+  push:
+    branches: [main, arena/**]
+    paths:
+      - "fuzz/**"
+      - "src/schema/**"
+      - "scripts/fuzz.sh"
+      - "scripts/fuzz_seed.sh"
+      - ".github/workflows/fuzz.yml"
+  pull_request:
+    paths:
+      - "fuzz/**"
+      - "src/schema/**"
+      - "scripts/fuzz.sh"
+      - "scripts/fuzz_seed.sh"
+      - ".github/workflows/fuzz.yml"
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  fuzz:
+    name: cargo-fuzz (advisory)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # cargo-fuzz needs a nightly rustc (libFuzzer is sanitizer-based) and
+      # detects it from the *active* toolchain, hence `+nightly` everywhere.
+      - name: Install nightly toolchain
+        uses: dtolnay/rust-toolchain@nightly
+
+      # $CARGO_HOME (registry, git checkouts, and the installed `cargo-fuzz`
+      # binary) goes through rust-cache like every other cargo job in ci.yml —
+      # see the "Cargo caching" section of docs/engineering/development.md.
+      # `shared-key: fuzz` keeps it out of the `debug`/`clippy`/`release`
+      # families, whose artifacts are built by a different toolchain (this job
+      # is nightly) for a different workspace.
+      - name: Restore cargo cache (registry + cargo-fuzz binary)
+        id: cargo-cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: fuzz
+          cache-targets: "false"
+
+      # The fuzz *workspace* has its own target directory, which rust-cache
+      # cannot see: `fuzz/` declares `[workspace] members = ["."]`, so
+      # `fuzz/target` is not the root `target/` that rust-cache caches.
+      # Building two nightly sanitizer-instrumented targets from scratch is
+      # the slowest part of this job, so it gets a cache of its own.
+      - name: Cache the fuzz workspace target directory
+        uses: actions/cache@v6
+        with:
+          path: fuzz/target
+          key: ${{ runner.os }}-fuzz-target-${{ hashFiles('fuzz/Cargo.toml', 'fuzz/fuzz_targets/**', 'fuzz/common/**', 'src/**') }}
+          restore-keys: ${{ runner.os }}-fuzz-target-
+
+      - name: Install cargo-fuzz
+        run: |
+          set -eu
+          if command -v cargo-fuzz >/dev/null 2>&1; then
+            echo "cargo-fuzz $(cargo fuzz --version 2>&1 | head -1) restored from cache"
+            exit 0
+          fi
+          cargo install cargo-fuzz --locked --quiet
+
+      # The committed corpus is fixture-derived, so it must not drift from
+      # tests/fixtures or from the edge cases the seeding script writes.
+      # `git status --porcelain` rather than `git diff --quiet`: the latter
+      # says nothing about untracked files, and a newly added fixture would
+      # otherwise produce a seed that no diff can see.
+      - name: Verify the seed corpus is up to date
+        run: |
+          bash scripts/fuzz_seed.sh
+          stale="$(git status --porcelain -- fuzz/corpus)"
+          if [ -n "$stale" ]; then
+            echo "$stale"
+            echo
+            echo "Checksums and sizes of what the script just wrote:"
+            find fuzz/corpus -type f | LC_ALL=C sort \
+              | xargs sha256sum
+            echo
+            echo "Generator/tool versions (the corpus must not depend on these):"
+            bash --version | head -1
+            awk -W version 2>&1 | head -1 || awk --version 2>&1 | head -1 || true
+            locale
+            echo "::error title=fuzz-corpus::fuzz/corpus is stale - run scripts/fuzz_seed.sh and commit the result"
+            exit 1
+          fi
+
+      - name: Build fuzz targets
+        run: cargo +nightly fuzz build
+
+      # Validated here rather than inside the advisory step, so a typo in the
+      # dispatch input fails the job instead of being quietly tolerated.
+      - name: Check the requested target exists
+        env:
+          FUZZ_TARGET: ${{ github.event.inputs.target }}
+        run: |
+          if [ -z "$FUZZ_TARGET" ]; then
+            echo "No target requested; fuzzing every target in fuzz/fuzz_targets"
+            ls -1 fuzz/fuzz_targets
+          elif [ ! -f "fuzz/fuzz_targets/${FUZZ_TARGET}.rs" ]; then
+            echo "::error title=fuzz-target::no such fuzz target: ${FUZZ_TARGET}"
+            ls -1 fuzz/fuzz_targets
+            exit 1
+          fi
+
+      # Blocking, and deliberately separate from the exploratory run below.
+      #
+      # Every committed seed is executed exactly once with no mutation, so the
+      # outcome is deterministic: if this fails, the *checked-in* corpus crashes
+      # a target, which is a regression in the same class as "the target does
+      # not build" — not a fuzzing finding to triage later. Gating it here is
+      # what stops a broken seed from hiding behind the advisory step's
+      # `continue-on-error`, which is exactly how `fixture_minimal.yaml` came to
+      # crash `parse_schema` on a job that reported success.
+      - name: Replay the committed corpus (blocking)
+        env:
+          FUZZ_TARGET: ${{ github.event.inputs.target }}
+        run: |
+          set +e
+          if [ -n "$FUZZ_TARGET" ]; then
+            bash scripts/fuzz.sh --replay-corpus "$FUZZ_TARGET" 2>&1 | tee /tmp/replay.log
+          else
+            bash scripts/fuzz.sh --replay-corpus 2>&1 | tee /tmp/replay.log
+          fi
+          CODE=${PIPESTATUS[0]}
+          if [ "$CODE" -ne 0 ]; then
+            bash scripts/ci_annotate.sh /tmp/replay.log fuzz-corpus-replay error
+            echo "::error title=fuzz-corpus-replay::a committed seed crashes a fuzz target (exit ${CODE}) - deterministic, so this is a regression, not a finding"
+          fi
+          exit "$CODE"
+
+      - name: Run fuzz targets
+        id: run
+        continue-on-error: true
+        env:
+          FUZZ_TARGET: ${{ github.event.inputs.target }}
+          DISPATCH_SECONDS: ${{ github.event.inputs.seconds }}
+        run: |
+          set +e
+          case "${{ github.event_name }}" in
+            workflow_dispatch) BUDGET="${DISPATCH_SECONDS:-600}" ;;
+            schedule)          BUDGET=300 ;;
+            *)                 BUDGET=60 ;; # push / pull_request smoke run
+          esac
+          # The budget goes in through FUZZ_SECONDS, not as `$2`: fuzz.sh takes
+          # the target as `$1` and the seconds as `$2`, and there is no way to
+          # pass `$2` while leaving `$1` unset. Passing "$BUDGET" alone made the
+          # script read it as a target name and abort with "no such fuzz target:
+          # 60" - which the advisory step then reported as a passing job.
+          export FUZZ_SECONDS="$BUDGET"
+          echo "Budget: ${FUZZ_SECONDS}s per target (${FUZZ_TARGET:-all targets})"
+          if [ -n "$FUZZ_TARGET" ]; then
+            bash scripts/fuzz.sh "$FUZZ_TARGET" 2>&1 | tee /tmp/fuzz.log
+          else
+            bash scripts/fuzz.sh 2>&1 | tee /tmp/fuzz.log
+          fi
+          CODE=${PIPESTATUS[0]}
+          if [ "$CODE" -ne 0 ]; then
+            bash scripts/ci_annotate.sh /tmp/fuzz.log cargo-fuzz error
+            # A real libFuzzer finding (crash, timeout, OOM) always writes to
+            # fuzz/artifacts/<target>/ - cargo-fuzz sets -artifact_prefix for
+            # us. A non-zero exit with *no* artifact means the harness itself
+            # broke: a wrong target name, a missing nightly, a build failure.
+            # That must not be waved through as "advisory", or a job that never
+            # fuzzed anything at all looks exactly like a clean run - which is
+            # what happened when the budget was passed as fuzz.sh's `$1`.
+            if [ -z "$(find fuzz/artifacts -type f 2>/dev/null)" ]; then
+              echo "::error title=fuzz-harness::fuzz.sh exited ${CODE} without producing an artifact - the harness failed, this is not a fuzzing finding"
+              exit 1
+            fi
+            echo "::warning title=fuzz-finding::fuzz.sh exited ${CODE}; crash artifacts uploaded for triage"
+          fi
+          exit "$CODE"
+
+      - name: Upload crash artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-artifacts
+          path: fuzz/artifacts
+          if-no-files-found: ignore
+
+      - name: Job summary
+        if: always()
+        run: |
+          {
+            echo "## cargo-fuzz (advisory)"
+            echo
+            echo "- run: **${{ steps.run.outcome }}** (${{ github.event_name }})"
+            echo "- targets: $(ls fuzz/fuzz_targets | tr '\n' ' ')"
+            echo
+            echo "### Crash artifacts"
+            if [ -d fuzz/artifacts ] && [ -n "$(find fuzz/artifacts -type f 2>/dev/null)" ]; then
+              find fuzz/artifacts -type f | sed 's/^/- `/' | sed 's/$/`/'
+              echo
+              echo "Reproduce with: cargo +nightly fuzz run TARGET ARTIFACT"
+            else
+              echo "none"
+            fi
+            echo
+            echo "### Cargo cache"
+            echo
+            echo "| signal | value |"
+            echo "| --- | --- |"
+            echo "| exact rust-cache hit (\`shared-key: fuzz\`) | \`${{ steps.cargo-cache.outputs.cache-hit }}\` |"
+            echo "| nightly | $(rustc +nightly --version 2>/dev/null || echo unknown) |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # `continue-on-error` on the exploratory step is deliberate for a *fuzzing
+      # finding*: that needs triage, not a red build, which is why this job is
+      # named advisory. The same flag also swallows a *harness* failure though —
+      # fuzz.sh exiting non-zero with no artifact, meaning nothing was fuzzed at
+      # all. The step above already reports that as an error and exits 1, and its
+      # comment says it must not be waved through as advisory; at job level it
+      # was, because a job's conclusion reads the step's post-`continue-on-error`
+      # conclusion, not its outcome. Re-assert it here, in a step that is not
+      # advisory, so a broken harness reddens the build. A real finding has
+      # artifacts and stays advisory exactly as before.
+      #
+      # Placed last so the job summary above is always written first.
+      - name: Fail on a harness error (not a fuzzing finding)
+        if: always()
+        env:
+          OUTCOME: ${{ steps.run.outcome }}
+        run: |
+          echo "exploratory run outcome: ${OUTCOME}"
+          if [ "$OUTCOME" != "failure" ]; then
+            exit 0
+          fi
+          if [ -n "$(find fuzz/artifacts -type f 2>/dev/null)" ]; then
+            echo "a fuzzing finding with artifacts uploaded - advisory by design"
+            exit 0
+          fi
+          echo "::error title=fuzz-harness::the exploratory run failed without producing an artifact - the harness broke, this is not a fuzzing finding"
+          exit 1

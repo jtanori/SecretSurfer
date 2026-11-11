@@ -1,0 +1,19 @@
+version: "1"
+project:
+  name: "dep-test"
+stages:
+  local:
+    providers:
+      - type: env_file
+        path: ".env.local"
+secrets:
+  PARENT_A:
+    required: [local]
+  PARENT_B:
+    required: [local]
+  CHILD:
+    required: [local]
+    depends_on: [PARENT_A, PARENT_B]
+  GRANDCHILD:
+    required: [local]
+    depends_on: [CHILD]

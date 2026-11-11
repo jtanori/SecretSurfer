@@ -1,0 +1,11 @@
+version: "1"
+project:
+  name: "bad"
+stages:
+  local:
+    providers:
+      - type: env_file
+        path: ".env"
+secrets:
+  KEY:
+    required: [nonexistent]

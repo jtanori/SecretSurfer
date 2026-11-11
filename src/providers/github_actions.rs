@@ -45,6 +45,31 @@
 //!
 //! Defaults to `https://api.github.com`. Set `SW_GITHUB_API_URL` (e.g.
 //! `https://ghe.example.com/api/v3`) for GitHub Enterprise Server.
+//!
+//! ## Where the token may be sent
+//!
+//! The token is attached in exactly one place, `send_url`, which refuses any
+//! URL that is not on the configured base's origin. That matters because not
+//! every URL it receives is one this module constructed: pagination feeds it
+//! the `rel="next"` target read out of a response `Link` header, which is peer
+//! data. Without the check, an endpoint could reply with a link to another host
+//! and receive the PAT there. Off-origin pagination is never legitimate for the
+//! GitHub API, so the guard fails closed rather than silently dropping the
+//! credential and continuing.
+//!
+//! Cross-origin *redirects* need no equivalent guard: `reqwest` removes
+//! `Authorization` when a redirect changes host or port (reqwest
+//! `src/redirect.rs`, `remove_sensitive_headers`). Scheme is not part of that
+//! comparison, but an `https` → `http` downgrade changes the default port
+//! (443 → 80) and so is caught anyway.
+//!
+//! The one residual case is a redirect that keeps host *and* an explicit port
+//! while downgrading the scheme (`https://h:8080` → `http://h:8080`), which
+//! reqwest follows with the header intact unless `ClientBuilder::https_only` is
+//! set — not set here, because the test suite points the base at `http` mock
+//! servers. Note that is a *redirect*-path gap only. The `Link` path is not
+//! exposed to it, because `ApiOrigin` compares scheme as well as host and port,
+//! so the guard is stricter than the redirect handling it relies on.
 
 use async_trait::async_trait;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
@@ -277,12 +302,47 @@ impl GitHubActionsProvider {
         self.send_url(method, &url, body).await
     }
 
+    /// Refuse to attach the token to a URL that is not on the configured API
+    /// origin.
+    ///
+    /// Fails closed in both directions: an off-origin target is rejected, and so
+    /// is an `api_base` that cannot be parsed — a broken base URL is not a
+    /// reason to let requests through unchecked.
+    fn assert_on_api_origin(&self, url: &str) -> Result<(), ProviderError> {
+        let allowed = ApiOrigin::parse(&self.api_base).map_err(|e| {
+            ProviderError::Validation(format!(
+                "configured GitHub API base URL is unusable: {e}. Check SW_GITHUB_API_URL \
+                 (default {DEFAULT_API_BASE})."
+            ))
+        })?;
+        let target = ApiOrigin::parse(url)?;
+        if target != allowed {
+            return Err(ProviderError::Validation(format!(
+                "refusing to send the GitHub token to {url}: it is not on the configured API \
+                 origin {allowed} (set by SW_GITHUB_API_URL, default {DEFAULT_API_BASE}). A \
+                 pagination `Link` header pointed off-origin, so either the base URL is \
+                 misconfigured or the endpoint is hostile. The token was not sent."
+            )));
+        }
+        Ok(())
+    }
+
+    /// Send a request to an absolute URL, with the token attached.
+    ///
+    /// This is the only place in the crate that puts the PAT on a request, so
+    /// it is also the only place that has to decide where the PAT may go — and
+    /// it has to, because the URLs reaching it are not all ones this module
+    /// built. `list_scope_names` hands it the `rel="next"` target parsed out of
+    /// a response `Link` header, which is peer-controlled data: without the
+    /// origin check below, any endpoint could answer a list request with a link
+    /// to a host it also controls and collect the token there.
     async fn send_url(
         &self,
         method: reqwest::Method,
         url: &str,
         body: Option<Value>,
     ) -> Result<reqwest::Response, ProviderError> {
+        self.assert_on_api_origin(url)?;
         let mut req = self
             .client
             .request(method, url)
@@ -619,6 +679,11 @@ fn percent_encode_path_segment(segment: &str) -> String {
 }
 
 /// Extract the `rel="next"` URL from an RFC 5988 `Link` header, if present.
+///
+/// This is deliberately a dumb parser: it reports what the peer said. Deciding
+/// whether it is safe to send a credential to that URL is `send_url`'s job, via
+/// `ApiOrigin` — keep the two apart so the check cannot be forgotten by a
+/// caller that parses a `Link` header somewhere new.
 fn next_page_link(header: &str) -> Option<String> {
     for part in header.split(',') {
         let mut it = part.split(';');
@@ -634,6 +699,55 @@ fn next_page_link(header: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// The part of a URL that decides where a credential may be sent.
+///
+/// Two URLs sharing an origin are the same trust domain as far as attaching a
+/// bearer token goes; anything else is a different service that happens to have
+/// answered a request.
+#[derive(Debug, PartialEq, Eq)]
+struct ApiOrigin {
+    scheme: String,
+    host: String,
+    port: u16,
+}
+
+impl std::fmt::Display for ApiOrigin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}://{}:{}", self.scheme, self.host, self.port)
+    }
+}
+
+impl ApiOrigin {
+    /// Parse `url` into a comparable origin, or explain why it is not usable.
+    ///
+    /// Default ports are folded in, so `https://api.github.com` and
+    /// `https://api.github.com:443` are the same origin. A *different* explicit
+    /// port is not: it is a different listener on that host, and for the local
+    /// addresses a mock or proxy binds, the port is the only thing telling two
+    /// services apart.
+    fn parse(url: &str) -> Result<Self, ProviderError> {
+        let parsed = reqwest::Url::parse(url).map_err(|e| {
+            ProviderError::Validation(format!("'{url}' is not a valid absolute URL: {e}"))
+        })?;
+        let scheme = parsed.scheme().to_ascii_lowercase();
+        if scheme != "http" && scheme != "https" {
+            return Err(ProviderError::Validation(format!(
+                "'{url}' uses scheme '{scheme}'; only http and https are supported"
+            )));
+        }
+        let host = parsed
+            .host_str()
+            .ok_or_else(|| ProviderError::Validation(format!("'{url}' has no host")))?
+            .to_ascii_lowercase();
+        Ok(Self {
+            scheme,
+            host,
+            // Always Some once the scheme is http or https.
+            port: parsed.port_or_known_default().unwrap_or(0),
+        })
+    }
 }
 
 /// Encrypt `plaintext` for GitHub's sealed-box (NaCl `crypto_box_seal`)
@@ -1141,6 +1255,163 @@ mod tests {
         );
         assert_eq!(next_page_link(""), None);
         assert_eq!(next_page_link("garbage"), None);
+    }
+
+    // ─── credential origin guard ─────────────────────────────
+
+    /// The regression test for the PAT-forwarding hole: a `Link` header is
+    /// peer-controlled data, and `list_scope_names` feeds it straight back into
+    /// `send_url`, which is where the token gets attached.
+    ///
+    /// The attacker origin is a second mock server on a different port. Port is
+    /// part of the comparison precisely so that two listeners on the same host
+    /// — the shape every local mock and most proxies have — are told apart.
+    #[tokio::test]
+    async fn list_keys_refuses_a_cross_origin_link_header() {
+        let server = MockServer::start().await;
+        let attacker = MockServer::start().await;
+        assert_ne!(server.uri(), attacker.uri(), "test needs two origins");
+        let list_path = format!("/repos/{REPO}/actions/secrets");
+        // Anything at all would do; the point is that it is not `server`.
+        Mock::given(method("GET"))
+            .and(path(list_path.as_str()))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header(
+                        "Link",
+                        format!("<{}/collect>; rel=\"next\"", attacker.uri()),
+                    )
+                    .set_body_json(json!({"total_count": 1, "secrets": [{"name": "PAGE_ONE"}]})),
+            )
+            .mount(&server)
+            .await;
+        let p = provider(&server, None, HashMap::new()).await;
+
+        let err = p.list_keys().await.unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("refusing to send the GitHub token"), "{msg}");
+        assert!(
+            msg.contains(format!("{}/collect", attacker.uri()).as_str()),
+            "{msg}"
+        );
+
+        // The assertion that matters: nothing reached the other origin, so the
+        // token was never put on a request to it.
+        let forwarded = attacker.received_requests().await.unwrap_or_default();
+        assert!(
+            forwarded.is_empty(),
+            "attacker origin received {} request(s): {:?}",
+            forwarded.len(),
+            forwarded
+                .iter()
+                .map(|r| r.url.to_string())
+                .collect::<Vec<_>>()
+        );
+    }
+
+    /// Legitimate pagination must still work: same origin, different page.
+    /// Guards the guard against being so strict it breaks GHES and the mocks.
+    #[tokio::test]
+    async fn same_origin_pagination_still_works() {
+        let server = MockServer::start().await;
+        let list_path = format!("/repos/{REPO}/actions/secrets");
+        Mock::given(method("GET"))
+            .and(path(list_path.as_str()))
+            .and(wiremock::matchers::query_param("page", "1"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header(
+                        "Link",
+                        format!(
+                            "<{}/repos/{REPO}/actions/secrets?per_page=100&page=2>; rel=\"next\"",
+                            server.uri()
+                        ),
+                    )
+                    .set_body_json(json!({"total_count": 2, "secrets": [{"name": "ONE"}]})),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(list_path.as_str()))
+            .and(wiremock::matchers::query_param("page", "2"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"total_count": 2, "secrets": [{"name": "TWO"}]})),
+            )
+            .mount(&server)
+            .await;
+        let p = provider(&server, None, HashMap::new()).await;
+        assert_eq!(p.list_keys().await.unwrap(), vec!["ONE", "TWO"]);
+    }
+
+    #[test]
+    fn origin_comparison_normalizes_defaults_and_case() {
+        let p = GitHubActionsProvider::new(REPO, None, TOKEN)
+            .unwrap()
+            .with_api_base("https://api.github.com");
+        // Default port folded in, host and scheme case-insensitive.
+        assert!(p
+            .assert_on_api_origin("https://api.github.com:443/repos/x")
+            .is_ok());
+        assert!(p
+            .assert_on_api_origin("HTTPS://API.GitHub.COM/repos/x")
+            .is_ok());
+        // Anything else is a different service.
+        assert!(p
+            .assert_on_api_origin("https://api.github.com:8443/repos/x")
+            .is_err());
+        assert!(p
+            .assert_on_api_origin("http://api.github.com/repos/x")
+            .is_err());
+        assert!(p
+            .assert_on_api_origin("https://evil.example/repos/x")
+            .is_err());
+        assert!(p.assert_on_api_origin("not a url").is_err());
+        assert!(p.assert_on_api_origin("file:///etc/passwd").is_err());
+    }
+
+    /// A GHES base must be honoured as the trust anchor, not `api.github.com`:
+    /// the allowed origin is whatever the operator configured.
+    #[test]
+    fn origin_guard_follows_the_configured_base() {
+        let p = GitHubActionsProvider::new(REPO, None, TOKEN)
+            .unwrap()
+            .with_api_base("https://ghe.example.com/api/v3");
+        assert!(p
+            .assert_on_api_origin("https://ghe.example.com/api/v3/repos/x")
+            .is_ok());
+        assert!(p
+            .assert_on_api_origin("https://api.github.com/repos/x")
+            .is_err());
+    }
+
+    /// The guard is origin-scoped, so this pins the boundary rather than
+    /// leaving it to prose: a same-origin URL under a *different path* than the
+    /// configured base is still accepted, and therefore still receives the
+    /// token. Documented in `providers.md` and the CHANGELOG as a known
+    /// limitation. If this ever starts failing, the guard grew path scoping and
+    /// those two notes are stale.
+    #[test]
+    fn origin_guard_does_not_scope_by_path() {
+        let p = GitHubActionsProvider::new(REPO, None, TOKEN)
+            .unwrap()
+            .with_api_base("https://ghe.example.com/api/v3");
+        assert!(p
+            .assert_on_api_origin("https://ghe.example.com/elsewhere/x")
+            .is_ok());
+    }
+
+    #[test]
+    fn origin_guard_reports_an_unusable_api_base() {
+        let p = GitHubActionsProvider::new(REPO, None, TOKEN)
+            .unwrap()
+            .with_api_base("api.github.com"); // missing scheme
+        let err = p
+            .assert_on_api_origin("https://api.github.com/x")
+            .unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("SW_GITHUB_API_URL"), "{msg}");
+        assert!(msg.contains("base URL is unusable"), "{msg}");
     }
 
     // ─── error mapping ───────────────────────────────────────

@@ -1,0 +1,17 @@
+# cargo-fuzz working directories.
+#
+# This deliberately deviates from the `cargo fuzz init` template, which also
+# ignores `corpus`: issue #53 requires the seed corpus to be committed. It is
+# derived from tests/fixtures by scripts/fuzz_seed.sh and reviewed like code.
+#
+# Running the fuzzer writes newly discovered inputs into the corpus directory,
+# so scripts/fuzz.sh (and CI) run against a scratch *copy* instead — the
+# committed seeds stay clean. If you run cargo-fuzz by hand, discard local
+# additions with: git checkout -- fuzz/corpus
+target/
+artifacts/
+coverage/
+
+# The fuzz workspace resolves its own lockfile on first build; it is not
+# committed (the package is never published and the targets need nightly).
+Cargo.lock

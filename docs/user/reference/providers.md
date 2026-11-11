@@ -112,6 +112,19 @@ see ADR-0013):
 **GitHub Enterprise Server:** set `SW_GITHUB_API_URL` to the API root, e.g.
 `https://ghe.example.com/api/v3` (default `https://api.github.com`).
 
+That base is also the trust anchor for the token. Listing secrets follows the
+API's `Link` pagination, and a `rel="next"` URL on a different origin (scheme,
+host or port) is refused instead of being sent the PAT — an endpoint should not
+be able to move your credential elsewhere just by answering a request. A
+refusal therefore means either a misconfigured `SW_GITHUB_API_URL` or an
+endpoint you should not be pointing a PAT at.
+
+The check is on the origin only, not the path: if your `SW_GITHUB_API_URL` sits
+on a host that serves things other than the API (a shared GHES host, or an
+API path behind a general-purpose proxy), a `Link` URL under a *different path
+on that same host* is still sent the token. Point the base at a host that only
+serves the API if that distinction matters to you.
+
 **Values** are encrypted client-side (NaCl sealed box, `crypto_box_seal`)
 against the per-scope public key; 401/403/404/422 map to errors with
 remediation hints (token validity, PAT permission for secrets, repository

@@ -51,6 +51,17 @@ explain why they do not apply. Agent instructions are summarized in [AGENTS.md](
 Server-side enforcement is deferred for this private free-tier repository;
 CI and the soft safeguards below do not prevent a merge. See ADR-0011 and #7.
 
+For property tests and fuzzing:
+
+- **Invariant changes deserve a property.** If you touch the dependency graph,
+  the requirement evaluator or the `.env` provider, add or extend a property in
+  `tests/property/` (see `docs/engineering/testing.md`) and commit any
+  `proptest-regressions/` file it produces.
+- **Changing a fixture changes the fuzz corpus.** Run `scripts/fuzz_seed.sh`
+  after adding or editing anything in `tests/fixtures/schemas/`; the fuzz
+  workflow fails if `fuzz/corpus/` is stale. Fuzzing itself is opt-in locally
+  (`scripts/fuzz.sh`, nightly + `cargo-fuzz`).
+
 ## Dependency Advisories
 
 If the `audit` job goes red, fix the dependency first (`cargo update`, or a

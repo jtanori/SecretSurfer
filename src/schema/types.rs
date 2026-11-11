@@ -33,7 +33,7 @@ pub struct StageConfig {
     pub description: String,
     pub providers: Vec<ProviderConfig>,
     /// Optional parent stage whose secrets are inherited (Phase 2).
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inherits_from: Option<String>,
 }
 
@@ -134,20 +134,20 @@ pub struct SecretDefinition {
     pub format: SecretFormat,
 
     /// Regex pattern the value must match.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pattern: Option<String>,
 
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub example: Option<String>,
 
     /// Per-stage default values.
     #[serde(default)]
     pub default: HashMap<String, String>,
 
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_length: Option<usize>,
 
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_length: Option<usize>,
 
     #[serde(default)]
@@ -162,7 +162,7 @@ pub struct SecretDefinition {
     #[serde(default)]
     pub depends_on: Vec<String>,
 
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub generate: Option<GenerateConfig>,
 
     #[serde(default)]
@@ -217,7 +217,7 @@ pub struct GenerateConfig {
     pub gen_type: GenerateType,
     #[serde(default = "default_length")]
     pub length: usize,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub charset: Option<String>,
 }
 
@@ -242,9 +242,9 @@ pub struct GroupDefinition {
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct ProviderSecretOptions {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key_name: Option<String>,
 }
 
