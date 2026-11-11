@@ -78,6 +78,8 @@ review), **Demo** (walkthrough on a real project).
 | FR-SEC-8 | Audit log `.secretweaver/audit.log` for `push`/`pull`/`delete` (opt-in) | P2 | 3 | Inspection |
 | FR-SEC-9 | `secretweaver scan` SHALL run the scanner standalone (advisory mode) | P1 | 3 | Test |
 | FR-SEC-10 | A production-safety rules pack SHALL flag test credentials/localhost endpoints in production stages | P1 | 3 | Test |
+| FR-SEC-11 | git-crypt integration (`encrypt git-crypt-init`, managed `.gitattributes`, status) | P2 | 3 | Test |
+| FR-SEC-12 | Schema splitting (`encrypt split`, `secretweaver.private.yaml`, transparent merge) | P2 | 3 | Test |
 
 ## FR-DIST — Distribution
 
