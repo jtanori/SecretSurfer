@@ -49,7 +49,8 @@ is informational. Keep tests, docs and the Unreleased changelog current or
 explain why they do not apply. Agent instructions are summarized in [AGENTS.md](AGENTS.md).
 
 `scripts/ci-local.sh` runs the CI checks locally and prints a summary to paste
-into the pull request as local evidence; see
+into the pull request as local evidence; `scripts/ci-local.sh --help` also
+prints the commands that bring your branch up to date first. See
 [development.md](docs/engineering/development.md#the-ci-checks-locally).
 
 Server-side enforcement is deferred for this private free-tier repository;

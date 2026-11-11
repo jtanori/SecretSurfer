@@ -17,7 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   MSRV, audit; `--release` for the release-profile job) and prints a Markdown
   summary to paste into a pull request. A step whose tool is missing is
   reported as `SKIP`, a step that ran in part as `PARTIAL`; `--strict` fails
-  on both. It does not replace CI. See
+  on both. `--help` also prints the commands that bring the checkout up to
+  date before the checks run, for the branch it is on: `main` or a feature
+  branch. It does not replace CI. See
   `docs/engineering/development.md#the-ci-checks-locally`.
 - **Offline builds for agent sandboxes** that cannot reach crates.io:
   `scripts/crates-snapshot.py` (run on a machine with internet access) pushes

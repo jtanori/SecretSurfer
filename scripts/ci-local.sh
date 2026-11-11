@@ -8,7 +8,9 @@
 #   --offline     pass --offline to cargo: no network access is attempted
 #   --strict      a skipped or partial step counts as a failure (use this for
 #                 merge evidence)
-#   -h, --help    print this text
+#   -h, --help    print this text, then the commands that bring this checkout
+#                 up to date; they depend on the branch (main or a feature
+#                 branch)
 #
 #   step     command                                                    CI job
 #   fmt      cargo fmt --all -- --check                                 fmt
@@ -52,8 +54,146 @@ OFFLINE=0
 # The cargo-audit version that .github/workflows/ci.yml pins.
 AUDIT_VERSION="0.22.2"
 
+# The default branch that .github/workflows/ci.yml knows, and its remote.
+BASE_BRANCH="main"
+REMOTE="origin"
+# The repository root; update_commands sets it.
+ROOT=""
+
 usage() {
   sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'
+}
+
+# The rust-version of the manifest $1 as a full version (1.89 becomes 1.89.0).
+# Prints nothing if there is none.
+msrv_of() {
+  local msrv
+  msrv=$(sed -n 's/^rust-version *= *"\([0-9.]*\)".*/\1/p' "$1" 2>/dev/null | head -n 1)
+  [ -n "$msrv" ] || return 0
+  case "$msrv" in
+    *.*.*) ;;
+    *) msrv="$msrv.0" ;;
+  esac
+  printf '%s\n' "$msrv"
+}
+
+# The commands that install or update the tools the steps need. $1 is the
+# manifest.
+tool_commands() {
+  local msrv
+  msrv=$(msrv_of "$1")
+  if command -v rustup >/dev/null 2>&1; then
+    printf '    rustup update stable\n'
+    [ -n "$msrv" ] && printf '    rustup toolchain install %s --profile minimal\n' "$msrv"
+  fi
+  if command -v cargo >/dev/null 2>&1; then
+    printf '    cargo install cargo-audit --locked --version %s\n' "$AUDIT_VERSION"
+  fi
+}
+
+# One line of the state table: the number of commits in the range $2.
+count_line() {
+  printf '    %-26s %s\n' "$1:" "$(git -C "$ROOT" rev-list --count "$2" 2>/dev/null || echo '?')"
+}
+
+# Print the commands that bring this checkout up to date before the checks
+# run. They depend on the branch: main or a feature branch. Nothing is changed
+# and the network is not used, so what is said about the remote is the state
+# at the last `git fetch`. Every line of the command block is a command and
+# nothing else, and the branch name is quoted, so the block can be pasted.
+update_commands() {
+  local branch qbranch self dirty base_ref own_ref has_base=0 has_own=0
+  # CDPATH is emptied because `cd` prints the directory when it finds it there.
+  ROOT=$(CDPATH='' cd -- "$(dirname "$0")/.." 2>/dev/null && pwd -P) || ROOT=""
+  self=$(printf '%q' "$0")
+  base_ref="refs/remotes/$REMOTE/$BASE_BRANCH"
+
+  printf 'Update commands for this checkout\n\n'
+  if [ -z "$ROOT" ] || [ ! -e "$ROOT/.git" ] || ! git -C "$ROOT" rev-parse --git-dir >/dev/null 2>&1; then
+    printf '  This directory is not a git checkout, so there is no branch to update.\n'
+    printf '  Run this help in the checkout itself.\n'
+    return 0
+  fi
+  if ! branch=$(git -C "$ROOT" symbolic-ref --quiet --short HEAD 2>/dev/null) || [ -z "$branch" ]; then
+    printf '  Not on a branch (detached HEAD at %s). Run:\n\n' "$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null)"
+    printf '    git switch %s\n\n' "$BASE_BRANCH"
+    printf '  Or switch to the feature branch that is to be checked. Then run this\n'
+    printf '  help again: the commands depend on the branch.\n'
+    return 0
+  fi
+  qbranch=$(printf '%q' "$branch")
+  own_ref="refs/remotes/$REMOTE/$branch"
+  git -C "$ROOT" rev-parse --verify --quiet "$base_ref" >/dev/null 2>&1 && has_base=1
+  git -C "$ROOT" rev-parse --verify --quiet "$own_ref" >/dev/null 2>&1 && has_own=1
+
+  # The state, as far as the remote-tracking refs tell.
+  if [ "$branch" = "$BASE_BRANCH" ]; then
+    printf '  Branch: %s.' "$branch"
+    if [ "$has_base" -eq 1 ]; then
+      printf ' At the last fetch:\n'
+      count_line "behind $REMOTE/$BASE_BRANCH" "HEAD..$base_ref"
+      count_line "not on $REMOTE/$BASE_BRANCH" "$base_ref..HEAD"
+    else
+      printf '\n'
+    fi
+  else
+    printf '  Branch: %s (a feature branch).' "$branch"
+    if [ "$has_base" -eq 1 ] || [ "$has_own" -eq 1 ]; then
+      printf ' At the last fetch:\n'
+      [ "$has_base" -eq 1 ] && count_line "behind $REMOTE/$BASE_BRANCH" "HEAD..$base_ref"
+      if [ "$has_own" -eq 1 ]; then
+        count_line "behind the pushed branch" "HEAD..$own_ref"
+        count_line "not pushed" "$own_ref..HEAD"
+      else
+        printf '    %-26s %s\n' "pushed:" "no, the branch is not on $REMOTE"
+      fi
+    else
+      printf '\n'
+    fi
+  fi
+  if [ "$(git -C "$ROOT" rev-parse --is-shallow-repository 2>/dev/null)" = "true" ]; then
+    printf '  (This is a shallow clone: the numbers can be too high.)\n'
+  fi
+  dirty=$(git -C "$ROOT" status --porcelain 2>/dev/null | wc -l | tr -d ' ')
+  [ "$dirty" != "0" ] && printf '  Uncommitted changes: %s. Commit or stash them first.\n' "$dirty"
+
+  printf '\n  Run:\n\n'
+  if [ "$branch" = "$BASE_BRANCH" ]; then
+    printf '    git pull --ff-only %s %s\n' "$REMOTE" "$BASE_BRANCH"
+    tool_commands "$ROOT/Cargo.toml"
+    printf '    %s --strict --release\n\n' "$self"
+    printf '  On %s, CI also runs the release-profile job, hence --release. Do not\n' "$BASE_BRANCH"
+    printf '  commit on %s: a change goes through a branch and a pull request.\n' "$BASE_BRANCH"
+  else
+    printf '    git fetch %s\n' "$REMOTE"
+    [ "$has_own" -eq 1 ] && printf '    git merge --ff-only %s/%s\n' "$REMOTE" "$qbranch"
+    # --no-edit: an editor that opens in the middle of a pasted block would
+    # receive the remaining lines as keystrokes.
+    printf '    git merge --no-edit %s/%s\n' "$REMOTE" "$BASE_BRANCH"
+    tool_commands "$ROOT/Cargo.toml"
+    printf '    %s --strict\n\n' "$self"
+    if [ "$has_own" -eq 1 ]; then
+      printf '  The merges take what was pushed to this branch, then the base (%s).\n' "$BASE_BRANCH"
+      printf '  Each is a no-op when there is nothing new. Push what is new before you\n'
+      printf '  use the result as evidence: it must be for the commit that is in the\n'
+      printf '  pull request.\n\n'
+    else
+      printf '  The merge takes the base (%s). It is a no-op when there is nothing new.\n' "$BASE_BRANCH"
+      printf '  Push the branch before you use the result as evidence: it must be for\n'
+      printf '  the commit that is in the pull request.\n\n'
+    fi
+    printf '  If the fmt step fails, run "cargo fmt --all". If cargo says that Cargo.lock\n'
+    printf '  needs to be updated, run "cargo fetch". Commit the result and run the\n'
+    printf '  checks again. In CI the jobs fmt-fix and lockfile do that on arena/*\n'
+    printf '  branches.\n'
+  fi
+  if ! command -v cargo >/dev/null 2>&1; then
+    printf '\n  cargo is not on PATH. Install Rust first: https://rustup.rs\n'
+  elif ! command -v rustup >/dev/null 2>&1; then
+    printf '\n  rustup is not on PATH: update Rust the way it was installed. CI uses the\n'
+    printf '  current stable. The MSRV step needs rustup.\n'
+  fi
+  return 0
 }
 
 while [ $# -gt 0 ]; do
@@ -66,7 +206,7 @@ while [ $# -gt 0 ]; do
     --release) RELEASE=1; shift ;;
     --offline) OFFLINE=1; CARGO_FLAGS+=(--offline); shift ;;
     --strict) STRICT=1; shift ;;
-    -h|--help) usage; exit 0 ;;
+    -h|--help) usage; update_commands; exit 0 ;;
     *) echo "error: unknown option: $1 (see --help)" >&2; exit 2 ;;
   esac
 done
@@ -201,15 +341,11 @@ step_doc() {
 
 step_msrv() {
   local msrv
-  msrv=$(sed -n 's/^rust-version *= *"\([0-9.]*\)".*/\1/p' Cargo.toml | head -n 1)
+  msrv=$(msrv_of Cargo.toml)
   if [ -z "$msrv" ]; then
     NOTE="Cargo.toml has no rust-version"
     return "$SKIP"
   fi
-  case "$msrv" in
-    *.*.*) ;;
-    *) msrv="$msrv.0" ;;
-  esac
   if rustc --version 2>/dev/null | grep -q "^rustc $msrv "; then
     NOTE="the default toolchain is $msrv"
     run cargo check "${CARGO_FLAGS[@]}"
