@@ -62,6 +62,14 @@
 //! `src/redirect.rs`, `remove_sensitive_headers`). Scheme is not part of that
 //! comparison, but an `https` → `http` downgrade changes the default port
 //! (443 → 80) and so is caught anyway.
+//!
+//! The one residual case is a redirect that keeps host *and* an explicit port
+//! while downgrading the scheme (`https://h:8080` → `http://h:8080`), which
+//! reqwest follows with the header intact unless `ClientBuilder::https_only` is
+//! set — not set here, because the test suite points the base at `http` mock
+//! servers. Note that is a *redirect*-path gap only. The `Link` path is not
+//! exposed to it, because `ApiOrigin` compares scheme as well as host and port,
+//! so the guard is stricter than the redirect handling it relies on.
 
 use async_trait::async_trait;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
