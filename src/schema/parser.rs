@@ -348,6 +348,17 @@ fn validate_schema(schema: &SecretWeaverSchema) -> Result<()> {
                 None => break,
             }
         }
+
+        // FR-SCH-7: `providers` may be omitted only when an ancestor in the
+        // chain declares at least one; a chain without any provider is an
+        // error that names the stage (`stage::resolver::effective_providers`
+        // re-checks for schemas built by hand).
+        if chain.iter().all(|s| schema.stages[*s].providers.is_empty()) {
+            anyhow::bail!(
+                "Stage '{}' has no providers (including inherited)",
+                stage_name
+            );
+        }
     }
 
     // Validate enum secrets have enum_values.
@@ -561,6 +572,67 @@ secrets: {}
 "#;
         let err = parse_schema(yaml).unwrap_err().to_string();
         assert!(err.to_lowercase().contains("circular"));
+    }
+
+    #[test]
+    fn parse_stage_without_providers_when_inheriting() {
+        // FR-SCH-7: a stage with `inherits_from` may omit `providers`;
+        // the chain (here: base) supplies them.
+        let yaml = r#"
+version: "1"
+project:
+  name: "test"
+stages:
+  base:
+    providers:
+      - type: env_file
+        path: ".env.base"
+  staging:
+    inherits_from: base
+secrets:
+  KEY:
+    required: [staging]
+"#;
+        let schema = parse_schema(yaml).unwrap();
+        assert!(schema.stages["staging"].providers.is_empty());
+        assert_eq!(
+            schema.stages["staging"].inherits_from.as_deref(),
+            Some("base")
+        );
+    }
+
+    #[test]
+    fn reject_stage_chain_without_providers() {
+        let yaml = r#"
+version: "1"
+project:
+  name: "test"
+stages:
+  empty:
+    description: "declares no provider and inherits nothing"
+secrets: {}
+"#;
+        let err = parse_schema(yaml).unwrap_err().to_string();
+        assert!(err.contains("no providers (including inherited)"), "{err}");
+        assert!(err.contains("'empty'"), "{err}");
+    }
+
+    #[test]
+    fn reject_inheriting_chain_without_providers() {
+        // The child omits providers, but the parent has none either: the
+        // whole chain is provider-less and must be rejected.
+        let yaml = r#"
+version: "1"
+project:
+  name: "test"
+stages:
+  base: {}
+  child:
+    inherits_from: base
+secrets: {}
+"#;
+        let err = parse_schema(yaml).unwrap_err().to_string();
+        assert!(err.contains("no providers (including inherited)"), "{err}");
     }
 
     #[test]

@@ -31,6 +31,11 @@ pub struct ProjectConfig {
 pub struct StageConfig {
     #[serde(default)]
     pub description: String,
+    /// The stage's own providers. May be omitted when the stage inherits
+    /// (`inherits_from`): the effective providers are then those of the
+    /// whole chain (FR-SCH-7). A chain without any provider is an error
+    /// that names the stage — at parse time and at resolution time.
+    #[serde(default)]
     pub providers: Vec<ProviderConfig>,
     /// Optional parent stage whose secrets are inherited (Phase 2).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -100,6 +105,25 @@ impl ProviderConfig {
             Self::HashiCorpVault { .. } => "hashicorp_vault",
             Self::Vercel { .. } => "vercel",
             Self::Shell { .. } => "shell",
+        }
+    }
+
+    /// Human-readable name for display (`info`): the provider type plus the
+    /// configuration that distinguishes this instance (FR-SCH-7). The YAML
+    /// `type` tag itself is unchanged (ADR-0003).
+    pub fn display_name(&self) -> String {
+        match self {
+            Self::EnvFile { path, .. } => format!("env_file ({path})"),
+            Self::GitHubActions {
+                repository,
+                environment,
+                ..
+            } => {
+                let scope = environment.as_deref().unwrap_or("repository");
+                format!("github_actions ({repository}/{scope})")
+            }
+            Self::Vercel { project_id, .. } => format!("vercel ({project_id})"),
+            _ => self.type_name().to_string(),
         }
     }
 }
@@ -268,4 +292,69 @@ impl SecretDefinition {
 
 fn default_true() -> bool {
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ProviderConfig;
+
+    #[test]
+    fn display_name_distinguishes_instances() {
+        let env = ProviderConfig::EnvFile {
+            path: ".env.local".into(),
+            create_if_missing: true,
+        };
+        assert_eq!(env.display_name(), "env_file (.env.local)");
+
+        let gha_env = ProviderConfig::GitHubActions {
+            repository: "org/repo".into(),
+            environment: Some("prod".into()),
+            token_env_var: None,
+        };
+        assert_eq!(gha_env.display_name(), "github_actions (org/repo/prod)");
+
+        let gha_repo = ProviderConfig::GitHubActions {
+            repository: "org/repo".into(),
+            environment: None,
+            token_env_var: None,
+        };
+        assert_eq!(
+            gha_repo.display_name(),
+            "github_actions (org/repo/repository)"
+        );
+
+        let vercel = ProviderConfig::Vercel {
+            project_id: "prj_x".into(),
+            team_id: None,
+            target: vec![],
+        };
+        assert_eq!(vercel.display_name(), "vercel (prj_x)");
+    }
+
+    #[test]
+    fn display_name_falls_back_to_type_name() {
+        // Shell carries no distinguishing scalar in this build (its commands
+        // are templates, not names); AWS and Vault are Phase 2.1.
+        let shell = ProviderConfig::Shell {
+            push_command: "true".into(),
+            pull_command: "echo".into(),
+            check_command: None,
+        };
+        assert_eq!(shell.display_name(), "shell");
+        assert_eq!(shell.display_name(), shell.type_name().to_string());
+
+        let aws = ProviderConfig::AwsSecretsManager {
+            region: "eu-west-1".into(),
+            prefix: "sw".into(),
+            profile: None,
+        };
+        assert_eq!(aws.display_name(), "aws_secrets_manager");
+
+        let vault = ProviderConfig::HashiCorpVault {
+            address: "https://vault".into(),
+            path: "kv".into(),
+            auth_method: Default::default(),
+        };
+        assert_eq!(vault.display_name(), "hashicorp_vault");
+    }
 }

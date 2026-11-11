@@ -135,3 +135,79 @@ secrets:
         .stdout(predicate::str::contains("PROD_DB_URL"))
         .stdout(predicate::str::contains("scope=environment"));
 }
+
+#[test]
+fn info_shows_display_names_and_parent() {
+    let dir = TempDir::new().unwrap();
+    fs::write(dir.path().join("secretweaver.yaml"), SCHEMA).unwrap();
+
+    sw().arg("info")
+        .arg("-c")
+        .arg(dir.path().join("secretweaver.yaml"))
+        .assert()
+        .success()
+        // display_name() per provider (FR-SCH-7), not the bare type name
+        .stdout(predicate::str::contains("env_file (.env.base)"))
+        .stdout(predicate::str::contains("env_file (.env.staging)"))
+        // the parent stage is shown next to the inheriting stage
+        .stdout(predicate::str::contains("← base"));
+}
+
+#[test]
+fn child_without_providers_uses_inherited_provider() {
+    // FR-SCH-7: `staging` omits `providers` entirely; validate must read
+    // through the inherited provider (.env.base), not error out.
+    let schema = r#"
+version: "1"
+project:
+  name: "test"
+stages:
+  base:
+    providers:
+      - type: env_file
+        path: ".env.base"
+  staging:
+    inherits_from: base
+secrets:
+  KEY:
+    required: [staging]
+"#;
+    let dir = TempDir::new().unwrap();
+    fs::write(dir.path().join("secretweaver.yaml"), schema).unwrap();
+    fs::write(dir.path().join(".env.base"), "KEY=x\n").unwrap();
+
+    sw().arg("validate")
+        .arg("--stage")
+        .arg("staging")
+        .arg("-c")
+        .arg(dir.path().join("secretweaver.yaml"))
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("PASS"));
+}
+
+#[test]
+fn check_rejects_stage_chain_without_providers() {
+    // A chain without any provider is an error that names the stage.
+    let schema = r#"
+version: "1"
+project:
+  name: "test"
+stages:
+  empty: {}
+secrets: {}
+"#;
+    let dir = TempDir::new().unwrap();
+    fs::write(dir.path().join("secretweaver.yaml"), schema).unwrap();
+
+    sw().arg("check")
+        .arg("-c")
+        .arg(dir.path().join("secretweaver.yaml"))
+        .assert()
+        .failure()
+        .code(1)
+        .stdout(predicate::str::contains(
+            "no providers (including inherited)",
+        ))
+        .stdout(predicate::str::contains("'empty'"));
+}

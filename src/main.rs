@@ -213,6 +213,22 @@ fn load_schema(path: &str) -> Result<SecretWeaverSchema> {
     parser::load_schema(config_path(path))
 }
 
+/// The provider a single-provider command uses for `stage`: the stage's own
+/// first provider or — when the stage omits `providers` because it inherits
+/// (FR-SCH-7) — the first provider of the nearest ancestor that declares
+/// one. The multi-provider orchestrator (#15) will replace this pick.
+fn effective_provider_config<'s>(
+    schema: &'s SecretWeaverSchema,
+    stage: &str,
+) -> Result<&'s ProviderConfig> {
+    resolver::inheritance_chain(schema, stage)?
+        .iter()
+        .rev()
+        .filter_map(|s| schema.stages[s].providers.first())
+        .next()
+        .ok_or_else(|| anyhow::anyhow!("Stage '{}' has no providers (including inherited)", stage))
+}
+
 /// Create the provider for a stage, resolving any relative `env_file` paths
 /// against the directory that contains the schema (not the CWD).
 fn get_provider_for_stage(
@@ -220,14 +236,7 @@ fn get_provider_for_stage(
     schema_dir: &Path,
     stage: &str,
 ) -> Result<Box<dyn providers::traits::SecretProvider>> {
-    let stage_cfg = schema
-        .stages
-        .get(stage)
-        .ok_or_else(|| anyhow::anyhow!("Unknown stage '{}'", stage))?;
-    let provider_cfg = stage_cfg
-        .providers
-        .first()
-        .ok_or_else(|| anyhow::anyhow!("Stage '{}' has no providers configured", stage))?;
+    let provider_cfg = effective_provider_config(schema, stage)?;
     let resolved = providers::resolve_against_schema_dir(schema_dir, provider_cfg);
     providers::create_provider(&resolved, &schema.secrets).map_err(|e| anyhow::anyhow!("{}", e))
 }
@@ -511,23 +520,17 @@ async fn cmd_push(config: &str, stage: &str, from: Option<String>, dry_run: bool
     // provider path is resolved against the schema directory.
     let source_path = match from {
         Some(path) => path,
-        None => {
-            let stage_cfg = schema
-                .stages
-                .get(stage)
-                .ok_or_else(|| anyhow::anyhow!("Unknown stage '{}'", stage))?;
-            match stage_cfg.providers.first() {
-                Some(ProviderConfig::EnvFile { path, .. }) => {
-                    let p = PathBuf::from(path);
-                    if p.is_absolute() {
-                        path.clone()
-                    } else {
-                        schema_dir.join(p).to_string_lossy().into_owned()
-                    }
+        None => match effective_provider_config(&schema, stage)? {
+            ProviderConfig::EnvFile { path, .. } => {
+                let p = PathBuf::from(path);
+                if p.is_absolute() {
+                    path.clone()
+                } else {
+                    schema_dir.join(p).to_string_lossy().into_owned()
                 }
-                _ => ".env".to_string(),
             }
-        }
+            _ => ".env".to_string(),
+        },
     };
 
     let source = providers::env_file::EnvFileProvider::new(source_path.clone(), false);
@@ -541,12 +544,9 @@ async fn cmd_push(config: &str, stage: &str, from: Option<String>, dry_run: bool
         return Ok(0);
     }
 
-    let provider_label = schema
-        .stages
-        .get(stage)
-        .and_then(|s| s.providers.first())
+    let provider_label = effective_provider_config(&schema, stage)
         .map(|c| c.type_name().to_string())
-        .unwrap_or_else(|| "provider".to_string());
+        .unwrap_or_else(|_| "provider".to_string());
     println!(
         "{} {} secrets to {} ({})...",
         if dry_run {
@@ -562,10 +562,9 @@ async fn cmd_push(config: &str, stage: &str, from: Option<String>, dry_run: bool
     // For github_actions stages, compute the effective provider target
     // (scope + key_name) for each secret to print a truthful dry-run plan.
     let gha_target = |key: &str| -> Option<String> {
-        let stage_cfg = schema.stages.get(stage)?;
         let def = schema.secrets.get(key);
-        match stage_cfg.providers.first() {
-            Some(ProviderConfig::GitHubActions { environment, .. }) => {
+        match effective_provider_config(&schema, stage).ok()? {
+            ProviderConfig::GitHubActions { environment, .. } => {
                 let opts = def.and_then(|d| d.provider_options.get("github_actions"));
                 let scope = match (
                     opts.and_then(|o| o.scope.as_deref()),
@@ -712,7 +711,7 @@ async fn cmd_list(config: &str, stage: &str, show_values: bool) -> Result<i32> {
 
     let effective = effective_for(&schema, stage);
     let chain =
-        resolver::resolve_inheritance(&schema, stage).unwrap_or_else(|_| vec![stage.to_string()]);
+        resolver::inheritance_chain(&schema, stage).unwrap_or_else(|_| vec![stage.to_string()]);
 
     for (name, def) in &schema.secrets {
         let is_relevant = effective.contains_key(name);
@@ -882,17 +881,23 @@ fn cmd_info(config: &str) -> Result<i32> {
 
     println!("  {}", "Stages:".bold());
     for (name, cfg) in &schema.stages {
-        let provider_names: Vec<&str> = cfg.providers.iter().map(|p| p.type_name()).collect();
+        let provider_names: Vec<String> = cfg.providers.iter().map(|p| p.display_name()).collect();
+        let inherited = cfg
+            .inherits_from
+            .as_deref()
+            .map(|p| format!(" ← {p}"))
+            .unwrap_or_default();
         let desc = if cfg.description.is_empty() {
             String::new()
         } else {
             format!(" — {}", cfg.description)
         };
         println!(
-            "    {} {} [{}]{}",
+            "    {} {} [{}]{}{}",
             "•".cyan(),
             name,
             provider_names.join(", "),
+            inherited.dimmed(),
             desc
         );
     }

@@ -27,7 +27,7 @@ src/
 ├── engine/
 │   └── checker.rs       # validate_stage → ValidationReport (format-independent)
 ├── stage/
-│   └── resolver.rs      # Phase 2: inherits_from resolution, effective requirements
+│   └── resolver.rs      # Phase 2: inheritance_chain, effective requirements/providers/secrets (FR-SCH-6/7)
 └── security/
     └── scanner.rs       # Phase 3: heuristic scanner, 0–100 score
 ```
@@ -50,6 +50,17 @@ Design rules:
 - `ProviderConfig` — internally tagged enum (`#[serde(tag = "type")]`) with
   explicit per-variant renames (`env_file`, `github_actions`,
   `aws_secrets_manager`, `hashicorp_vault`, `vercel`, `shell`).
+  `display_name()` renders an instance for `info` (e.g. `env_file (.env.local)`);
+  the YAML `type` tags are unchanged (ADR-0003).
+- Stage inheritance (FR-SCH-6/7) — `stage::resolver`: `inheritance_chain`
+  (base first, the stage itself last; cycles and unknown stages error),
+  `effective_requirements` (`Required` wins over `Optional`),
+  `effective_providers` (the whole chain's providers, base first and child
+  last; an error naming the stage when the chain declares none) and
+  `effective_secrets` (declaration order, `(name, is_required)`). A stage
+  with `inherits_from` may omit `providers`; the parser rejects a chain
+  without any provider, and single-provider commands use the stage's own
+  first provider, falling back to the nearest ancestor's.
 - `ValidationIssue` (enum) — `Missing | ConditionalMissing | SkippedDueToDependency | InvalidFormat | PatternMismatch | TooShort | TooLong | InvalidEnum`.
   `is_error()` is true for everything except `SkippedDueToDependency`.
 - `SecretProvider` (async trait): `health_check`, `get`, `get_all`, `set`,
@@ -65,7 +76,8 @@ Design rules:
 
 ```
 parse_schema (YAML → reject unknown keys → types)
-  → validate_schema (version, stages exist, enum/regex/length/groups, inheritance acyclic)
+  → validate_schema (version, stages exist, enum/regex/length/groups, inheritance acyclic,
+                     every chain has a provider — FR-SCH-7)
   → DependencyGraph::build (unknown refs + cycles)
   → provider.get_all()                      # present values
   → evaluate_requirements                    # deps-aware missing/skips/conditionals,
@@ -213,6 +225,9 @@ them all.
   are never read (they cannot be).
 - Stage inheritance is wired into `validate`, `list` and `diff` (base-first
   effective requirements; `required_when` stages expanded through the chain).
+  Providers inherit too (FR-SCH-7): single-provider commands use the stage's
+  own first provider, falling back to the nearest ancestor's — full
+  multi-provider fan-out waits for the orchestrator (#15).
 - Scanner: heuristic only — flags patterns, proves nothing; advisory until
   Phase 3 wires enforcement.
 - No file watching, no daemon, no network in the default path.

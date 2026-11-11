@@ -198,7 +198,7 @@ impl DependencyGraph {
         // Requirements inherit through `inherits_from` base-first (FR-SCH-6).
         // The parser rejects unknown stages and cycles, so this cannot fail
         // for a schema that passed `check`; fall back to the plain stage.
-        let chain = crate::stage::resolver::resolve_inheritance(schema, stage)
+        let chain = crate::stage::resolver::inheritance_chain(schema, stage)
             .unwrap_or_else(|_| vec![stage.to_string()]);
         let in_chain = |s: &str| chain.iter().any(|c| c == s);
 
