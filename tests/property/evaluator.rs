@@ -168,8 +168,8 @@ proptest! {
     fn conditional_requirements_follow_the_condition(
         flag in prop_oneof![
             Just(None::<Option<String>>),
-            Just(Some("on".to_string())),
-            any::<String>().prop_map(Some)
+            Just(Some::<String>("on".to_string())),
+            any::<String>().prop_map(|value| Some::<String>(value))
         ],
         gated_present in any::<bool>()
     ) {
