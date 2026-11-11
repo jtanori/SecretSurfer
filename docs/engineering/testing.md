@@ -27,7 +27,7 @@ SecretWeaver's own YAML twice.
 
   cutting across the pyramid:
       ◆◆◆ property (tests/property)  generated graphs/states vs. independent oracles
-      ◇◇◇ fuzz (fuzz/)               corpus-driven, nightly toolchain, advisory in CI
+      ◇◇◇ fuzz (fuzz/)               corpus-driven, nightly toolchain, split blocking/advisory in CI
 ```
 
 ## Layout
@@ -210,9 +210,13 @@ artifact attached — never commit artifacts (`fuzz/artifacts/` is gitignored).
 `generate` deserialized to `None`, serde wrote that back out as an explicit
 `generate: null` (an `Option<T>` field is serialized as `null` unless it carries
 `skip_serializing_if`), and the unknown-key walker then rejected its own output
-with `secrets.API_KEY.generate: expected a mapping`. So every schema without a
-`generate` block — including the template `secretweaver init` writes — failed to
-re-parse after a round trip through the types.
+with `secrets.API_KEY.generate: expected a mapping`. So any schema without a
+`generate` block failed to re-parse after a round trip through the types — two
+of the three secrets in the `secretweaver init` template are exactly that, so
+the template could not survive one either. No command serializes a schema back
+to YAML today, which is why this was not a shipped regression: `init` writes a
+literal template, it never round-trips the types. The bug was reachable the
+moment anything did.
 
 Two fixes, because the two halves were independently wrong:
 

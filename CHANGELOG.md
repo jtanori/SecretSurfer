@@ -108,13 +108,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unmaintained via `serde_yaml`) is acknowledged, not suppressed: no advisory
   is ignored today.
 - CI: the `lockfile` job now re-resolves a `Cargo.lock` that no longer
-  satisfies `Cargo.toml` (a minimal update via `cargo metadata`, keeping
+  satisfies `Cargo.toml` (a minimal update via `cargo fetch`, keeping
   every already-locked version) and commits the result — otherwise the
   `--locked` jobs (MSRV, release) fail on any dependency change until
   somebody with a working toolchain re-commits the lock by hand.
-- `proptest` is held at `~1.6` deliberately: it is the last release built
-  on the rand 0.8 line this crate already uses. 1.7+ moved to rand
-  0.9/0.10 and would add a second rand tree to the dev-dependency graph.
+- `proptest` is pinned to `~1.12` deliberately: it is the first release built
+  on the rand 0.10 line this crate uses, so it adds no second rand tree to the
+  dev-dependency graph. proptest <= 1.11 is built on rand 0.8/0.9 and would.
+  Moving off `~1.12` means moving `rand` with it — review both together.
 
 ### Fixed
 

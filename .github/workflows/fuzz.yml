@@ -5,9 +5,11 @@ name: Fuzz
 # **Blocking** — everything that is deterministic, because a failure there is a
 # regression rather than a discovery: the targets compile, the requested target
 # exists, the committed corpus still matches the fixtures, and every committed
-# seed replays without crashing a target. This job is still not a *required
-# status check* (only `build-and-test` and `audit` gate a merge, see
-# CONTRIBUTING.md), but these steps do fail it.
+# seed replays without crashing a target. These steps fail the job. Note that
+# the job is not currently a *required status check*: server-side enforcement is
+# deferred on this plan (ADR-0011), so CI runs do not prevent a merge at all.
+# `scripts/branch-protection.json` — the payload to apply when enforcement is
+# switched on before 1.0 — lists `build-and-test` and `audit`, not this job.
 #
 # **Advisory** — the timed exploratory run. A crash it finds is a *finding* to
 # triage, so it is annotated, summarized and uploaded as an artifact without

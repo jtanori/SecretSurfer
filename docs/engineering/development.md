@@ -258,8 +258,10 @@ smoke test) and `audit`. Blocking gates: `fmt`, `clippy -D warnings`, MSRV
 binary — this is the shipped code path, not a PR gate. Dependabot watches
 Cargo + Actions weekly.
 
-`.github/workflows/fuzz.yml` is separate and **advisory**: weekly schema
-fuzzing, plus a 60 s smoke run when `fuzz/**` or `src/schema/**` change. See
+`.github/workflows/fuzz.yml` is separate and split in two: the deterministic
+half (targets build, committed seeds replay with no mutation) is **blocking**,
+and the timed exploratory run is **advisory**: weekly schema fuzzing, plus a
+60 s smoke run when `fuzz/**` or `src/schema/**` change. See
 [testing.md](testing.md#fuzzing).
 
 ### Cargo caching
