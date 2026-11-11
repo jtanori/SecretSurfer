@@ -242,6 +242,25 @@ pub struct ConditionCase {
     pub holds: bool,
 }
 
+/// An optional condition value that actually reaches the interesting case.
+///
+/// `any::<Option<String>>()` produces any given string — `"on"` included —
+/// essentially never, so a property that compares against a specific token
+/// silently never takes that branch. Two cases are pinned so it does, and the
+/// third stays arbitrary so the "must not hold" side stays covered.
+///
+/// This is a named generator rather than an inline `prop_oneof!` in the
+/// `proptest!` argument list because there the branch types have nothing to
+/// anchor against and inference lands on `Option<Option<String>>`. Declaring
+/// `Value` here pins it, the same way `condition_case` below does.
+pub fn optional_condition_value() -> impl Strategy<Value = Option<String>> {
+    prop_oneof![
+        Just(None::<Option<String>>),
+        Just(Some::<String>("on".to_string())),
+        any::<String>().prop_map(Some::<String>)
+    ]
+}
+
 /// Covers all four supported forms (`==`, `!=`, `exists`, `not_exists`) with
 /// the referenced secret both present and absent, *and* with its value both
 /// matching and not matching the compared token — that last part has to be
