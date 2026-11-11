@@ -3,6 +3,13 @@
 
 Milestones (1-5) and labels (area:*, kind:*) already exist (created 2026-11-08).
 
+This file holds the original backlog of 2026-11-08. Phase 2 was re-scoped on
+2026-11-11 (plans/phase-2-environment-featured.md): milestone 2 was retitled,
+which the M2 constant below follows, and scripts/phase2-backlog.py rewrites
+the bodies of #8, #13, #14 and #15, moves issues to Phase 2.1 and to
+milestone 4 and adds new ones. The bodies and milestone assignments below are
+the original ones; every title still exists, so a re-run creates nothing.
+
 Usage:
     python3 create-backlog.py            # create all issues
     python3 create-backlog.py --dry-run  # print what would be created
@@ -19,7 +26,7 @@ REPO = "jtanori/SecretSurfer"
 DRY_RUN = "--dry-run" in sys.argv
 
 M1 = "Phase 1 — Build, CI & v0.1.0"
-M2 = "Phase 2 — Environments & Providers (v0.2.0)"
+M2 = "Phase 2 — Environment Featured (v0.2.0)"
 M3 = "Phase 3 — Security & Compliance (v0.3.0)"
 M4 = "Distribution & Ecosystem (v1.0.0 candidate)"
 M5 = "Exploratory"
