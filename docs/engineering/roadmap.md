@@ -6,22 +6,29 @@ was re-scoped on 2026-11-11 to the "Environment Featured" proposal
 the Shell, Vercel and GitHub Actions providers, provider capabilities, provider
 inheritance and multi-provider orchestration. AWS Secrets Manager, Vault, diff
 expansion and `doctor` moved to the new Phase 2.1; distribution automation
-moved to M4. The backlog lives on GitHub as milestones M1–M5 and M2.1 (GitHub
-milestone 6). The bootstrap batch was created in backlog order, so its GitHub
-numbers follow the order below (#2…#53); an issue filed later keeps the GitHub
-number it was given, so its BF number (that number minus one) sits outside
-that run — BF-062 is #63, filed 2026-11-10.
+moved to M4. The Phase 3/3.2 proposal was evaluated the same way on 2026-11-11
+([evaluation and plan](../../plans/phase-3-fully-featured.md)) and its backlog
+update was applied the same day. The backlog lives on GitHub as milestones
+M1–M5, M2.1 (GitHub milestone 6) and M3.2 (GitHub milestone 7). The bootstrap
+batch was created in backlog order, so its GitHub numbers follow the order
+below (#2…#53); an issue filed later keeps the GitHub number it was given, so
+its BF number (that number minus one) sits outside that run — BF-062 is #63,
+filed 2026-11-10.
 
 > **Backlog state**: milestones M1–M5 and M2.1 and labels `area:*`/`kind:*`
 > exist on GitHub; 52 issues were created 2026-11-08 (#2…#53), BF-062 (#63)
-> was added 2026-11-10 and the Phase 2 re-scope added five on 2026-11-11
-> (BF-070…BF-074, #71…#75) — 58 in total. The ordered, idempotent bootstrap
-> remains at [`scripts/create-backlog.py`](../../scripts/create-backlog.py);
+> was added 2026-11-10, the Phase 2 re-scope added five on 2026-11-11
+> (BF-070…BF-074, #71…#75) and the Phase 3/3.2 update added eight more the
+> same day (BF-077…BF-084, #78…#85) — 66 in total. The ordered, idempotent
+> bootstrap remains at [`scripts/create-backlog.py`](../../scripts/create-backlog.py);
 > it holds the original backlog. The re-scope was applied on 2026-11-11 with
 > [`scripts/phase2-backlog.py`](../../scripts/phase2-backlog.py): the
 > milestone changes, the five new issues, the rewritten bodies of #8, #13, #14
-> and #15, and the moves to M2.1 and M4. Read back from GitHub the same day:
-> every row below sits in the milestone of its section.
+> and #15, and the moves to M2.1 and M4. The Phase 3/3.2 update was applied
+> the same day with [`scripts/phase3-backlog.py`](../../scripts/phase3-backlog.py):
+> milestone 7 (M3.2), the eight new issues, the rewritten bodies of #31–#36
+> and a note on #11/#12. Read back from GitHub each time: every row below sits
+> in the milestone of its section.
 > Note: GitHub issue #7 (BF-006) keeps its original title — this session's
 > token cannot edit issues; BF-006/#7's scope was superseded by ADR-0011
 > (see FR-DEV-2). An operator with `issues: write` may rename it to:
@@ -34,7 +41,8 @@ that run — BF-062 is #63, filed 2026-11-10.
 | 1 | M1 — Build, CI & v0.1.0 | v0.1.0 | First verified build, green CI, lockfile, release; soft guardrails on `main` (server-side protection is plan-gated, hard gate before first production release) |
 | 2 | M2 — Environment Featured | v0.2.0 | Shell, Vercel and GitHub Actions providers; provider capabilities; stage inheritance for requirements and providers; multi-provider orchestration |
 | 2.1 | M2.1 — Cloud Providers & CLI follow-ups | v0.2.x | AWS Secrets Manager and Vault providers, orchestration policies, diff expansion, `doctor` |
-| 3 | M3 — Security & Compliance | v0.3.0 | Scanner-enforced `--strict`, rotation, policies, pre-commit, audit log |
+| 3 | M3 — Security & Compliance | v0.3.0 | Scanner-enforced `--strict`, rotation, policies, pre-commit, audit log, git-crypt + schema splitting |
+| 3.2 | M3.2 — Provider expansion | v0.3.x | 1Password Connect, GitLab CI, GCP Secret Manager, Azure Key Vault, Netlify and Kubernetes Secrets providers |
 | 4 | M4 — Distribution & Ecosystem | v1.0.0 candidate | Docs site, brew/scoop/winget, npm wrapper, cargo-dist, Docker image, composite Action, release-plz, Scorecard, coverage |
 | 5 | M5 — Exploratory | — | AI assistant, provider SDK, bindings, 1.0.0 gate, signed releases |
 
@@ -89,7 +97,7 @@ Legend — FRD trace IDs refer to [frd.md](frd.md). Order = creation order = BF 
 | BF-074 (#75) | Orchestration policies: configurable write policy and conflicting-value detection | kind:feature, area:providers | FR-PRV-7 |
 
 ### M3 — Phase 3: Security & Compliance (v0.3.0)
-*Exit criteria: `validate --strict` enforces the scanner with policy-configurable thresholds; rotation + audit log opt-in shipped; `secretweaver scan` documented; CI secret-scan job in place; pre-commit hook published.*
+*Exit criteria: `validate --strict` enforces the scanner with policy-configurable thresholds; rotation + audit log opt-in shipped; `secretweaver scan` documented; CI secret-scan job in place; pre-commit hook published; git-crypt integration and schema splitting shipped; tamper-evident audit log.*
 
 | # | Issue | Labels | FRD |
 |---|---|---|---|
@@ -103,6 +111,20 @@ Legend — FRD trace IDs refer to [frd.md](frd.md). Order = creation order = BF 
 | BF-036 (#37) | Production safety rules pack (test keys/localhost) | kind:feature, area:security | FR-SEC-10 |
 | BF-037 (#38) | Security response tabletop exercise — **shipped** (agent-run drill, notes and runbook in [security-response.md](security-response.md); timed walk-through by the maintainer pending) | kind:chore, area:security | SECURITY.md (process) |
 | BF-062 (#63) | Run the security-response drill in CI (guard the runbook's assumptions) | kind:chore, area:ci | FR-DEV-1 (CI) |
+| BF-077 (#78) | git-crypt integration: `encrypt git-crypt-init`, managed `.gitattributes`, status | kind:feature, area:security | FR-SEC-11 |
+| BF-078 (#79) | Schema splitting: `encrypt split`, `secretweaver.private.yaml`, transparent merge | kind:feature, area:security | FR-SEC-12 |
+
+### M3.2 — Phase 3.2: Provider expansion (v0.3.x)
+*Exit criteria: the 1Password Connect, GitLab CI, GCP Secret Manager, Azure Key Vault, Netlify and Kubernetes Secrets providers shipped and tested against the capability contract; each has a conformance-suite run and a mock-API CRUD test.*
+
+| # | Issue | Labels | FRD |
+|---|---|---|---|
+| BF-079 (#80) | 1Password Connect provider | kind:feature, area:providers | FR-PRV-5, FR-PRV-1 |
+| BF-080 (#81) | GitLab CI variables provider (project and group level) | kind:feature, area:providers | FR-PRV-5, FR-PRV-1 |
+| BF-081 (#82) | GCP Secret Manager provider | kind:feature, area:providers | FR-PRV-5, FR-PRV-1 |
+| BF-082 (#83) | Azure Key Vault provider | kind:feature, area:providers | FR-PRV-5, FR-PRV-1 |
+| BF-083 (#84) | Netlify environment variables provider | kind:feature, area:providers | FR-PRV-5, FR-PRV-1 |
+| BF-084 (#85) | Kubernetes Secrets provider (kubectl) | kind:feature, area:providers | FR-PRV-5, FR-PRV-1 |
 
 ### M4 — Distribution & Ecosystem (v1.0.0 candidate)
 *Exit criteria: public docs site live (mdBook + Pages); install paths on brew, scoop, winget, npm, Docker, GHA; OpenSSF Scorecard ≥ 7; coverage reporting; release-notes automation.*
@@ -143,7 +165,7 @@ Legend — FRD trace IDs refer to [frd.md](frd.md). Order = creation order = BF 
   FR-DEV-1/4; everything else traces as shown above. FR-SEC-1/2 are design
   properties (verified by inspection, never "done-done").
 - **Every milestone exit criterion → issues** — shown inline above.
-- **Counts**: M1 6 · M2 17 · M2.1 5 · M3 10 · M4 14 · M5 6 = **58 issues**.
+- **Counts**: M1 6 · M2 17 · M2.1 5 · M3 12 · M3.2 6 · M4 14 · M5 6 = **66 issues**.
 - **Shipped (Phase 1)**: see [frd.md](frd.md) Phase-1 rows; released as
   v0.1.0 on 2026-11-10.
 - **Gap rule**: if you spot an orphan requirement or milestone gap, open an

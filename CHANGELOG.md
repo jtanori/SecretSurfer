@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+### Changed
+
+- **Phase 3/3.2 backlog applied**: the evaluation of the Phase 3 and Phase 3.2
+  proposals (`plans/phase-3-fully-featured.md`) became the backlog on GitHub —
+  milestone `Phase 3.2 — Provider expansion (v0.3.x)`, issues #78…#85, the
+  rewritten bodies of #31…#36 and a note on #11/#12. Roadmap and FRD updated
+  to match.
+
 ## [Unreleased]
 
 ### Added

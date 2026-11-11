@@ -17,3 +17,6 @@
 *.swp
 *.swo
 .DS_Store
+
+# Python bytecode from the scripts and their harnesses
+__pycache__/

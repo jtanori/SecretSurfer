@@ -1,6 +1,6 @@
 # Phase 3 "Fully Featured" and Phase 3.2: evaluation and backlog plan
 
-- **Status:** evaluation complete; all four decisions (D3–D6) resolved by the maintainer on 2026-11-11 — D3 "keep both scanners", D5 "maintain current plus new additions". The two milestone changes of the update were applied to GitHub the same day; the 16 issue changes wait for the maintainer's token (`scripts/phase3-backlog.py`). No Phase 3 code has been built.
+- **Status:** evaluation complete; all four decisions (D3–D6) resolved by the maintainer on 2026-11-11 — D3 "keep both scanners", D5 "maintain current plus new additions". The milestone changes and the 16 issue changes were applied to GitHub the same day (milestones from the sandbox with `--milestones-only`, the issue part from the maintainer's machine); the repository documents were synced in the follow-up (§5.5). No Phase 3 code has been built.
 - **Date:** 2026-11-11.
 - **Proposal:** six documents pasted by the maintainer across two messages: "Phase 3 Plan: Fully Featured + Phase 3.1 Providers" in four parts and "Phase 3.2" in two parts. The original messages are kept verbatim in [`proposals/`](proposals/): [`phase-3-part-1-scanner-policy.md`](proposals/phase-3-part-1-scanner-policy.md), [`phase-3-part-2-audit-rotation-hooks.md`](proposals/phase-3-part-2-audit-rotation-hooks.md), [`phase-3-part-3-encryption-aws.md`](proposals/phase-3-part-3-encryption-aws.md), [`phase-3-part-4-vault-1password-gitlab.md`](proposals/phase-3-part-4-vault-1password-gitlab.md), [`phase-3.2-part-1-gcp-azure.md`](proposals/phase-3.2-part-1-gcp-azure.md), [`phase-3.2-part-2-netlify-kubernetes.md`](proposals/phase-3.2-part-2-netlify-kubernetes.md).
 - **Baseline:** `main` at `8afc334` (PR #76 merged 2026-11-11; Phase 2 re-scoped and its backlog applied the same day).
@@ -145,7 +145,7 @@ surface and confirmed.
 | N7 | Netlify environment variables provider | M3.2 | kind:feature, area:providers |
 | N8 | Kubernetes Secrets provider (kubectl) | M3.2 | kind:feature, area:providers |
 
-Created in this order they become #77…#84 (BF-076…BF-083 under the roadmap's rule), pending.
+Created on 2026-11-11 as N1 #78 (BF-077), N2 #79 (BF-078), N3 #80 (BF-079), N4 #81 (BF-080), N5 #82 (BF-081), N6 #83 (BF-082), N7 #84 (BF-083), N8 #85 (BF-084).
 
 ### 5.4 Issue text (new issues)
 
