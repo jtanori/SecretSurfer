@@ -281,10 +281,16 @@ What this is and is not:
   instructions. This is isolation by the kernel, not a virtual machine. Never
   run a binary from the sandbox's build directory outside it.
 - **The crates need no trust.** `crates` checks every archive against the
-  working tree's `Cargo.lock` before it unpacks anything, and cargo re-checks
-  the unpacked files when it builds.
-- **It covers part of CI.** `fmt`, `clippy`, `build`, `test` and the smoke test
-  run. There is one toolchain, 1.97.0: CI uses the current stable, which is
+  working tree's `Cargo.lock` before it unpacks anything, and the unpacked
+  files are read-only inside the isolation. cargo compares a crate's files
+  with the recorded hashes too, but only when it compiles that crate, not when
+  it reuses one that is already built.
+- **It covers part of CI.** The steps it can run are `fmt`, `clippy`, `build`,
+  `test` and the smoke test. When this was written, only `fmt` had run on
+  SecretWeaver itself; the other four had passed on a small test project, and
+  SecretWeaver's dependencies include a C library that is built from source
+  (libsodium). Treat them as unproven until a pull request records a full run.
+  There is one toolchain, 1.97.0: CI uses the current stable, which is
   newer and whose clippy and rustfmt may see what this one does not, and the
   MSRV 1.89.0. There is no rustdoc (no `doc` step, no doctests) and no
   cargo-audit. A change to `Cargo.lock` needs a new snapshot first.
