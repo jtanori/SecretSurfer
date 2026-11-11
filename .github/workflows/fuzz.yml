@@ -254,3 +254,31 @@ jobs:
             echo "| exact rust-cache hit (\`shared-key: fuzz\`) | \`${{ steps.cargo-cache.outputs.cache-hit }}\` |"
             echo "| nightly | $(rustc +nightly --version 2>/dev/null || echo unknown) |"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      # `continue-on-error` on the exploratory step is deliberate for a *fuzzing
+      # finding*: that needs triage, not a red build, which is why this job is
+      # named advisory. The same flag also swallows a *harness* failure though —
+      # fuzz.sh exiting non-zero with no artifact, meaning nothing was fuzzed at
+      # all. The step above already reports that as an error and exits 1, and its
+      # comment says it must not be waved through as advisory; at job level it
+      # was, because a job's conclusion reads the step's post-`continue-on-error`
+      # conclusion, not its outcome. Re-assert it here, in a step that is not
+      # advisory, so a broken harness reddens the build. A real finding has
+      # artifacts and stays advisory exactly as before.
+      #
+      # Placed last so the job summary above is always written first.
+      - name: Fail on a harness error (not a fuzzing finding)
+        if: always()
+        env:
+          OUTCOME: ${{ steps.run.outcome }}
+        run: |
+          echo "exploratory run outcome: ${OUTCOME}"
+          if [ "$OUTCOME" != "failure" ]; then
+            exit 0
+          fi
+          if [ -n "$(find fuzz/artifacts -type f 2>/dev/null)" ]; then
+            echo "a fuzzing finding with artifacts uploaded - advisory by design"
+            exit 0
+          fi
+          echo "::error title=fuzz-harness::the exploratory run failed without producing an artifact - the harness broke, this is not a fuzzing finding"
+          exit 1
