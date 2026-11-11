@@ -79,6 +79,10 @@ def parse_lock(text: str) -> list:
         if not name or not version:
             problems.append("a [[package]] entry without name or version")
             continue
+        # Both become part of file names and URLs.
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", name) or not re.fullmatch(r"[0-9A-Za-z][0-9A-Za-z.+-]*", version):
+            problems.append(f"unexpected characters in the package name or version: {name!r} {version!r}")
+            continue
         source = fields.get("source")
         if source is None:
             continue  # a path dependency or the crate itself
