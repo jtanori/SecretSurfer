@@ -639,7 +639,7 @@ async fn cmd_pull(config: &str, stage: &str, output: Option<String>) -> Result<i
     let schema = load_schema(config)?;
     let schema_dir = schema_dir(config);
     let provider = get_provider_for_stage(&schema, &schema_dir, stage)?;
-    if !provider.values_readable() {
+    if !provider.capabilities().can_read_values {
         anyhow::bail!(
             "pull is not supported for the '{}' provider: secret values are write-only and can \
              never be read back. Seed local files from your team's `.env.<stage>` instead — e.g. \

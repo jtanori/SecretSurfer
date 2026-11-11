@@ -313,3 +313,42 @@ Decided in the #8 implementation:
    live at `/repos/{}/actions/secrets`, environment secrets at
    `/repos/{}/environments/{name}/secrets`. List endpoints paginate via
    RFC 5988 `Link` headers (`per_page=100`, followed to exhaustion).
+
+## ADR-0018 — Provider capability contract: `ProviderCapabilities` replaces `values_readable()`
+
+**Status**: accepted · **Date**: 2026-11-11 · relates: ADR-0017, FR-PRV-9, #71
+
+**Context.** `SecretProvider::values_readable()` was a single boolean with a
+default. The CLI and the shared conformance suite need to know four things:
+whether values come back, whether keys can be listed, whether secrets can be
+deleted, and whether one instance can address several scopes. A boolean
+cannot express that, and its default made new providers silently claim value
+reads. The Phase 2 proposal
+([plans/phase-2-environment-featured.md](../../plans/phase-2-environment-featured.md))
+fixes the contract; FR-PRV-9 records it.
+
+**Decision.**
+
+1. `ProviderCapabilities { can_read_values, can_list_keys, can_delete,
+   supports_scoping }` in `src/providers/traits.rs`, returned by a
+   **required** `capabilities()` — every provider declares its capabilities
+   explicitly; there is no default.
+2. `values_readable()` is removed. Its behaviour lives on `can_read_values`:
+   format/pattern/length checks are skipped when it is `false`, and `pull`
+   refuses before any network call. **Clause 1 of ADR-0017 is superseded in
+   its mechanism** (`values_readable()` → `capabilities().can_read_values`);
+   its semantics (write-only values, masked placeholders, mock-server wire
+   tests) stand unchanged.
+3. The conformance suite is capability-gated and returns its failures
+   (`run_suite(...) -> Vec<String>`) instead of panicking: health check,
+   set semantics and `exists` run always; value round trips and the
+   special-character round trip run when `can_read_values`; `list_keys` and
+   `delete` run when declared. Gating is proven by stub providers that
+   panic on any call their capabilities do not declare.
+4. `supports_scoping` describes **constructor-bound** scoping (repository vs
+   environment, deployment targets); the trait itself stays scope-less.
+
+**Consequences.** Providers of Phase 2.1 and Phase 3 state their
+capabilities up front (the trait method has no default to forget); the
+suite runs for write-only providers over the subset they declare; no
+command's behaviour changes.

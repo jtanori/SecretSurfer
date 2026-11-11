@@ -23,7 +23,7 @@ src/
 │   ├── mod.rs           # create_provider factory + resolve_against_schema_dir
 │   ├── env_file.rs      # .env implementation
 │   ├── github_actions.rs # GitHub Actions secrets (Phase 2)
-│   └── conformance.rs   # shared behavioral suite (write-only exemption — see §6A)
+│   └── conformance.rs   # shared behavioral suite (capability-gated — see §6A)
 ├── engine/
 │   └── checker.rs       # validate_stage → ValidationReport (format-independent)
 ├── stage/
@@ -54,8 +54,10 @@ Design rules:
   `is_error()` is true for everything except `SkippedDueToDependency`.
 - `SecretProvider` (async trait): `health_check`, `get`, `get_all`, `set`,
   `delete`, `exists`, `list_keys`, `set_many` (default: sequential set).
-  `list_keys` never returns values. `values_readable()` defaults to `true`;
-  write-only providers (GitHub Actions) return `false` — presence is still
+  `list_keys` never returns values. `capabilities()` is required and
+  returns `ProviderCapabilities { can_read_values, can_list_keys,
+  can_delete, supports_scoping }` (FR-PRV-9, ADR-0018). When
+  `can_read_values` is `false` (GitHub Actions) presence is still
   enforced, format/pattern/length checks are skipped, and `pull` is
   refused before any network call.
 
@@ -126,8 +128,10 @@ else is false.
 - Values are **write-only** (sealed-box encryption, `crypto_box_seal`,
   keypair fetched from the `public-key` endpoint per scope). `get`/`get_all`
   return `****` placeholders with `write_only`/`masked` metadata;
-  `values_readable()` is `false`; the conformance suite is not wired up
-  (see `conformance.rs` docs) — wire-level tests use a mock HTTP server.
+  `capabilities()` reports `can_read_values: false` (plus `can_list_keys`,
+  `can_delete` and `supports_scoping`); the conformance suite runs its
+  capability-gated subset and skips value round trips (see
+  `conformance.rs` docs) — wire-level tests use a mock HTTP server.
 - Scope resolution (ADR-0013): per-secret
   `provider_options.github_actions.scope` ∈ {`repository`, `environment`}.
   Default: `environment` when the stage provider sets `environment:`,
@@ -195,9 +199,10 @@ setup gains OpenSSL prerequisites).
 See [testing.md](testing.md). Unit tests live next to the code
 (`#[cfg(test)]`), CLI integration in `tests/cli/` (one binary per stage via
 `main.rs` shims), end-to-end in `tests/e2e/`, fixtures under `tests/fixtures/`.
-The provider conformance suite (`src/providers/conformance.rs`) is shared
-(write-only providers are exempt — see §6A)
-and must pass for every provider.
+The provider conformance suite (`src/providers/conformance.rs`) is shared,
+capability-gated and returns its failures: every provider runs the checks
+its `capabilities()` declare (FR-PRV-9, ADR-0018 — see §6A) and must pass
+them all.
 
 ## 11. Known Limitations (honest list)
 

@@ -194,7 +194,7 @@ mod tests {
         };
         let provider = create_provider(&cfg, &IndexMap::new()).expect("provider should construct");
         assert_eq!(provider.name(), "github_actions");
-        assert!(!provider.values_readable());
+        assert!(!provider.capabilities().can_read_values);
         std::env::remove_var("SW_TEST_GHA_TOKEN");
     }
 

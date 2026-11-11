@@ -2,7 +2,7 @@
 //!
 //! Values are **write-only** — GitHub never returns secret values over the
 //! API. `get`/`get_all` therefore return masked placeholders and the
-//! provider reports `values_readable() == false`; the shared conformance
+//! provider reports `can_read_values: false` via `capabilities()`; the shared conformance
 //! suite is intentionally not wired up for this provider. Presence checks
 //! (`exists`, `list_keys`, `validate` dependency evaluation) all work.
 //!
@@ -77,7 +77,9 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::time::Duration;
 
-use super::traits::{DeleteResult, ProviderError, SecretProvider, SecretValue, WriteResult};
+use super::traits::{
+    DeleteResult, ProviderCapabilities, ProviderError, SecretProvider, SecretValue, WriteResult,
+};
 use crate::schema::types::ProviderSecretOptions;
 
 /// Placeholder used wherever a write-only provider must emit a value.
@@ -517,8 +519,13 @@ impl SecretProvider for GitHubActionsProvider {
         "github_actions"
     }
 
-    fn values_readable(&self) -> bool {
-        false
+    fn capabilities(&self) -> ProviderCapabilities {
+        ProviderCapabilities {
+            can_read_values: false,
+            can_list_keys: true,
+            can_delete: true,
+            supports_scoping: true,
+        }
     }
 
     async fn health_check(&self) -> Result<(), ProviderError> {
@@ -1114,7 +1121,9 @@ mod tests {
         assert_eq!(value.value, "****");
         assert_eq!(value.key, "FOO");
         assert_eq!(value.metadata.get("github_name").unwrap(), "FOO");
-        assert!(!p.values_readable());
+        let caps = p.capabilities();
+        assert!(!caps.can_read_values);
+        assert!(caps.can_list_keys && caps.can_delete && caps.supports_scoping);
     }
 
     // ─── list_keys reverse-mapping + merging ─────────────────
