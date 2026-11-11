@@ -58,8 +58,10 @@
 //! credential and continuing.
 //!
 //! Cross-origin *redirects* need no equivalent guard: `reqwest` removes
-//! `Authorization` when a redirect changes host (reqwest `src/redirect.rs`,
-//! `remove_sensitive_headers`).
+//! `Authorization` when a redirect changes host or port (reqwest
+//! `src/redirect.rs`, `remove_sensitive_headers`). Scheme is not part of that
+//! comparison, but an `https` → `http` downgrade changes the default port
+//! (443 → 80) and so is caught anyway.
 
 use async_trait::async_trait;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
