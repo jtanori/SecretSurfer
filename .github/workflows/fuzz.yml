@@ -6,10 +6,12 @@ name: Fuzz
 # regression rather than a discovery: the targets compile, the requested target
 # exists, the committed corpus still matches the fixtures, and every committed
 # seed replays without crashing a target. These steps fail the job. Note that
-# the job is not currently a *required status check*: server-side enforcement is
-# deferred on this plan (ADR-0011), so CI runs do not prevent a merge at all.
-# `scripts/branch-protection.json` — the payload to apply when enforcement is
-# switched on before 1.0 — lists `build-and-test` and `audit`, not this job.
+# the job is not a *required status check*, and neither is anything else yet:
+# server-side enforcement is deferred until before the first production release
+# (ADR-0011, #7), so today "CI and the soft safeguards do not prevent a merge"
+# (CONTRIBUTING.md). `scripts/branch-protection.json` — the payload to apply
+# when that gate is switched on — lists `build-and-test` and `audit`, not this
+# job.
 #
 # **Advisory** — the timed exploratory run. A crash it finds is a *finding* to
 # triage, so it is annotated, summarized and uploaded as an artifact without
