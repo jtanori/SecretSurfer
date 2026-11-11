@@ -11,6 +11,27 @@ pub struct SecretValue {
     pub metadata: HashMap<String, String>,
 }
 
+/// What a provider can do. Every provider declares this through
+/// [`SecretProvider::capabilities`]; the CLI and the shared conformance
+/// suite act on it (FR-PRV-9).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProviderCapabilities {
+    /// Secret **values** can be read back. Write-only backends (GitHub
+    /// Actions) return `false`: `get`/`get_all` yield masked placeholders,
+    /// value-dependent validation (format/pattern/length) is skipped —
+    /// presence is still enforced — and `pull` is refused before any
+    /// network call.
+    pub can_read_values: bool,
+    /// Keys can be listed without values (`list_keys`).
+    pub can_list_keys: bool,
+    /// Secrets can be deleted (`delete`).
+    pub can_delete: bool,
+    /// One provider instance can address several scopes (repository vs
+    /// environment, deployment targets). Scopes are bound at construction;
+    /// the trait itself is scope-less.
+    pub supports_scoping: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WriteResult {
     Created,
@@ -60,13 +81,9 @@ pub trait SecretProvider: Send + Sync {
     /// Human-readable provider name (used in output and reports).
     fn name(&self) -> &str;
 
-    /// Whether secret **values** can be read back. Write-only providers
-    /// (GitHub Actions) return `false`: `get`/`get_all` yield masked
-    /// placeholders, and value-dependent validation (format/pattern/length)
-    /// is skipped — presence is still enforced.
-    fn values_readable(&self) -> bool {
-        true
-    }
+    /// Declare what this provider can do. Required: every provider states
+    /// its capabilities explicitly instead of inheriting a default.
+    fn capabilities(&self) -> ProviderCapabilities;
 
     /// Check the provider is reachable and usable.
     async fn health_check(&self) -> Result<(), ProviderError>;

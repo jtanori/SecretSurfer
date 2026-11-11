@@ -54,11 +54,15 @@ Behavior:
   ` #` comments are stripped; multiline values via raw double-quoted blocks
   or `\n` escapes round-trip losslessly.
 
-Every readable provider must pass the shared conformance suite in
-`src/providers/conformance.rs` (health check, set/get/update, exists,
-list_keys, delete) — the `.env` provider runs it as a unit test.
-Write-only providers (`github_actions`) are exempt by design and instead
-verify encryption-on-the-wire against a mock HTTP server.
+Every provider runs the shared, capability-gated conformance suite in
+`src/providers/conformance.rs` (FR-PRV-9) for the checks its
+`capabilities()` declare: health check, set semantics and `exists` always;
+value round trips and the special-character round trip when
+`can_read_values`; `list_keys` and `delete` when declared. The suite
+returns its failures instead of panicking. The `.env` provider runs it as
+a unit test and passes every check. Write-only providers
+(`github_actions`) skip the value round trips and instead verify
+encryption-on-the-wire against a mock HTTP server.
 
 ## `github_actions` details
 
@@ -132,7 +136,15 @@ spelling/visibility, name rules).
 
 ## Design contract (all providers)
 
-- `get`/`get_all` may return values only when the backend supports it.
+- What a backend supports is declared through `capabilities()`
+  (FR-PRV-9, ADR-0018):
+
+  | provider | can_read_values | can_list_keys | can_delete | supports_scoping |
+  |---|---|---|---|---|
+  | `env_file` | yes | yes | yes | no |
+  | `github_actions` | no | yes | yes | yes |
+
+- `get`/`get_all` may return values only when `can_read_values` is set.
   GitHub Actions secrets are write-only; the provider exposes
   `exists()`/`list_keys()` and masks values as `****` on `get_all`
   (FR-PRV-4). `pull` is refused for such providers before any network call.

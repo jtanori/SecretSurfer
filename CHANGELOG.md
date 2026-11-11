@@ -17,6 +17,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Provider capability contract** (#71, ADR-0018): `ProviderCapabilities`
+  (`can_read_values`, `can_list_keys`, `can_delete`, `supports_scoping`) and a
+  required `capabilities()` on `SecretProvider` replace `values_readable()`;
+  the shared conformance suite is capability-gated and returns its failures.
+
 - Documented the agent-assisted code review and promotion workflow, including
   readiness, review, branch synchronization and post-merge verification (#66).
 

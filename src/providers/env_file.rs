@@ -298,6 +298,15 @@ impl SecretProvider for EnvFileProvider {
         "env_file"
     }
 
+    fn capabilities(&self) -> ProviderCapabilities {
+        ProviderCapabilities {
+            can_read_values: true,
+            can_list_keys: true,
+            can_delete: true,
+            supports_scoping: false,
+        }
+    }
+
     async fn health_check(&self) -> Result<(), ProviderError> {
         if self.path.exists() || self.create_if_missing {
             Ok(())
@@ -617,6 +626,7 @@ mod tests {
         let path = dir.path().join(".env.conf");
         std::fs::write(&path, "").unwrap();
         let p = EnvFileProvider::new(path.to_str().unwrap().to_string(), true);
-        crate::providers::conformance::run_suite(&p).await;
+        let failures = crate::providers::conformance::run_suite(&p).await;
+        assert!(failures.is_empty(), "{failures:#?}");
     }
 }
