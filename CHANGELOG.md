@@ -133,6 +133,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Dependabot: major version bumps are excluded from the `rust-dependencies`
+  group (`update-types: ["minor", "patch"]`) so breaking bumps land as
+  individual reviewable pull requests instead of grouped ones (the
+  `rand` 0.8 → 0.10 port churn was the trigger; recovered from session
+  branch `arena/0b420145`).
+
 - `stage::resolver::resolve_inheritance` is renamed to `inheritance_chain`
   (#72) — same semantics (base first, the stage itself last; cycles and
   unknown stages rejected).
