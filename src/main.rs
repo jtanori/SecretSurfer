@@ -544,9 +544,10 @@ async fn cmd_push(config: &str, stage: &str, from: Option<String>, dry_run: bool
         return Ok(0);
     }
 
-    let provider_label = effective_provider_config(&schema, stage)
+    let gha_provider = effective_provider_config(&schema, stage).ok();
+    let provider_label = gha_provider
         .map(|c| c.type_name().to_string())
-        .unwrap_or_else(|_| "provider".to_string());
+        .unwrap_or_else(|| "provider".to_string());
     println!(
         "{} {} secrets to {} ({})...",
         if dry_run {
@@ -561,9 +562,11 @@ async fn cmd_push(config: &str, stage: &str, from: Option<String>, dry_run: bool
 
     // For github_actions stages, compute the effective provider target
     // (scope + key_name) for each secret to print a truthful dry-run plan.
+    // The provider pick does not vary per key or by label — resolved once
+    // above (review nits on #88/#90).
     let gha_target = |key: &str| -> Option<String> {
         let def = schema.secrets.get(key);
-        match effective_provider_config(&schema, stage).ok()? {
+        match gha_provider? {
             ProviderConfig::GitHubActions { environment, .. } => {
                 let opts = def.and_then(|d| d.provider_options.get("github_actions"));
                 let scope = match (
@@ -881,7 +884,17 @@ fn cmd_info(config: &str) -> Result<i32> {
 
     println!("  {}", "Stages:".bold());
     for (name, cfg) in &schema.stages {
-        let provider_names: Vec<String> = cfg.providers.iter().map(|p| p.display_name()).collect();
+        // FR-SCH-7: when the stage omits `providers`, show what the chain
+        // supplies — every effective provider (base first, child last),
+        // each marked `(inherited)` — never an empty `[]`.
+        let provider_names: Vec<String> = if cfg.providers.is_empty() {
+            resolver::effective_providers(&schema, name)?
+                .iter()
+                .map(|p| format!("{} (inherited)", p.display_name()))
+                .collect()
+        } else {
+            cfg.providers.iter().map(|p| p.display_name()).collect()
+        };
         let inherited = cfg
             .inherits_from
             .as_deref()

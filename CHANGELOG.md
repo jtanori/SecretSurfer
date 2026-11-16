@@ -15,12 +15,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
-
-- `stage::resolver::resolve_inheritance` is renamed to `inheritance_chain`
-  (#72) — same semantics (base first, the stage itself last; cycles and
-  unknown stages rejected).
-
 ### Added
 
 - **Stage provider inheritance** (#72, FR-SCH-7): `effective_providers`
@@ -138,6 +132,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `docs/README.md` and `fuzz/README.md` point at them.
 
 ### Changed
+
+- `stage::resolver::resolve_inheritance` is renamed to `inheritance_chain`
+  (#72) — same semantics (base first, the stage itself last; cycles and
+  unknown stages rejected).
 
 - **Phase 2 re-scoped to "Environment Featured"**
   (`plans/phase-2-environment-featured.md`): v0.2.0 is the Shell, Vercel and
