@@ -561,9 +561,12 @@ async fn cmd_push(config: &str, stage: &str, from: Option<String>, dry_run: bool
 
     // For github_actions stages, compute the effective provider target
     // (scope + key_name) for each secret to print a truthful dry-run plan.
+    // The provider pick does not vary per key — resolve it once (review
+    // nit on #88).
+    let gha_provider = effective_provider_config(&schema, stage).ok();
     let gha_target = |key: &str| -> Option<String> {
         let def = schema.secrets.get(key);
-        match effective_provider_config(&schema, stage).ok()? {
+        match gha_provider? {
             ProviderConfig::GitHubActions { environment, .. } => {
                 let opts = def.and_then(|d| d.provider_options.get("github_actions"));
                 let scope = match (
@@ -881,7 +884,17 @@ fn cmd_info(config: &str) -> Result<i32> {
 
     println!("  {}", "Stages:".bold());
     for (name, cfg) in &schema.stages {
-        let provider_names: Vec<String> = cfg.providers.iter().map(|p| p.display_name()).collect();
+        // FR-SCH-7: when the stage omits `providers`, show what the chain
+        // supplies (the same pick the single-provider commands use),
+        // marked as inherited — never an empty `[]`.
+        let provider_names: Vec<String> = if cfg.providers.is_empty() {
+            match effective_provider_config(&schema, name) {
+                Ok(p) => vec![format!("{} (inherited)", p.display_name())],
+                Err(_) => Vec::new(),
+            }
+        } else {
+            cfg.providers.iter().map(|p| p.display_name()).collect()
+        };
         let inherited = cfg
             .inherits_from
             .as_deref()

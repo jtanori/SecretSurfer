@@ -211,3 +211,36 @@ secrets: {}
         ))
         .stdout(predicate::str::contains("'empty'"));
 }
+
+#[test]
+fn info_shows_inherited_provider_when_stage_omits_providers() {
+    // FR-SCH-7: `info` must show the chain-supplied provider for a stage
+    // that omits `providers` — never an empty `[]` (review finding on #88).
+    let schema = r#"
+version: "1"
+project:
+  name: "test"
+stages:
+  base:
+    providers:
+      - type: env_file
+        path: ".env.base"
+  staging:
+    inherits_from: base
+secrets:
+  KEY:
+    required: [staging]
+"#;
+    let dir = TempDir::new().unwrap();
+    fs::write(dir.path().join("secretweaver.yaml"), schema).unwrap();
+
+    sw().arg("info")
+        .arg("-c")
+        .arg(dir.path().join("secretweaver.yaml"))
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "staging [env_file (.env.base) (inherited)]",
+        ))
+        .stdout(predicate::str::contains("← base"));
+}
