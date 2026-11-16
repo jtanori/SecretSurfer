@@ -68,8 +68,9 @@
 //! reqwest follows with the header intact unless `ClientBuilder::https_only` is
 //! set — not set here, because the test suite points the base at `http` mock
 //! servers. Note that is a *redirect*-path gap only. The `Link` path is not
-//! exposed to it, because `ApiOrigin` compares scheme as well as host and port,
-//! so the guard is stricter than the redirect handling it relies on.
+//! exposed to it, because the guard compares scheme as well as host and port
+//! and scopes to the API base path (segment boundaries), so it is stricter
+//! than the redirect handling it relies on.
 
 use async_trait::async_trait;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
@@ -305,25 +306,37 @@ impl GitHubActionsProvider {
     }
 
     /// Refuse to attach the token to a URL that is not on the configured API
-    /// origin.
+    /// base: same origin (scheme, host, port) *and* under the base path at a
+    /// segment boundary (`/api/v3` does not admit `/api/v3x`). A base at the
+    /// origin root has no path to scope by and admits any path — that is the
+    /// shape of `https://api.github.com` and of every mock-server base.
     ///
     /// Fails closed in both directions: an off-origin target is rejected, and so
     /// is an `api_base` that cannot be parsed — a broken base URL is not a
     /// reason to let requests through unchecked.
     fn assert_on_api_origin(&self, url: &str) -> Result<(), ProviderError> {
-        let allowed = ApiOrigin::parse(&self.api_base).map_err(|e| {
+        let (allowed, allowed_path) = ApiOrigin::parse(&self.api_base).map_err(|e| {
             ProviderError::Validation(format!(
                 "configured GitHub API base URL is unusable: {e}. Check SW_GITHUB_API_URL \
                  (default {DEFAULT_API_BASE})."
             ))
         })?;
-        let target = ApiOrigin::parse(url)?;
+        let (target, target_path) = ApiOrigin::parse(url)?;
         if target != allowed {
             return Err(ProviderError::Validation(format!(
                 "refusing to send the GitHub token to {url}: it is not on the configured API \
                  origin {allowed} (set by SW_GITHUB_API_URL, default {DEFAULT_API_BASE}). A \
                  pagination `Link` header pointed off-origin, so either the base URL is \
                  misconfigured or the endpoint is hostile. The token was not sent."
+            )));
+        }
+        if !path_in_scope(&allowed_path, &target_path) {
+            return Err(ProviderError::Validation(format!(
+                "refusing to send the GitHub token to {url}: it is on the configured API \
+                 origin {allowed} but outside the API base path '{allowed_path}' (set by \
+                 SW_GITHUB_API_URL, default {DEFAULT_API_BASE}). A pagination `Link` header \
+                 pointed outside the API base path, so either the base URL is misconfigured \
+                 or the endpoint is hostile. The token was not sent."
             )));
         }
         Ok(())
@@ -727,14 +740,17 @@ impl std::fmt::Display for ApiOrigin {
 }
 
 impl ApiOrigin {
-    /// Parse `url` into a comparable origin, or explain why it is not usable.
+    /// Parse `url` into the parts that decide where a credential may go: the
+    /// comparable origin and the normalized path prefix (trailing slashes
+    /// trimmed, so `/api/v3` and `/api/v3/` agree; empty means the origin
+    /// root, which scopes nothing on the path).
     ///
     /// Default ports are folded in, so `https://api.github.com` and
     /// `https://api.github.com:443` are the same origin. A *different* explicit
     /// port is not: it is a different listener on that host, and for the local
     /// addresses a mock or proxy binds, the port is the only thing telling two
     /// services apart.
-    fn parse(url: &str) -> Result<Self, ProviderError> {
+    fn parse(url: &str) -> Result<(Self, String), ProviderError> {
         let parsed = reqwest::Url::parse(url).map_err(|e| {
             ProviderError::Validation(format!("'{url}' is not a valid absolute URL: {e}"))
         })?;
@@ -748,13 +764,88 @@ impl ApiOrigin {
             .host_str()
             .ok_or_else(|| ProviderError::Validation(format!("'{url}' has no host")))?
             .to_ascii_lowercase();
-        Ok(Self {
-            scheme,
-            host,
-            // Always Some once the scheme is http or https.
-            port: parsed.port_or_known_default().unwrap_or(0),
-        })
+        let path_prefix = parsed.path().trim_end_matches('/').to_string();
+        Ok((
+            Self {
+                scheme,
+                host,
+                // Always Some once the scheme is http or https.
+                port: parsed.port_or_known_default().unwrap_or(0),
+            },
+            path_prefix,
+        ))
     }
+}
+
+/// Whether `target_path` lies under the API base's `base_prefix` at a segment
+/// boundary: equal, or a subpath (`/api/v3` admits `/api/v3` and
+/// `/api/v3/repos/x`, not `/api/v3x` and not `/elsewhere`). Both arguments are
+/// normalized path prefixes (trailing slashes trimmed). An empty prefix — a
+/// base at the origin root — admits every path: `https://api.github.com`
+/// serves its whole API there, and the mock-server bases in the tests have no
+/// path at all.
+///
+/// Keep the encoded boundary check, but also check every percent-decoding
+/// layer after separator/dot-segment normalization. A proxy can decode `%2f`
+/// before routing, while `Url` leaves it encoded: `/api/v3/..%2f..%2fx` must
+/// not receive the token. Repeated decoding conservatively covers multiple
+/// proxy layers. Fail closed if decoding does not stabilize within eight passes
+/// to bound work on peer-controlled input. Ordinary encoded names still work.
+fn path_in_scope(base_prefix: &str, target_path: &str) -> bool {
+    if base_prefix.is_empty() {
+        return true;
+    }
+    if target_path != base_prefix && !target_path.starts_with(&format!("{base_prefix}/")) {
+        return false;
+    }
+    let mut base = base_prefix.as_bytes().to_vec();
+    let mut target = target_path.as_bytes().to_vec();
+    for _ in 0..8 {
+        if !routing_segments(&target).starts_with(&routing_segments(&base)) {
+            return false;
+        }
+        let decoded_base = decode_path_once(&base);
+        let decoded_target = decode_path_once(&target);
+        if decoded_base == base && decoded_target == target {
+            return true;
+        }
+        base = decoded_base;
+        target = decoded_target;
+    }
+    false
+}
+
+/// Compare routing paths as segments, treating backslashes conservatively as
+/// separators as well. Operate on bytes: percent-encoded names need not be UTF-8.
+fn routing_segments(path: &[u8]) -> Vec<&[u8]> {
+    let mut segments = Vec::new();
+    for segment in path.split(|b| matches!(b, b'/' | 0x5c)) {
+        match segment {
+            b"" | b"." => {}
+            b".." => {
+                segments.pop();
+            }
+            _ => segments.push(segment),
+        }
+    }
+    segments
+}
+
+fn decode_path_once(path: &[u8]) -> Vec<u8> {
+    let mut decoded = Vec::with_capacity(path.len());
+    let mut i = 0;
+    while i < path.len() {
+        if let [b'%', hi, lo, ..] = &path[i..] {
+            if let (Some(hi), Some(lo)) = ((*hi as char).to_digit(16), (*lo as char).to_digit(16)) {
+                decoded.push((hi * 16 + lo) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        decoded.push(path[i]);
+        i += 1;
+    }
+    decoded
 }
 
 /// Encrypt `plaintext` for GitHub's sealed-box (NaCl `crypto_box_seal`)
@@ -1394,19 +1485,55 @@ mod tests {
             .is_err());
     }
 
-    /// The guard is origin-scoped, so this pins the boundary rather than
-    /// leaving it to prose: a same-origin URL under a *different path* than the
-    /// configured base is still accepted, and therefore still receives the
-    /// token. Documented in `providers.md` and the CHANGELOG as a known
-    /// limitation. If this ever starts failing, the guard grew path scoping and
-    /// those two notes are stale.
+    /// The guard is scoped to the API base path at segment boundaries (#70):
+    /// a same-origin URL under a *different path* than the configured base is
+    /// refused before the token is attached. `/api/v3` admits `/api/v3` and
+    /// its subpaths; not `/api/v3x`, not `/elsewhere`.
     #[test]
-    fn origin_guard_does_not_scope_by_path() {
+    fn origin_guard_scopes_by_path() {
         let p = GitHubActionsProvider::new(REPO, None, TOKEN)
             .unwrap()
             .with_api_base("https://ghe.example.com/api/v3");
+        // Under the base path, at its boundary: fine.
         assert!(p
+            .assert_on_api_origin("https://ghe.example.com/api/v3/repos/x")
+            .is_ok());
+        assert!(p
+            .assert_on_api_origin("https://ghe.example.com/api/v3")
+            .is_ok());
+        assert!(p
+            .assert_on_api_origin("https://ghe.example.com/api/v3/")
+            .is_ok());
+        // A different path on the same origin: refused, token not sent.
+        let err = p
             .assert_on_api_origin("https://ghe.example.com/elsewhere/x")
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("outside the API base path"),
+            "{err}"
+        );
+        assert!(err.to_string().contains("/api/v3"), "{err}");
+        // Segment boundary: `/api/v3x` is not under `/api/v3`.
+        assert!(p
+            .assert_on_api_origin("https://ghe.example.com/api/v3x/repos")
+            .is_err());
+        // Dot segments are resolved by the URL parser before the check, so
+        // `/api/v3/../elsewhere` arrives as `/elsewhere` and is refused.
+        assert!(p
+            .assert_on_api_origin("https://ghe.example.com/api/v3/../elsewhere")
+            .is_err());
+    }
+
+    /// A base at the origin root scopes nothing on the path: `api.github.com`
+    /// serves its whole API there, and the mock-server bases in the tests have
+    /// no path at all.
+    #[test]
+    fn origin_root_base_admits_any_path() {
+        let p = GitHubActionsProvider::new(REPO, None, TOKEN)
+            .unwrap()
+            .with_api_base("https://api.github.com");
+        assert!(p
+            .assert_on_api_origin("https://api.github.com/anything/at/all")
             .is_ok());
     }
 
@@ -1421,6 +1548,98 @@ mod tests {
         let msg = err.to_string();
         assert!(msg.contains("SW_GITHUB_API_URL"), "{msg}");
         assert!(msg.contains("base URL is unusable"), "{msg}");
+    }
+
+    #[test]
+    fn origin_guard_rejects_encoded_path_traversal() {
+        for base in [
+            "https://ghe.example.com/api/v3",
+            "https://ghe.example.com/api/v3/",
+        ] {
+            let p = GitHubActionsProvider::new(REPO, None, TOKEN)
+                .unwrap()
+                .with_api_base(base);
+            for suffix in [
+                "/api/v3/..%2f..%2felsewhere",
+                "/api/v3/%2e%2e%2F%2e%2e%2Felsewhere",
+                "/api/v3/%2F..%2F..%2Felsewhere",
+                "/api/v3/..%5c..%5celsewhere",
+                "/api/v3/%252e%252e%252f%252e%252e%252felsewhere",
+                "/api/v3%2Fx",
+            ] {
+                let target = format!("https://ghe.example.com{suffix}");
+                assert!(
+                    p.assert_on_api_origin(&target).is_err(),
+                    "accepted {target}"
+                );
+            }
+            for suffix in [
+                "/api/v3/repos/x/environments/prod%2Fblue/secrets",
+                "/api/v3/repos/x/environments/100%25/secrets",
+                "/api/v3/repos/x/environments/caf%C3%A9/secrets",
+                "/api/v3/repos/x/environments/a%20b/secrets",
+                "/api/v3/repos/x?page=2",
+            ] {
+                let target = format!("https://ghe.example.com{suffix}");
+                assert!(p.assert_on_api_origin(&target).is_ok(), "refused {target}");
+            }
+        }
+    }
+
+    #[test]
+    fn path_scope_bounds_nested_decoding_work() {
+        let mut nested = "%41".to_string();
+        for _ in 0..10 {
+            nested = nested.replace('%', "%25");
+        }
+        assert!(!path_in_scope("/api/v3", &format!("/api/v3/{nested}")));
+        assert!(path_in_scope("/api/v3", "/api/v3/%41"));
+        assert!(path_in_scope("", &format!("/api/v3/{nested}")));
+    }
+
+    #[tokio::test]
+    async fn list_keys_refuses_an_encoded_traversal_link() {
+        let server = MockServer::start().await;
+        let list_path = format!("/api/v3/repos/{REPO}/actions/secrets");
+        Mock::given(method("GET"))
+            .and(path(list_path.as_str()))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header(
+                        "Link",
+                        format!(
+                            "<{}/api/v3/..%2f..%2felsewhere>; rel=\"next\"",
+                            server.uri()
+                        ),
+                    )
+                    .set_body_json(json!({"secrets": [{"name": "PAGE_ONE"}]})),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"secrets": []})))
+            .with_priority(10)
+            .mount(&server)
+            .await;
+        let p = GitHubActionsProvider::new(REPO, None, TOKEN)
+            .unwrap()
+            .with_api_base(&format!("{}/api/v3", server.uri()));
+        let result = p.list_keys().await;
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(
+            requests.len(),
+            1,
+            "guard sent an extra request: {:?}",
+            requests
+                .iter()
+                .map(|r| (&r.url, &r.headers))
+                .collect::<Vec<_>>()
+        );
+        let err = result.unwrap_err();
+        assert!(
+            err.to_string().contains("outside the API base path"),
+            "{err}"
+        );
     }
 
     // ─── error mapping ───────────────────────────────────────
