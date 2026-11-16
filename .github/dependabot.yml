@@ -8,6 +8,13 @@ updates:
     groups:
       rust-dependencies:
         patterns: ["*"]
+        # Keep major versions out of the group: breaking bumps (e.g. thiserror
+        # 1 → 2, colored 2 → 3) land as individual pull requests so each can
+        # be reviewed and fixed on its own. For 0.x crates Dependabot still
+        # classifies breaking bumps as minor, so rand 0.8 → 0.10 and base64
+        # 0.22 → 0.23 remain grouped — those needed the code/dependency-port
+        # follow-up (see PR #56).
+        update-types: ["minor", "patch"]
 
   - package-ecosystem: github-actions
     directory: "/"
