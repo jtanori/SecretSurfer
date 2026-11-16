@@ -126,7 +126,11 @@ endpoint you should not be pointing a PAT at.
 The check covers the origin *and* the API base path: with a
 `SW_GITHUB_API_URL` like `https://ghe.example.com/api/v3`, a `Link` URL on the
 same host but a different path (`…/elsewhere`, or a look-alike `…/api/v3x`) is
-refused before the token is attached. A base at the origin root
+refused before the token is attached. The check is applied at every
+percent-decoding layer (with backslashes treated as separators and `..`
+resolved), so an encoded traversal such as `..%2f..%2f` in a `Link` URL is
+refused as well; a path that stays encoded beyond eight decoding layers is
+refused conservatively. A base at the origin root
 (`https://api.github.com`) serves its whole API there and therefore scopes
 nothing on the path.
 

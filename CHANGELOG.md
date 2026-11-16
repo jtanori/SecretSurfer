@@ -243,8 +243,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   redirect changes host or port. The guard also scopes to the API base path
   at segment boundaries (#70): with a base like `https://ghe.example.com/api/v3`,
   a `Link` URL on the same origin but a different path (`…/elsewhere`, or a
-  look-alike `…/api/v3x`) is refused before the token is attached; a base at
-  the origin root scopes nothing on the path.
+  look-alike `…/api/v3x`) is refused before the token is attached; the check
+  is applied at every percent-decoding layer (backslashes treated as
+  separators, `..` resolved), so encoded traversal like `..%2f..%2f` is
+  refused too, and a path that stays encoded beyond eight decoding layers is
+  refused conservatively. A base at the origin root scopes nothing on the
+  path.
 - Security response procedure (#38): `docs/engineering/security-response.md`
   holds the runbooks for a leaked secret value and for a vulnerability
   report, severity levels, the credential inventory, a pre-publication gate
