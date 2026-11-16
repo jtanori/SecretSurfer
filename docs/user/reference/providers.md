@@ -123,11 +123,12 @@ be able to move your credential elsewhere just by answering a request. A
 refusal therefore means either a misconfigured `SW_GITHUB_API_URL` or an
 endpoint you should not be pointing a PAT at.
 
-The check is on the origin only, not the path: if your `SW_GITHUB_API_URL` sits
-on a host that serves things other than the API (a shared GHES host, or an
-API path behind a general-purpose proxy), a `Link` URL under a *different path
-on that same host* is still sent the token. Point the base at a host that only
-serves the API if that distinction matters to you.
+The check covers the origin *and* the API base path: with a
+`SW_GITHUB_API_URL` like `https://ghe.example.com/api/v3`, a `Link` URL on the
+same host but a different path (`…/elsewhere`, or a look-alike `…/api/v3x`) is
+refused before the token is attached. A base at the origin root
+(`https://api.github.com`) serves its whole API there and therefore scopes
+nothing on the path.
 
 **Values** are encrypted client-side (NaCl sealed box, `crypto_box_seal`)
 against the per-scope public key; 401/403/404/422 map to errors with

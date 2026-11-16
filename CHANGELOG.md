@@ -240,10 +240,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   base, not a hardcoded `api.github.com`, because `SW_GITHUB_API_URL`
   legitimately points at GitHub Enterprise Server. Cross-origin redirects
   needed no matching guard: `reqwest` already drops `Authorization` when a
-  redirect changes host or port. The guard is origin-scoped, not
-  path-scoped: a `Link` URL on the same host and port but a different path
-  still receives the token, so a base on a host that serves more than the API
-  is not fully isolated.
+  redirect changes host or port. The guard also scopes to the API base path
+  at segment boundaries (#70): with a base like `https://ghe.example.com/api/v3`,
+  a `Link` URL on the same origin but a different path (`…/elsewhere`, or a
+  look-alike `…/api/v3x`) is refused before the token is attached; a base at
+  the origin root scopes nothing on the path.
 - Security response procedure (#38): `docs/engineering/security-response.md`
   holds the runbooks for a leaked secret value and for a vulnerability
   report, severity levels, the credential inventory, a pre-publication gate

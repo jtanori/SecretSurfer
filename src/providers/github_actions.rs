@@ -68,8 +68,9 @@
 //! reqwest follows with the header intact unless `ClientBuilder::https_only` is
 //! set — not set here, because the test suite points the base at `http` mock
 //! servers. Note that is a *redirect*-path gap only. The `Link` path is not
-//! exposed to it, because `ApiOrigin` compares scheme as well as host and port,
-//! so the guard is stricter than the redirect handling it relies on.
+//! exposed to it, because the guard compares scheme as well as host and port
+//! and scopes to the API base path (segment boundaries), so it is stricter
+//! than the redirect handling it relies on.
 
 use async_trait::async_trait;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
@@ -305,25 +306,37 @@ impl GitHubActionsProvider {
     }
 
     /// Refuse to attach the token to a URL that is not on the configured API
-    /// origin.
+    /// base: same origin (scheme, host, port) *and* under the base path at a
+    /// segment boundary (`/api/v3` does not admit `/api/v3x`). A base at the
+    /// origin root has no path to scope by and admits any path — that is the
+    /// shape of `https://api.github.com` and of every mock-server base.
     ///
     /// Fails closed in both directions: an off-origin target is rejected, and so
     /// is an `api_base` that cannot be parsed — a broken base URL is not a
     /// reason to let requests through unchecked.
     fn assert_on_api_origin(&self, url: &str) -> Result<(), ProviderError> {
-        let allowed = ApiOrigin::parse(&self.api_base).map_err(|e| {
+        let (allowed, allowed_path) = ApiOrigin::parse(&self.api_base).map_err(|e| {
             ProviderError::Validation(format!(
                 "configured GitHub API base URL is unusable: {e}. Check SW_GITHUB_API_URL \
                  (default {DEFAULT_API_BASE})."
             ))
         })?;
-        let target = ApiOrigin::parse(url)?;
+        let (target, target_path) = ApiOrigin::parse(url)?;
         if target != allowed {
             return Err(ProviderError::Validation(format!(
                 "refusing to send the GitHub token to {url}: it is not on the configured API \
                  origin {allowed} (set by SW_GITHUB_API_URL, default {DEFAULT_API_BASE}). A \
                  pagination `Link` header pointed off-origin, so either the base URL is \
                  misconfigured or the endpoint is hostile. The token was not sent."
+            )));
+        }
+        if !path_in_scope(&allowed_path, &target_path) {
+            return Err(ProviderError::Validation(format!(
+                "refusing to send the GitHub token to {url}: it is on the configured API \
+                 origin {allowed} but outside the API base path '{allowed_path}' (set by \
+                 SW_GITHUB_API_URL, default {DEFAULT_API_BASE}). A pagination `Link` header \
+                 pointed outside the API base path, so either the base URL is misconfigured \
+                 or the endpoint is hostile. The token was not sent."
             )));
         }
         Ok(())
@@ -727,14 +740,17 @@ impl std::fmt::Display for ApiOrigin {
 }
 
 impl ApiOrigin {
-    /// Parse `url` into a comparable origin, or explain why it is not usable.
+    /// Parse `url` into the parts that decide where a credential may go: the
+    /// comparable origin and the normalized path prefix (trailing slashes
+    /// trimmed, so `/api/v3` and `/api/v3/` agree; empty means the origin
+    /// root, which scopes nothing on the path).
     ///
     /// Default ports are folded in, so `https://api.github.com` and
     /// `https://api.github.com:443` are the same origin. A *different* explicit
     /// port is not: it is a different listener on that host, and for the local
     /// addresses a mock or proxy binds, the port is the only thing telling two
     /// services apart.
-    fn parse(url: &str) -> Result<Self, ProviderError> {
+    fn parse(url: &str) -> Result<(Self, String), ProviderError> {
         let parsed = reqwest::Url::parse(url).map_err(|e| {
             ProviderError::Validation(format!("'{url}' is not a valid absolute URL: {e}"))
         })?;
@@ -748,13 +764,35 @@ impl ApiOrigin {
             .host_str()
             .ok_or_else(|| ProviderError::Validation(format!("'{url}' has no host")))?
             .to_ascii_lowercase();
-        Ok(Self {
-            scheme,
-            host,
-            // Always Some once the scheme is http or https.
-            port: parsed.port_or_known_default().unwrap_or(0),
-        })
+        let path_prefix = parsed.path().trim_end_matches('/').to_string();
+        Ok((
+            Self {
+                scheme,
+                host,
+                // Always Some once the scheme is http or https.
+                port: parsed.port_or_known_default().unwrap_or(0),
+            },
+            path_prefix,
+        ))
     }
+}
+
+/// Whether `target_path` lies under the API base's `base_prefix` at a segment
+/// boundary: equal, or a subpath (`/api/v3` admits `/api/v3` and
+/// `/api/v3/repos/x`, not `/api/v3x` and not `/elsewhere`). Both arguments are
+/// normalized path prefixes (trailing slashes trimmed). An empty prefix — a
+/// base at the origin root — admits every path: `https://api.github.com`
+/// serves its whole API there, and the mock-server bases in the tests have no
+/// path at all.
+///
+/// `reqwest::Url` resolves dot segments at parse time (`/api/v3/../x` arrives
+/// here as `/x`), so there is no traversal bypass; anything that is not
+/// clearly under the prefix is refused, not sent.
+fn path_in_scope(base_prefix: &str, target_path: &str) -> bool {
+    if base_prefix.is_empty() {
+        return true;
+    }
+    target_path == base_prefix || target_path.starts_with(&format!("{base_prefix}/"))
 }
 
 /// Encrypt `plaintext` for GitHub's sealed-box (NaCl `crypto_box_seal`)
@@ -1394,19 +1432,55 @@ mod tests {
             .is_err());
     }
 
-    /// The guard is origin-scoped, so this pins the boundary rather than
-    /// leaving it to prose: a same-origin URL under a *different path* than the
-    /// configured base is still accepted, and therefore still receives the
-    /// token. Documented in `providers.md` and the CHANGELOG as a known
-    /// limitation. If this ever starts failing, the guard grew path scoping and
-    /// those two notes are stale.
+    /// The guard is scoped to the API base path at segment boundaries (#70):
+    /// a same-origin URL under a *different path* than the configured base is
+    /// refused before the token is attached. `/api/v3` admits `/api/v3` and
+    /// its subpaths; not `/api/v3x`, not `/elsewhere`.
     #[test]
-    fn origin_guard_does_not_scope_by_path() {
+    fn origin_guard_scopes_by_path() {
         let p = GitHubActionsProvider::new(REPO, None, TOKEN)
             .unwrap()
             .with_api_base("https://ghe.example.com/api/v3");
+        // Under the base path, at its boundary: fine.
         assert!(p
+            .assert_on_api_origin("https://ghe.example.com/api/v3/repos/x")
+            .is_ok());
+        assert!(p
+            .assert_on_api_origin("https://ghe.example.com/api/v3")
+            .is_ok());
+        assert!(p
+            .assert_on_api_origin("https://ghe.example.com/api/v3/")
+            .is_ok());
+        // A different path on the same origin: refused, token not sent.
+        let err = p
             .assert_on_api_origin("https://ghe.example.com/elsewhere/x")
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("outside the API base path"),
+            "{err}"
+        );
+        assert!(err.to_string().contains("/api/v3"), "{err}");
+        // Segment boundary: `/api/v3x` is not under `/api/v3`.
+        assert!(p
+            .assert_on_api_origin("https://ghe.example.com/api/v3x/repos")
+            .is_err());
+        // Dot segments are resolved by the URL parser before the check, so
+        // `/api/v3/../elsewhere` arrives as `/elsewhere` and is refused.
+        assert!(p
+            .assert_on_api_origin("https://ghe.example.com/api/v3/../elsewhere")
+            .is_err());
+    }
+
+    /// A base at the origin root scopes nothing on the path: `api.github.com`
+    /// serves its whole API there, and the mock-server bases in the tests have
+    /// no path at all.
+    #[test]
+    fn origin_root_base_admits_any_path() {
+        let p = GitHubActionsProvider::new(REPO, None, TOKEN)
+            .unwrap()
+            .with_api_base("https://api.github.com");
+        assert!(p
+            .assert_on_api_origin("https://api.github.com/anything/at/all")
             .is_ok());
     }
 
