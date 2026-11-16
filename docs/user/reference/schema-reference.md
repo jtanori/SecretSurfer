@@ -29,7 +29,9 @@ groups:                 # optional, logical organization for bulk operations
 
 Each stage maps to one or more providers. Provider order matters: the CLI
 uses the **first** provider for `validate`, `push`, `pull`, `list` and `diff`
-(multi-provider fan-out is a Phase 2 feature).
+(multi-provider fan-out is a Phase 2 feature). A stage with `inherits_from`
+may omit `providers` altogether — the CLI then uses the first provider of the
+nearest ancestor that declares one (FR-SCH-7).
 
 Supported providers in this build:
 
@@ -76,6 +78,25 @@ check`. The resolver lives in `src/stage/resolver.rs` and is enforced by
 `validate`, `list` and `diff` — an inherited requirement behaves exactly as
 if declared on the child stage (including `required_when` conditions whose
 stages match any stage in the chain).
+
+Providers are inherited too (FR-SCH-7): the effective providers of a stage
+are those of the whole chain, base first and child last
+(`effective_providers`). A child stage may therefore omit `providers`
+entirely:
+
+```yaml
+stages:
+  local:
+    providers:
+      - type: env_file
+        path: ".env.local"
+  staging:
+    inherits_from: local        # uses local's provider
+```
+
+A chain without any provider is an error that names the stage — `check`
+rejects it up front. `info` shows each provider's `display_name()` (e.g.
+`env_file (.env.local)`) next to the parent stage: `staging ← local`.
 
 ### Schema strictness
 
@@ -186,7 +207,8 @@ reference defined secrets (enforced by `check`).
 2. `version == "1"`.
 3. At least one stage.
 4. All stage references exist (`required`, `optional`, `required_when.stages`,
-   per-stage `default` keys, `inherits_from` — acyclic).
+   per-stage `default` keys, `inherits_from` — acyclic), and every stage's
+   inheritance chain contains at least one provider (FR-SCH-7).
 5. `enum` secrets declare non-empty `enum_values`.
 6. All `pattern` regexes compile.
 7. `min_length <= max_length`.

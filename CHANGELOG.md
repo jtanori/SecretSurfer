@@ -17,6 +17,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Stage provider inheritance** (#72, FR-SCH-7): `effective_providers`
+  (the whole chain's providers, base first and child last; an error naming
+  the stage when the chain declares none) and `effective_secrets`
+  (`(name, is_required)` in declaration order) join the resolver. A stage
+  with `inherits_from` may omit `providers`; single-provider commands fall
+  back to the nearest ancestor's provider, and `check` rejects a chain
+  without any provider. `info` shows each provider's `display_name()` and
+  the parent stage (`staging ← base`).
+
 - **Provider capability contract** (#71, ADR-0018): `ProviderCapabilities`
   (`can_read_values`, `can_list_keys`, `can_delete`, `supports_scoping`) and a
   required `capabilities()` on `SecretProvider` replace `values_readable()`;
@@ -123,6 +132,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `docs/README.md` and `fuzz/README.md` point at them.
 
 ### Changed
+
+- `stage::resolver::resolve_inheritance` is renamed to `inheritance_chain`
+  (#72) — same semantics (base first, the stage itself last; cycles and
+  unknown stages rejected).
 
 - **Phase 2 re-scoped to "Environment Featured"**
   (`plans/phase-2-environment-featured.md`): v0.2.0 is the Shell, Vercel and
