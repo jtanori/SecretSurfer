@@ -13,6 +13,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use secretweaver::engine::checker;
+use secretweaver::engine::orchestrator::Orchestrator;
 use secretweaver::providers;
 use secretweaver::providers::traits::SecretProvider;
 use secretweaver::schema::dependency::{DependencyGraph, ValidationIssue};
@@ -216,7 +217,8 @@ fn load_schema(path: &str) -> Result<SecretWeaverSchema> {
 /// The provider a single-provider command uses for `stage`: the stage's own
 /// first provider or — when the stage omits `providers` because it inherits
 /// (FR-SCH-7) — the first provider of the nearest ancestor that declares
-/// one. The multi-provider orchestrator (#15) will replace this pick.
+/// one. Used only to pick default file paths (`push --from`, `pull`
+/// output); every provider operation goes through the orchestrator.
 fn effective_provider_config<'s>(
     schema: &'s SecretWeaverSchema,
     stage: &str,
@@ -229,16 +231,35 @@ fn effective_provider_config<'s>(
         .ok_or_else(|| anyhow::anyhow!("Stage '{}' has no providers (including inherited)", stage))
 }
 
-/// Create the provider for a stage, resolving any relative `env_file` paths
-/// against the directory that contains the schema (not the CWD).
-fn get_provider_for_stage(
+/// Build the multi-provider orchestrator for a stage (FR-PRV-7): every
+/// provider of the stage's effective chain (base first), each skipped with
+/// a named ⚠ warning when construction fails (missing credentials,
+/// invalid configuration, ...). An error when no provider is usable.
+///
+/// Returns the resolved configs alongside the orchestrator, aligned with
+/// its provider order (the push plan prints per-provider targets).
+fn build_orchestrator(
     schema: &SecretWeaverSchema,
     schema_dir: &Path,
     stage: &str,
-) -> Result<Box<dyn providers::traits::SecretProvider>> {
-    let provider_cfg = effective_provider_config(schema, stage)?;
-    let resolved = providers::resolve_against_schema_dir(schema_dir, provider_cfg);
-    providers::create_provider(&resolved, &schema.secrets).map_err(|e| anyhow::anyhow!("{}", e))
+) -> Result<(Orchestrator, Vec<ProviderConfig>)> {
+    let mut usable: Vec<Box<dyn SecretProvider>> = Vec::new();
+    let mut configs: Vec<ProviderConfig> = Vec::new();
+    for cfg in resolver::effective_providers(schema, stage)? {
+        let display_name = cfg.display_name();
+        let resolved = providers::resolve_against_schema_dir(schema_dir, &cfg);
+        match providers::create_provider(&resolved, &schema.secrets) {
+            Ok(p) => {
+                usable.push(p);
+                configs.push(resolved);
+            }
+            Err(e) => eprintln!("⚠ Provider {display_name} skipped: {e}"),
+        }
+    }
+    if usable.is_empty() {
+        anyhow::bail!("No usable providers for stage '{}'", stage);
+    }
+    Ok((Orchestrator::new(usable), configs))
 }
 
 // ─── init ────────────────────────────────────────────────────
@@ -378,8 +399,26 @@ async fn cmd_validate(
     format: &OutputFormat,
 ) -> Result<i32> {
     let schema = load_schema(config)?;
-    let provider = get_provider_for_stage(&schema, &schema_dir(config), stage)?;
-    let report = checker::validate_stage(&schema, stage, provider.as_ref()).await?;
+    let (orch, _) = build_orchestrator(&schema, &schema_dir(config), stage)?;
+    // Decision D2 (plans/phase-2-completion.md): `validate` reads the
+    // merged view across the stage's providers — later providers override
+    // earlier ones — with write-only keys masked.
+    let secrets = orch
+        .get_all_merged()
+        .await
+        .map_err(|e| anyhow::anyhow!("{}", e))?;
+    let masked: std::collections::HashSet<String> = secrets
+        .iter()
+        .filter(|s| {
+            s.metadata
+                .get("write_only")
+                .map(|v| v == "true")
+                .unwrap_or(false)
+        })
+        .map(|s| s.key.clone())
+        .collect();
+    let present: HashMap<String, String> = secrets.into_iter().map(|s| (s.key, s.value)).collect();
+    let report = checker::validate_present(&schema, stage, present, &masked)?;
 
     match format {
         OutputFormat::Json => {
@@ -508,12 +547,17 @@ fn format_issue(issue: &ValidationIssue) -> String {
 async fn cmd_push(config: &str, stage: &str, from: Option<String>, dry_run: bool) -> Result<i32> {
     let schema = load_schema(config)?;
     let schema_dir = schema_dir(config);
-    // Dry-run never touches the provider — construct it lazily so a plan
-    // can be printed without credentials.
-    let provider = if dry_run {
+    // Dry-run never touches providers (FR-PRV-7): the plan is built from
+    // provider *configs* so it prints without credentials. Real pushes fan
+    // out through the orchestrator (one write per provider).
+    let plan_cfgs: Vec<ProviderConfig> = resolver::effective_providers(&schema, stage)?
+        .into_iter()
+        .map(|c| providers::resolve_against_schema_dir(&schema_dir, &c))
+        .collect();
+    let push_setup = if dry_run {
         None
     } else {
-        Some(get_provider_for_stage(&schema, &schema_dir, stage)?)
+        Some(build_orchestrator(&schema, &schema_dir, stage)?)
     };
 
     // `--from` is resolved against the caller's CWD; the schema's own
@@ -544,10 +588,15 @@ async fn cmd_push(config: &str, stage: &str, from: Option<String>, dry_run: bool
         return Ok(0);
     }
 
-    let gha_provider = effective_provider_config(&schema, stage).ok();
-    let provider_label = gha_provider
-        .map(|c| c.type_name().to_string())
-        .unwrap_or_else(|| "provider".to_string());
+    let multi = plan_cfgs.len() > 1;
+    let provider_label = if multi {
+        format!("{} providers", plan_cfgs.len())
+    } else {
+        plan_cfgs
+            .first()
+            .map(|c| c.type_name().to_string())
+            .unwrap_or_else(|| "provider".to_string())
+    };
     println!(
         "{} {} secrets to {} ({})...",
         if dry_run {
@@ -560,13 +609,13 @@ async fn cmd_push(config: &str, stage: &str, from: Option<String>, dry_run: bool
         stage
     );
 
-    // For github_actions stages, compute the effective provider target
-    // (scope + key_name) for each secret to print a truthful dry-run plan.
-    // The provider pick does not vary per key or by label — resolved once
-    // above (review nits on #88/#90).
-    let gha_target = |key: &str| -> Option<String> {
+    // Per-provider plan target (scope + key_name) for each secret, for a
+    // truthful dry-run plan and for the push lines. Resolved from the
+    // provider config — never from a constructed provider (review nits on
+    // #88/#90).
+    let plan_target = |cfg: &ProviderConfig, key: &str| -> Option<String> {
         let def = schema.secrets.get(key);
-        match gha_provider? {
+        match cfg {
             ProviderConfig::GitHubActions { environment, .. } => {
                 let opts = def.and_then(|d| d.provider_options.get("github_actions"));
                 let scope = match (
@@ -590,46 +639,76 @@ async fn cmd_push(config: &str, stage: &str, from: Option<String>, dry_run: bool
         }
     };
 
+    let mut failed: usize = 0;
     for s in &secrets {
-        let plan = gha_target(&s.key);
         if dry_run {
-            match &plan {
-                Some(target) => println!(
-                    "  {} {} {} [{}]",
-                    "→".cyan(),
-                    s.key,
-                    format!("→ {target}").dimmed(),
-                    "dry run".dimmed()
-                ),
-                None => println!("  {} {} [{}]", "→".cyan(), s.key, "dry run".dimmed()),
+            for cfg in &plan_cfgs {
+                let tail = match (multi, plan_target(cfg, &s.key)) {
+                    (false, Some(target)) => format!("→ {target}"),
+                    (false, None) => String::new(),
+                    (true, Some(target)) => format!("→ {}: {target}", cfg.type_name()),
+                    (true, None) => format!("→ {}", cfg.type_name()),
+                };
+                if tail.is_empty() {
+                    println!("  {} {} [{}]", "→".cyan(), s.key, "dry run".dimmed());
+                } else {
+                    println!(
+                        "  {} {} {} [{}]",
+                        "→".cyan(),
+                        s.key,
+                        tail.dimmed(),
+                        "dry run".dimmed()
+                    );
+                }
             }
             continue;
         }
-        let Some(provider) = provider.as_ref() else {
-            anyhow::bail!("internal error: provider not constructed for non-dry-run push");
-        };
-        let result = provider
-            .set(&s.key, &s.value)
+        let (orch, usable_cfgs) = push_setup.as_ref().expect("setup built for non-dry-run");
+        for (i, (pname, result)) in orch
+            .push_all(&s.key, &s.value)
             .await
-            .map_err(|e| anyhow::anyhow!("{}", e))?;
-        let tag = match result {
-            providers::traits::WriteResult::Created => "created".green(),
-            providers::traits::WriteResult::Updated => "updated".yellow(),
-            providers::traits::WriteResult::Unchanged => "unchanged".dimmed(),
-        };
-        match &plan {
-            Some(target) => println!(
-                "  {} {} {} [{}]",
-                "✓".green(),
-                s.key,
-                format!("→ {target}").dimmed(),
-                tag
-            ),
-            None => println!("  {} {} [{}]", "✓".green(), s.key, tag),
+            .into_iter()
+            .enumerate()
+        {
+            let tail = match (multi, plan_target(&usable_cfgs[i], &s.key)) {
+                (false, Some(target)) => format!("→ {target}"),
+                (false, None) => String::new(),
+                (true, Some(target)) => format!("→ {pname}: {target}"),
+                (true, None) => format!("→ {pname}"),
+            };
+            match result {
+                Ok(res) => {
+                    let tag = match res {
+                        providers::traits::WriteResult::Created => "created".green(),
+                        providers::traits::WriteResult::Updated => "updated".yellow(),
+                        providers::traits::WriteResult::Unchanged => "unchanged".dimmed(),
+                    };
+                    if tail.is_empty() {
+                        println!("  {} {} [{}]", "✓".green(), s.key, tag);
+                    } else {
+                        println!("  {} {} {} [{}]", "✓".green(), s.key, tail.dimmed(), tag);
+                    }
+                }
+                Err(e) => {
+                    // A provider that fails is reported by name; the
+                    // command exits 1 after all providers were attempted
+                    // (FR-PRV-7).
+                    failed += 1;
+                    let err = e.to_string().red();
+                    if tail.is_empty() {
+                        println!("  {} {} [{}]", "✗".red(), s.key, err);
+                    } else {
+                        println!("  {} {} {} [{}]", "✗".red(), s.key, tail.dimmed(), err);
+                    }
+                }
+            }
         }
     }
 
     if !dry_run {
+        if failed > 0 {
+            anyhow::bail!("push failed for {} secret/provider pair(s)", failed);
+        }
         println!("Done! {} secrets pushed.", secrets.len());
     }
     Ok(0)
@@ -640,19 +719,21 @@ async fn cmd_push(config: &str, stage: &str, from: Option<String>, dry_run: bool
 async fn cmd_pull(config: &str, stage: &str, output: Option<String>) -> Result<i32> {
     let schema = load_schema(config)?;
     let schema_dir = schema_dir(config);
-    let provider = get_provider_for_stage(&schema, &schema_dir, stage)?;
-    if !provider.capabilities().can_read_values {
+    let (orch, _) = build_orchestrator(&schema, &schema_dir, stage)?;
+    // Never read values from a write-only provider (FR-PRV-9): `pull`
+    // merges the readable providers only.
+    if orch.first_readable().is_none() {
         anyhow::bail!(
             "pull is not supported for the '{}' provider: secret values are write-only and can \
              never be read back. Seed local files from your team's `.env.<stage>` instead — e.g. \
              `secretweaver push --from .env.{} --stage {}`.",
-            provider.name(),
+            orch.provider_names().join(", "),
             stage,
             stage
         );
     }
-    let secrets = provider
-        .get_all()
+    let secrets = orch
+        .get_all_merged_readable()
         .await
         .map_err(|e| anyhow::anyhow!("{}", e))?;
 
@@ -685,9 +766,11 @@ async fn cmd_pull(config: &str, stage: &str, output: Option<String>) -> Result<i
 async fn cmd_list(config: &str, stage: &str, show_values: bool) -> Result<i32> {
     let schema = load_schema(config)?;
     let schema_dir = schema_dir(config);
-    let provider = get_provider_for_stage(&schema, &schema_dir, stage)?;
-    let secrets = provider
-        .get_all()
+    let (orch, _) = build_orchestrator(&schema, &schema_dir, stage)?;
+    // Merged view across the stage's providers; write-only providers
+    // contribute masked placeholders (FR-PRV-7).
+    let secrets = orch
+        .get_all_merged()
         .await
         .map_err(|e| anyhow::anyhow!("{}", e))?;
     let secret_map: HashMap<String, String> =
@@ -809,9 +892,10 @@ fn generate_random(length: usize, charset: &str) -> String {
 async fn cmd_diff(config: &str, stage: &str) -> Result<i32> {
     let schema = load_schema(config)?;
     let schema_dir = schema_dir(config);
-    let provider = get_provider_for_stage(&schema, &schema_dir, stage)?;
-    let keys = provider
-        .list_keys()
+    let (orch, _) = build_orchestrator(&schema, &schema_dir, stage)?;
+    // Union of the keys across the stage's providers (FR-PRV-7).
+    let keys = orch
+        .list_all_keys()
         .await
         .map_err(|e| anyhow::anyhow!("{}", e))?;
 

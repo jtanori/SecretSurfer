@@ -53,7 +53,9 @@ references exist, dependency graph acyclic.
 secretweaver validate --stage <STAGE> [--strict]
 ```
 
-Reads the stage's provider and checks every secret relevant to the stage:
+Reads the stage's providers (merged view — later providers override
+earlier ones; keys only a write-only provider holds count as present but
+skip value checks) and checks every secret relevant to the stage:
 presence (required/optional), conditional requirements (`required_when`),
 dependency-aware skipping, format, pattern, `min_length`/`max_length`, enum
 membership.
@@ -71,13 +73,16 @@ Exit 0 = no errors (warnings OK), 1 = errors (or warnings with `--strict`).
 secretweaver push --stage <STAGE> [--from <FILE>] [--dry-run]
 ```
 
-Pushes every secret from a dotenv file into the stage's provider.
-Default source: the stage's configured `env_file` path (schema-relative).
-Creates/updates keys, leaves others untouched. `--dry-run` prints what
-would be pushed and changes nothing; for `github_actions` stages the plan
+Pushes every secret from a dotenv file into **all** of the stage's
+providers (base first, child last). Default source: the stage's configured
+`env_file` path (schema-relative).
+Creates/updates keys, leaves others untouched. `--dry-run` prints the plan
+per provider and changes nothing; for `github_actions` providers the plan
 shows the effective scope and provider-facing key name (`scope · KEY`) and
-needs **no credentials** — construction of the provider is skipped entirely.
-Prints `Done! N secrets pushed.`
+needs **no credentials** — provider construction is skipped entirely.
+Prints `Done! N secrets pushed.`; a provider that fails is reported by
+name (`✗ KEY → provider [error]`) and the command exits 1 after every
+provider was attempted.
 
 For `github_actions` stages, authenticate with a PAT exposed via the
 `GITHUB_TOKEN` variable (or the provider's `token_env_var`) — the automatic
@@ -92,8 +97,10 @@ Exit 0 always on successful push (per design), 1 on error.
 secretweaver pull --stage <STAGE> [--output <FILE>]
 ```
 
-Writes the stage provider's secrets to a file. Not supported for
-write-only providers (`github_actions`) — refuses up front with guidance.
+Writes the merged secrets of the stage's **readable** providers to a file
+(later providers override earlier ones). Never reads from a write-only
+provider (`github_actions`) — a write-only-only stage refuses up front
+with guidance.
 Default output:
 `.env.<stage>` next to the schema. For `env_file` providers the default
 rewrites the provider's own file (idempotent, quoting normalized).
@@ -105,8 +112,10 @@ secretweaver list --stage <STAGE> [--show-values]
 ```
 
 Tabulates the secrets relevant to a stage with status (`set` / `default` /
-unset). Values are shown only if the secret is non-sensitive or
-`--show-values` is passed — otherwise `****`.
+unset) over the merged view of the stage's providers. Values are shown
+only if the secret is non-sensitive or `--show-values` is passed —
+otherwise `****`. Keys only a write-only provider holds are shown as `***`
+(masked, never readable).
 
 ### `generate`
 
@@ -130,7 +139,8 @@ token=$(secretweaver generate --key API_SECRET_KEY --stdout)
 secretweaver diff --stage <STAGE>
 ```
 
-Compares schema ↔ provider: lists `MISSING` (required/optional) and
+Compares schema ↔ providers (union of the keys across the stage's
+providers): lists `MISSING` (required/optional) and
 `NOT IN SCHEMA` keys, or `Everything is in sync!`.
 
 ### `info`
@@ -189,6 +199,11 @@ Install locations (bash-completion dir, `$fpath/_secretweaver`, fish
 
 - Secret values are never printed unless `--show-values` is passed.
 - Every command is non-interactive and exits 0/1.
+- Multi-provider stages (#15): every stage command runs through the
+  orchestrator over the effective provider chain (base first, child last).
+  Later providers override earlier ones in every read; write-only providers
+  are written to but never read. A single-provider stage behaves exactly
+  as before.
 - Values containing whitespace/`#`/`=`/quotes are written back quoted with
   proper escaping by `.env` writes (single-line, escaped — multiline values round-trip via `\n`).
 
