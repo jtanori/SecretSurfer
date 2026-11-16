@@ -316,3 +316,44 @@ secrets:
             "leaf [env_file (.env.base) (inherited)] ← mid",
         ));
 }
+
+#[test]
+fn info_shows_full_effective_set_for_omitting_leaf_in_mixed_chain() {
+    // FR-SCH-7 (review F5 on #90): the composed shape — a multi-provider
+    // ancestor AND a declaring intermediate stage — an omitting leaf must
+    // list every effective provider of the chain (the exact probe shape).
+    let schema = r#"
+version: "1"
+project:
+  name: "test"
+stages:
+  base:
+    providers:
+      - type: env_file
+        path: ".env.base"
+      - type: vercel
+        project_id: "prj_base"
+  mid:
+    inherits_from: base
+    providers:
+      - type: env_file
+        path: ".env.mid"
+  leaf:
+    inherits_from: mid
+secrets:
+  KEY:
+    required: [leaf]
+"#;
+    let dir = TempDir::new().unwrap();
+    fs::write(dir.path().join("secretweaver.yaml"), schema).unwrap();
+
+    sw().arg("info")
+        .arg("-c")
+        .arg(dir.path().join("secretweaver.yaml"))
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "leaf [env_file (.env.base) (inherited), vercel (prj_base) (inherited), \
+             env_file (.env.mid) (inherited)] ← mid",
+        ));
+}
