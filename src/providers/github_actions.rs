@@ -785,14 +785,67 @@ impl ApiOrigin {
 /// serves its whole API there, and the mock-server bases in the tests have no
 /// path at all.
 ///
-/// `reqwest::Url` resolves dot segments at parse time (`/api/v3/../x` arrives
-/// here as `/x`), so there is no traversal bypass; anything that is not
-/// clearly under the prefix is refused, not sent.
+/// Keep the encoded boundary check, but also check every percent-decoding
+/// layer after separator/dot-segment normalization. A proxy can decode `%2f`
+/// before routing, while `Url` leaves it encoded: `/api/v3/..%2f..%2fx` must
+/// not receive the token. Repeated decoding conservatively covers multiple
+/// proxy layers. Fail closed if decoding does not stabilize within eight passes
+/// to bound work on peer-controlled input. Ordinary encoded names still work.
 fn path_in_scope(base_prefix: &str, target_path: &str) -> bool {
     if base_prefix.is_empty() {
         return true;
     }
-    target_path == base_prefix || target_path.starts_with(&format!("{base_prefix}/"))
+    if target_path != base_prefix && !target_path.starts_with(&format!("{base_prefix}/")) {
+        return false;
+    }
+    let mut base = base_prefix.as_bytes().to_vec();
+    let mut target = target_path.as_bytes().to_vec();
+    for _ in 0..8 {
+        if !routing_segments(&target).starts_with(&routing_segments(&base)) {
+            return false;
+        }
+        let decoded_base = decode_path_once(&base);
+        let decoded_target = decode_path_once(&target);
+        if decoded_base == base && decoded_target == target {
+            return true;
+        }
+        base = decoded_base;
+        target = decoded_target;
+    }
+    false
+}
+
+/// Compare routing paths as segments, treating backslashes conservatively as
+/// separators as well. Operate on bytes: percent-encoded names need not be UTF-8.
+fn routing_segments(path: &[u8]) -> Vec<&[u8]> {
+    let mut segments = Vec::new();
+    for segment in path.split(|b| matches!(b, b'/' | 0x5c)) {
+        match segment {
+            b"" | b"." => {}
+            b".." => {
+                segments.pop();
+            }
+            _ => segments.push(segment),
+        }
+    }
+    segments
+}
+
+fn decode_path_once(path: &[u8]) -> Vec<u8> {
+    let mut decoded = Vec::with_capacity(path.len());
+    let mut i = 0;
+    while i < path.len() {
+        if let [b'%', hi, lo, ..] = &path[i..] {
+            if let (Some(hi), Some(lo)) = ((*hi as char).to_digit(16), (*lo as char).to_digit(16)) {
+                decoded.push((hi * 16 + lo) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        decoded.push(path[i]);
+        i += 1;
+    }
+    decoded
 }
 
 /// Encrypt `plaintext` for GitHub's sealed-box (NaCl `crypto_box_seal`)
@@ -1495,6 +1548,98 @@ mod tests {
         let msg = err.to_string();
         assert!(msg.contains("SW_GITHUB_API_URL"), "{msg}");
         assert!(msg.contains("base URL is unusable"), "{msg}");
+    }
+
+    #[test]
+    fn origin_guard_rejects_encoded_path_traversal() {
+        for base in [
+            "https://ghe.example.com/api/v3",
+            "https://ghe.example.com/api/v3/",
+        ] {
+            let p = GitHubActionsProvider::new(REPO, None, TOKEN)
+                .unwrap()
+                .with_api_base(base);
+            for suffix in [
+                "/api/v3/..%2f..%2felsewhere",
+                "/api/v3/%2e%2e%2F%2e%2e%2Felsewhere",
+                "/api/v3/%2F..%2F..%2Felsewhere",
+                "/api/v3/..%5c..%5celsewhere",
+                "/api/v3/%252e%252e%252f%252e%252e%252felsewhere",
+                "/api/v3%2Fx",
+            ] {
+                let target = format!("https://ghe.example.com{suffix}");
+                assert!(
+                    p.assert_on_api_origin(&target).is_err(),
+                    "accepted {target}"
+                );
+            }
+            for suffix in [
+                "/api/v3/repos/x/environments/prod%2Fblue/secrets",
+                "/api/v3/repos/x/environments/100%25/secrets",
+                "/api/v3/repos/x/environments/caf%C3%A9/secrets",
+                "/api/v3/repos/x/environments/a%20b/secrets",
+                "/api/v3/repos/x?page=2",
+            ] {
+                let target = format!("https://ghe.example.com{suffix}");
+                assert!(p.assert_on_api_origin(&target).is_ok(), "refused {target}");
+            }
+        }
+    }
+
+    #[test]
+    fn path_scope_bounds_nested_decoding_work() {
+        let mut nested = "%41".to_string();
+        for _ in 0..10 {
+            nested = nested.replace('%', "%25");
+        }
+        assert!(!path_in_scope("/api/v3", &format!("/api/v3/{nested}")));
+        assert!(path_in_scope("/api/v3", "/api/v3/%41"));
+        assert!(path_in_scope("", &format!("/api/v3/{nested}")));
+    }
+
+    #[tokio::test]
+    async fn list_keys_refuses_an_encoded_traversal_link() {
+        let server = MockServer::start().await;
+        let list_path = format!("/api/v3/repos/{REPO}/actions/secrets");
+        Mock::given(method("GET"))
+            .and(path(list_path.as_str()))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header(
+                        "Link",
+                        format!(
+                            "<{}/api/v3/..%2f..%2felsewhere>; rel=\"next\"",
+                            server.uri()
+                        ),
+                    )
+                    .set_body_json(json!({"secrets": [{"name": "PAGE_ONE"}]})),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"secrets": []})))
+            .with_priority(10)
+            .mount(&server)
+            .await;
+        let p = GitHubActionsProvider::new(REPO, None, TOKEN)
+            .unwrap()
+            .with_api_base(&format!("{}/api/v3", server.uri()));
+        let result = p.list_keys().await;
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(
+            requests.len(),
+            1,
+            "guard sent an extra request: {:?}",
+            requests
+                .iter()
+                .map(|r| (&r.url, &r.headers))
+                .collect::<Vec<_>>()
+        );
+        let err = result.unwrap_err();
+        assert!(
+            err.to_string().contains("outside the API base path"),
+            "{err}"
+        );
     }
 
     // ─── error mapping ───────────────────────────────────────
