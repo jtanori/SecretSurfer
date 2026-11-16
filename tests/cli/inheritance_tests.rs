@@ -244,3 +244,75 @@ secrets:
         ))
         .stdout(predicate::str::contains("← base"));
 }
+
+#[test]
+fn info_shows_all_inherited_providers_from_multi_provider_ancestor() {
+    // FR-SCH-7 (review F1 on #90): the inherited display lists every
+    // effective provider of the chain — not just the single-provider pick.
+    let schema = r#"
+version: "1"
+project:
+  name: "test"
+stages:
+  base:
+    providers:
+      - type: env_file
+        path: ".env.base"
+      - type: vercel
+        project_id: "prj_x"
+  staging:
+    inherits_from: base
+secrets:
+  KEY:
+    required: [staging]
+"#;
+    let dir = TempDir::new().unwrap();
+    fs::write(dir.path().join("secretweaver.yaml"), schema).unwrap();
+
+    sw().arg("info")
+        .arg("-c")
+        .arg(dir.path().join("secretweaver.yaml"))
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "staging [env_file (.env.base) (inherited), vercel (prj_x) (inherited)]",
+        ));
+}
+
+#[test]
+fn info_shows_inherited_providers_through_multi_level_chain() {
+    // FR-SCH-7 (review F1 on #90): a 3-level chain where both children
+    // omit `providers` — each line shows the chain-supplied providers,
+    // marked `(inherited)`, and the parent marker names the next hop.
+    let schema = r#"
+version: "1"
+project:
+  name: "test"
+stages:
+  base:
+    providers:
+      - type: env_file
+        path: ".env.base"
+  mid:
+    inherits_from: base
+  leaf:
+    inherits_from: mid
+secrets:
+  KEY:
+    required: [leaf]
+"#;
+    let dir = TempDir::new().unwrap();
+    fs::write(dir.path().join("secretweaver.yaml"), schema).unwrap();
+
+    sw().arg("info")
+        .arg("-c")
+        .arg(dir.path().join("secretweaver.yaml"))
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "mid [env_file (.env.base) (inherited)] ← base",
+        ))
+        .stdout(predicate::str::contains(
+            "leaf [env_file (.env.base) (inherited)] ← mid",
+        ));
+}
