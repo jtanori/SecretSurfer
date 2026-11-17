@@ -767,10 +767,19 @@ async fn cmd_pull(config: &str, stage: &str, output: Option<String>) -> Result<i
             stage
         );
     }
-    let secrets = orch
-        .get_all_merged_readable()
+    let (secrets, withheld) = orch
+        .get_all_merged_readable_and_withheld()
         .await
         .map_err(|e| anyhow::anyhow!("{}", e))?;
+    if !withheld.is_empty() {
+        let names: Vec<&str> = withheld.iter().map(|s| s.key.as_str()).collect();
+        println!(
+            "{} {} secret(s) not pulled — the provider will not return their values: {}",
+            "⚠".yellow(),
+            withheld.len(),
+            names.join(", ")
+        );
+    }
 
     let out_path = output.unwrap_or_else(|| {
         schema_dir

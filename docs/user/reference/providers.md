@@ -236,21 +236,26 @@ REST API (`/v10/projects/{project_id}/env`, record reads/edits/deletes by
 env id, health through `/v9/projects/{project_id}`). The token is read
 from the named environment variable — never from the schema — and should
 be a Vercel access token with read/write access to the project's
-environment variables.
+environment variables. `SW_VERCEL_API_URL` overrides the API base URL
+(Enterprise proxies, tests) the same way `SW_GITHUB_API_URL` does for
+GitHub Actions.
 
 **Writes are `encrypted` and edit-only.** `push` creates a variable as
 type `encrypted` for the configured `target` list (default: production,
 preview and development), and updates by editing the existing record — a
 variable is never deleted during an update, so a running deployment never
-sees its secret vanish mid-push. The API never reports `unchanged`
-(existence decides `created`/`updated`).
+sees its secret vanish mid-push. An update also preserves a stricter
+existing type: `sensitive`/`secret` records keep the write-only
+protection their operator chose and are never downgraded to `encrypted`.
+The API never reports `unchanged` (existence decides `created`/`updated`).
 
 **Values are readable only when Vercel returns them decrypted.** `plain`
 values come back on the list; `encrypted` values are read back through
 the decrypting record read. Anything Vercel withholds (`sensitive`,
 `secret`, `system`) is shown masked (`****`), is **not** format-checked
 by `validate`, and is **not** written by `pull` — the same treatment
-write-only providers' keys get.
+write-only providers' keys get. `pull` reports what it skipped:
+`⚠ N secret(s) not pulled — the provider will not return their values: …`.
 
 **One record per key.** Vercel allows several records to share a key
 (different targets or branches). SecretWeaver manages exactly one: the

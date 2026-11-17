@@ -21,14 +21,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   through the Vercel REST API. `push` creates/updates variables as type
   `encrypted` for the configured targets (default production, preview,
   development) using the API's edit call — an update never deletes the
-  variable first. Values are readable only where Vercel returns them
-  decrypted (`plain`, and `encrypted` via the decrypting read); withheld
-  values render masked and are skipped by `validate` and `pull`. New
-  schema field `token_env_var` (default `VERCEL_TOKEN`); the token comes
-  from the environment, never from the schema. One record per key (exact
-  target-set match wins; contested keys error naming the record ids);
-  truncated env lists fail loud; errors carry Vercel's `x-vercel-id`
-  request id with actionable 401/403/404 guidance.
+  variable first and never downgrades a stricter type (`sensitive`/
+  `secret` records keep their write-only protection). Values are readable
+  only where Vercel returns them decrypted (`plain`, and `encrypted` via
+  the decrypting read); withheld values are skipped by `validate` and
+  `pull` (with a warning naming them — a placeholder is never written to
+  a file a later `push` would send over the real secret). New schema
+  field `token_env_var` (default `VERCEL_TOKEN`); the token comes from
+  the environment, never from the schema. `SW_VERCEL_API_URL` overrides
+  the API base URL. One record per key (exact target-set match wins;
+  contested keys error naming the record ids); truncated env lists fail
+  loud; errors carry Vercel's `x-vercel-id` request id with actionable
+  401/403/404 guidance.
 - **Shell provider** (#14, FR-PRV-1): user-defined `push_command`/
   `pull_command` (+ optional `check_command`, `list_command`,
   `exists_command`, `name`) run through `sh -c`, with `{{key}}` and

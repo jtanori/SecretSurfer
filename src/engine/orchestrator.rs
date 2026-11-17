@@ -112,8 +112,14 @@ impl Orchestrator {
     }
 
     /// The merged view of the **readable** providers only (same override
-    /// order). Used by `pull`: it never reads from a write-only provider.
-    pub async fn get_all_merged_readable(&self) -> Result<Vec<SecretValue>, ProviderError> {
+    /// order), split into (readable, withheld). Used by `pull`: it never
+    /// reads from a write-only provider, and it never writes a value the
+    /// backend withholds — those entries carry only a masked placeholder
+    /// (`****`), which is not a secret value and must not reach a file a
+    /// later `push` would send back over the real secret.
+    pub async fn get_all_merged_readable_and_withheld(
+        &self,
+    ) -> Result<(Vec<SecretValue>, Vec<SecretValue>), ProviderError> {
         let mut map: IndexMap<String, SecretValue> = IndexMap::new();
         for p in &self.providers {
             if !p.capabilities().can_read_values {
@@ -123,7 +129,22 @@ impl Orchestrator {
                 map.insert(s.key.clone(), s);
             }
         }
-        Ok(map.into_values().collect())
+        let mut readable = Vec::new();
+        let mut withheld = Vec::new();
+        for s in map.into_values() {
+            if is_withheld(&s) {
+                withheld.push(s);
+            } else {
+                readable.push(s);
+            }
+        }
+        Ok((readable, withheld))
+    }
+
+    /// The merged readable view without the withheld entries (thin
+    /// wrapper; callers that do not need the withheld half use this).
+    pub async fn get_all_merged_readable(&self) -> Result<Vec<SecretValue>, ProviderError> {
+        Ok(self.get_all_merged_readable_and_withheld().await?.0)
     }
 
     /// All unique keys across all providers, sorted. Read failures are
@@ -161,6 +182,14 @@ impl Orchestrator {
     }
 }
 
+/// A merged entry whose value the backend withholds: it carries only the
+/// masked placeholder. Keyed on the `masked`/`write_only` metadata that
+/// providers set on such entries (see `github_actions`, `vercel`).
+fn is_withheld(s: &SecretValue) -> bool {
+    s.metadata.get("masked").map(String::as_str) == Some("true")
+        || s.metadata.get("write_only").map(String::as_str) == Some("true")
+}
+
 fn named(provider: &str, e: ProviderError) -> ProviderError {
     ProviderError::Other(format!("provider '{provider}': {e}"))
 }
@@ -173,12 +202,15 @@ mod tests {
     use std::sync::Mutex;
 
     /// In-memory provider. `reads == false` models a write-only backend:
-    /// `get`/`get_all` panic if the suite ever calls them.
+    /// `get`/`get_all` panic if the suite ever calls them. `withheld` keys
+    /// model a readable provider whose backend withholds some values
+    /// (Vercel `sensitive` records): they come back as masked placeholders.
     struct Stub {
         name: String,
         reads: bool,
         lists: bool,
         store: std::sync::Arc<Mutex<HashMap<String, String>>>,
+        withheld: Vec<String>,
     }
 
     impl Stub {
@@ -193,7 +225,14 @@ mod tests {
                         .map(|(k, v)| (k.to_string(), v.to_string()))
                         .collect(),
                 )),
+                withheld: Vec::new(),
             }
+        }
+
+        fn readable_with_withheld(name: &str, pairs: &[(&str, &str)], withheld: &[&str]) -> Self {
+            let mut s = Self::readable(name, pairs);
+            s.withheld = withheld.iter().map(|k| k.to_string()).collect();
+            s
         }
 
         fn write_only(name: &str, keys: &[&str]) -> Self {
@@ -206,6 +245,7 @@ mod tests {
                         .map(|k| (k.to_string(), "underlying".into()))
                         .collect(),
                 )),
+                withheld: Vec::new(),
             }
         }
     }
@@ -245,10 +285,23 @@ mod tests {
                 .lock()
                 .unwrap()
                 .iter()
-                .map(|(k, v)| SecretValue {
-                    key: k.clone(),
-                    value: v.clone(),
-                    metadata: HashMap::new(),
+                .map(|(k, v)| {
+                    if self.withheld.iter().any(|w| w == k) {
+                        SecretValue {
+                            key: k.clone(),
+                            value: "****".to_string(),
+                            metadata: HashMap::from([
+                                ("masked".to_string(), "true".to_string()),
+                                ("write_only".to_string(), "true".to_string()),
+                            ]),
+                        }
+                    } else {
+                        SecretValue {
+                            key: k.clone(),
+                            value: v.clone(),
+                            metadata: HashMap::new(),
+                        }
+                    }
                 })
                 .collect())
         }
@@ -379,6 +432,27 @@ mod tests {
         let merged = merged_map(orch.get_all_merged_readable().await.unwrap());
         assert_eq!(merged.len(), 1);
         assert_eq!(merged["K"].value, "v");
+    }
+
+    #[tokio::test]
+    async fn get_all_merged_readable_skips_withheld_values() {
+        // A readable provider that withholds one value (Vercel `sensitive`):
+        // the withheld entry must never appear in the readable half —
+        // `pull` writes that half to a file a later `push` would send back.
+        let orch = Orchestrator::new(vec![Box::new(Stub::readable_with_withheld(
+            "vercel",
+            &[("PLAIN", "readable"), ("WITHHELD", "real-secret")],
+            &["WITHHELD"],
+        ))]);
+        let (readable, withheld) = orch.get_all_merged_readable_and_withheld().await.unwrap();
+        let readable = merged_map(readable);
+        assert_eq!(readable.len(), 1);
+        assert_eq!(readable["PLAIN"].value, "readable");
+        assert_eq!(withheld.len(), 1);
+        assert_eq!(withheld[0].key, "WITHHELD");
+        // The wrapper keeps the old contract for other callers.
+        let wrapped = merged_map(orch.get_all_merged_readable().await.unwrap());
+        assert_eq!(wrapped.len(), 1);
     }
 
     #[tokio::test]

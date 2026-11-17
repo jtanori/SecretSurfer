@@ -95,12 +95,19 @@ pub fn create_provider(
             team_id,
             target,
             token_env_var,
-        } => Ok(Box::new(vercel::VercelProvider::new(
-            project_id,
-            team_id.clone(),
-            target.clone(),
-            token_env_var,
-        )?)),
+        } => {
+            let provider = vercel::VercelProvider::new(
+                project_id,
+                team_id.clone(),
+                target.clone(),
+                token_env_var,
+            )?;
+            let provider = match std::env::var("SW_VERCEL_API_URL") {
+                Ok(base) if !base.trim().is_empty() => provider.with_api_base(&base),
+                _ => provider,
+            };
+            Ok(Box::new(provider))
+        }
         other => Err(ProviderError::Unsupported(format!(
             "Provider '{}' is not available in this build. Planned for Phase 2 — see docs/engineering/roadmap.md",
             other.type_name()

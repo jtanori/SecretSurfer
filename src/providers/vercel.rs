@@ -505,9 +505,17 @@ impl SecretProvider for VercelProvider {
                     record.id,
                     self.team_query()
                 );
+                // Preserve a stricter existing type: `sensitive`/`secret`
+                // records keep the write-only protection the operator chose
+                // (an update must not downgrade them to `encrypted`). New
+                // records and anything else are `encrypted` (D2).
+                let keep_strict = matches!(
+                    record.env_type.as_deref(),
+                    Some("sensitive") | Some("secret")
+                );
                 let body = json!({
                     "value": value,
-                    "type": "encrypted",
+                    "type": if keep_strict { record.env_type.clone().unwrap_or_default() } else { "encrypted".to_string() },
                     "target": body_target,
                 });
                 let resp = self.send(reqwest::Method::PATCH, &path, Some(body)).await?;
@@ -719,6 +727,57 @@ mod tests {
         assert_eq!(body["value"], "v2");
         assert_eq!(body["type"], "encrypted");
         assert_eq!(body["target"], json!(["production"]));
+    }
+
+    #[tokio::test]
+    async fn updating_a_sensitive_record_keeps_it_sensitive() {
+        // F4: an update must not downgrade a `sensitive` record to
+        // `encrypted` — that would strip the write-only protection and
+        // make the value readable (and then writable to disk by `pull`).
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v10/projects/prj_test/env"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(env_list(vec![record(
+                    "e7",
+                    "DB_PASS",
+                    None,
+                    "sensitive",
+                    &["production"],
+                )])),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("PATCH"))
+            .and(path("/v9/projects/prj_test/env/e7"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(record(
+                "e7",
+                "DB_PASS",
+                None,
+                "sensitive",
+                &["production"],
+            )))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("DELETE"))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(0)
+            .mount(&server)
+            .await;
+
+        let p = provider_with(&server, None, vec!["production"]);
+        let result = p.set("DB_PASS", "rotated").await.unwrap();
+        assert!(matches!(result, WriteResult::Updated), "{result:?}");
+
+        let requests = server.received_requests().await.unwrap();
+        let patch = requests
+            .iter()
+            .find(|r| r.method == "PATCH")
+            .expect("one PATCH");
+        let body: Value = serde_json::from_slice(&patch.body).unwrap();
+        assert_eq!(body["value"], "rotated");
+        assert_eq!(body["type"], "sensitive", "type must not be downgraded");
     }
 
     #[tokio::test]
