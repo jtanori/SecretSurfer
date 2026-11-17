@@ -17,6 +17,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Shell provider** (#14, FR-PRV-1): user-defined `push_command`/
+  `pull_command` (+ optional `check_command`, `list_command`,
+  `exists_command`, `name`) run through `sh -c`, with `{{key}}` and
+  `{{value}}` substituted as **complete quoted shell words** — the
+  substitution cannot inject shell syntax through either (the proposal
+  escaped only the value; this replaces that). Exit-code contract: a
+  failing `pull_command` means "not present"; a failing `push_command` or
+  `check_command` errors reporting the exit code; a hanging command is
+  killed after 30 seconds and reported. Secret values are redacted from
+  error output. `delete` is unsupported (`can_delete: false`).
+
 - **Multi-provider orchestration** (#15, FR-PRV-7): every stage command
   runs the stage's effective provider chain (base first, child last)
   through a new `engine::orchestrator::Orchestrator`. `push` fans out to

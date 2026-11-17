@@ -89,10 +89,16 @@ pub enum ProviderConfig {
     },
     #[serde(rename = "shell")]
     Shell {
+        #[serde(default = "default_shell_name")]
+        name: String,
         push_command: String,
         pull_command: String,
         #[serde(default)]
         check_command: Option<String>,
+        #[serde(default)]
+        list_command: Option<String>,
+        #[serde(default)]
+        exists_command: Option<String>,
     },
 }
 
@@ -123,6 +129,7 @@ impl ProviderConfig {
                 format!("github_actions ({repository}/{scope})")
             }
             Self::Vercel { project_id, .. } => format!("vercel ({project_id})"),
+            Self::Shell { name, .. } => format!("shell ({name})"),
             _ => self.type_name().to_string(),
         }
     }
@@ -294,6 +301,10 @@ fn default_true() -> bool {
     true
 }
 
+fn default_shell_name() -> String {
+    "shell".to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::ProviderConfig;
@@ -329,20 +340,21 @@ mod tests {
             target: vec![],
         };
         assert_eq!(vercel.display_name(), "vercel (prj_x)");
+
+        let shell = ProviderConfig::Shell {
+            name: "file-store".into(),
+            push_command: "true".into(),
+            pull_command: "echo".into(),
+            check_command: None,
+            list_command: None,
+            exists_command: None,
+        };
+        assert_eq!(shell.display_name(), "shell (file-store)");
     }
 
     #[test]
     fn display_name_falls_back_to_type_name() {
-        // Shell carries no distinguishing scalar in this build (its commands
-        // are templates, not names); AWS and Vault are Phase 2.1.
-        let shell = ProviderConfig::Shell {
-            push_command: "true".into(),
-            pull_command: "echo".into(),
-            check_command: None,
-        };
-        assert_eq!(shell.display_name(), "shell");
-        assert_eq!(shell.display_name(), shell.type_name().to_string());
-
+        // AWS and Vault are Phase 2.1.
         let aws = ProviderConfig::AwsSecretsManager {
             region: "eu-west-1".into(),
             prefix: "sw".into(),

@@ -72,22 +72,30 @@ The GitHub Actions provider ships since Phase 2 — see
 
 ## Scenario C — Tool SecretWeaver doesn't (yet) support
 
-Company stores secrets in an internal service. Phase 2's **Shell provider**
-(escape hatch) solves it without waiting for a native provider:
+Company stores secrets in an internal service. The **Shell provider**
+(#14) solves it without waiting for a native provider — the commands run
+through `sh -c` with `{{key}}`/`{{value}}` substituted as quoted shell
+words (write the placeholders bare):
 
 ```yaml
 stages:
   production:
     providers:
       - type: shell
-        push_command: "internal-secrets set {key} --from-file {file}"
-        pull_command: "internal-secrets get {key}"
+        name: "internal-store"
+        push_command: "internal-secrets set {{key}} --value {{value}}"
+        pull_command: "internal-secrets get {{key}}"
         check_command: "internal-secrets ping"
+        list_command: "internal-secrets keys"
+        exists_command: "internal-secrets has {{key}}"
 ```
 
-Until Phase 2 lands, a working interim is: `secretweaver push` from a
-generated file + your own sync script — the schema contract still documents
-the setup and validates locally.
+`secretweaver push`, `validate`, `list` and `pull` all work against it:
+a failing `pull_command` counts as "not present", a failing `push_command`
+fails the run with its exit code, and a hanging command is killed after
+30 seconds and reported. See
+[providers → `shell` details](../reference/providers.md#shell-details)
+for the full contract.
 
 ## Scenario D — GitHub Actions scoping
 

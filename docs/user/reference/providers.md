@@ -27,7 +27,7 @@ pub trait SecretProvider: Send + Sync {
 | `aws_secrets_manager` | 🧩 typed + factory stub | Phase 2.1 |
 | `hashicorp_vault` | 🧩 typed + factory stub    | token/approle/kubernetes auth; Phase 2.1 |
 | `vercel`          | 🧩 typed + factory stub    | production/preview/development targets; Phase 2 |
-| `shell`           | 🧩 typed + factory stub    | generic escape hatch via push/pull commands; Phase 2 |
+| `shell`           | ✅ implemented             | generic escape hatch via `{{key}}`/`{{value}}` command templates (#14); Phase 2 |
 
 Non-implemented providers parse successfully in `secretweaver.yaml` (so
 `check` can validate forward-looking schemas) but the provider factory in
@@ -139,6 +139,55 @@ against the per-scope public key; 401/403/404/422 map to errors with
 remediation hints (token validity, PAT permission for secrets, repository
 spelling/visibility, name rules).
 
+## `shell` details
+
+User-defined commands run through `sh -c` — the escape hatch for backends
+SecretWeaver has no native provider for (#14, FR-PRV-1).
+
+```yaml
+      - type: shell
+        name: "internal-store"          # display name (default "shell")
+        push_command: "internal-secrets set {{key}} --value {{value}}"
+        pull_command: "internal-secrets get {{key}}"
+        check_command: "internal-secrets ping"   # optional
+        list_command: "internal-secrets keys"    # optional
+        exists_command: "internal-secrets has {{key}}"  # optional
+```
+
+| field | required | meaning |
+|---|---|---|
+| `name` | no (default `shell`) | instance label shown by `info` and in warnings |
+| `push_command` | yes | runs on `set` |
+| `pull_command` | yes | runs on `get`; its stdout is the value |
+| `check_command` | no | runs on health check |
+| `list_command` | no | runs on `list_keys`; one key per stdout line |
+| `exists_command` | no | runs on `exists`; `true`/`1`/`yes` on stdout means present; without it, `exists` falls back to `get` |
+
+**Placeholders.** `{{key}}` and `{{value}}` are each replaced by one
+complete, single-quoted shell word (embedded quotes escaped), so neither
+can inject shell syntax — write templates with the placeholders **bare**
+and let the tool do the quoting:
+
+```yaml
+push_command: "internal-secrets set {{key}} --value {{value}}"
+```
+
+A simple value still works inside template single quotes (e.g.
+`echo '{{key}}={{value}}' >> f`), but a value containing quotes or shell
+metacharacters then misbehaves — keep placeholders bare.
+
+**Exit codes and timeouts.** A failing `pull_command` means **not
+present**. A failing `push_command` or `check_command` is an **error** that
+reports the exit code. A command that hangs is killed after **30 seconds**
+and reported — including `pull_command`, where a hang is not an "absent"
+answer. Secret values are redacted from error output.
+
+**Values** round-trip verbatim (whitespace, `#`, `=`, quotes), and the
+conformance suite runs against whatever the provider declares
+(capability contract, FR-PRV-9/ADR-0018): `can_read_values` yes,
+`can_list_keys` only with `list_command`, `can_delete` no (`delete`
+returns `Unsupported`), `supports_scoping` no.
+
 ## Design contract (all providers)
 
 - What a backend supports is declared through `capabilities()`
@@ -148,6 +197,7 @@ spelling/visibility, name rules).
   |---|---|---|---|---|
   | `env_file` | yes | yes | yes | no |
   | `github_actions` | no | yes | yes | yes |
+  | `shell` | yes | with `list_command` | no | no |
 
 - `get`/`get_all` may return values only when `can_read_values` is set.
   GitHub Actions secrets are write-only; the provider exposes

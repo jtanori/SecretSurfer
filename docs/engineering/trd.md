@@ -23,6 +23,7 @@ src/
 │   ├── mod.rs           # create_provider factory + resolve_against_schema_dir
 │   ├── env_file.rs      # .env implementation
 │   ├── github_actions.rs # GitHub Actions secrets (Phase 2)
+│   ├── shell.rs         # user-defined sh -c commands, {{key}}/{{value}} (Phase 2, #14)
 │   └── conformance.rs   # shared behavioral suite (capability-gated — see §6A)
 ├── engine/
 │   ├── checker.rs       # validate_present/validate_stage → ValidationReport (format-independent)
@@ -221,7 +222,11 @@ them all.
 
 - env_file: not atomic via rename (read-modify-write); locking is Phase 3.
 - GitHub Actions: supported since Phase 2 (write-only; presence semantics
-  only). AWS/Vault/Vercel/Shell parse but are rejected at runtime.
+  only). AWS/Vault/Vercel parse but are rejected at runtime. Shell is
+  supported (#14): `sh -c` command templates with `{{key}}`/`{{value}}`
+  substituted as quoted shell words, a defined exit-code contract (failing
+  pull = not present; failing push/check = error with exit code), and a
+  30-second command timeout.
 - GitHub Actions `validate` needs network + token; presence-only, values
   are never read (they cannot be).
 - Stage inheritance is wired into `validate`, `list` and `diff` (base-first
