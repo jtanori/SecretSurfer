@@ -46,6 +46,8 @@ Docs per PR as the issues specify: #15 (schema-reference, cli-reference, trd), #
 
 `#14` and `#13` are independent; the table order is the proposal's, swap freely if review capacity prefers. Each PR keeps the working tree buildable: #14 and #13 land their `create_provider` wiring with their provider.
 
+**Per-issue implementation plans** (2026-11-17, detailed to implementation-ready level): [`vercel-provider-13.md`](vercel-provider-13.md), [`gha-completion-8.md`](gha-completion-8.md), [`audit-exception-74.md`](audit-exception-74.md), [`release-73.md`](release-73.md). Where those plans pin decisions that refine the table above (e.g. #13's read semantics and edit-only upsert, #73's ADR-0011 reading), the per-issue plan governs.
+
 ## 5. Housekeeping (maintainer-run; the agent token cannot edit issues)
 
 - `gh issue edit 70 --milestone "Phase 2 — Environment Featured (v0.2.0)"` — #70 joins the milestone so #73's "every other issue closed" gate includes it.
