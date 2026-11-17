@@ -268,14 +268,19 @@ real secret** — one predicate covers the whole family: never empty
 `***`), padded or not, whatever put it in the source file. Classification
 is on the **trimmed** value; the write itself is never altered — a real
 value with surrounding whitespace (`"  real value  "`) keeps it exactly.
-Deliberately narrow: a real secret that is literally asterisks is
-skipped too. Skipped values are named in a warning with the
-reason per key — `HOLD (empty)` vs `B_KEY (placeholder)`, since the
-remedies differ (fill in the stub vs copy a value). When real values
-remain, the rest is pushed; if *every* value in the source is unwritable,
-`push` fails (exit 1) instead of writing nothing, and an empty source
-still reports "No secrets found" and exits 0. The error line is a
-stable interface — wrappers may match on
+The rule, in one sentence: **mask text is never a value anywhere; an
+empty value is not a value where a value is being protected.** An
+`env_file`-only stage writes empty values — a supported value there
+(`pull` writes `KEY=""`, and a file never held a secret to destroy) —
+while any stage with a non-`env_file` provider refuses empty and
+whitespace-only values. Deliberately narrow: a real secret that is
+literally asterisks is skipped too. Skipped values are named in a
+warning with the reason per key — `HOLD (empty)` vs `B_KEY
+(placeholder)`, since the remedies differ (fill in the stub vs copy a
+value). When real values remain, the rest is pushed; if *every* value in
+the source is unwritable, `push` fails (exit 1) instead of writing
+nothing, and an empty source still reports "No secrets found" and
+exits 0. The error line is a stable interface — wrappers may match on
 `every value in <source> is not a real secret: <key> (<reason>), …`.
 
 **One record per key.** Vercel allows several records to share a key

@@ -605,18 +605,32 @@ async fn cmd_push(config: &str, stage: &str, from: Option<String>, dry_run: bool
         .map_err(|e| anyhow::anyhow!("{}", e))?;
 
     // Never write a value that is not a real secret (the single predicate
-    // behind reviews 5933483080/6940896610/6941819310/6945186505):
-    // placeholder text (G4) and empty values (I1) are both stub shapes
-    // the tool's own warnings invite, and writing either destroys the
-    // provider's copy. The guard fires no matter how the value got into
-    // the file (a stale pre-fix pull, a hand edit, a fixture).
+    // behind reviews 5933483080/6940896610/6941819310/6945186505/6945786332):
+    // placeholder text (G4) and empty values (I1), padded or not (J1/J2),
+    // are stub shapes the tool's own warnings invite, and writing any of
+    // them destroys the provider's copy. The guard fires no matter how
+    // the value got into the file (a stale pre-fix pull, a hand edit, a
+    // fixture). Mask text is refused everywhere; the empty half applies
+    // only where a value is being protected (review 6946064618, L2):
+    // `env_file` supports empty values (pull writes KEY="") and a file
+    // never held a secret to destroy, so an env_file-only stage writes
+    // them — any stage with a non-env_file provider keeps the strict rule.
+    let empty_is_unwritable = plan_cfgs
+        .iter()
+        .any(|c| !matches!(c, ProviderConfig::EnvFile { .. }));
+    let skip_reason = |value: &str| -> Option<&'static str> {
+        match providers::unwritable_value_reason(value) {
+            Some("empty") if !empty_is_unwritable => None,
+            other => other,
+        }
+    };
     let (secrets, skipped): (Vec<_>, Vec<_>) = secrets
         .into_iter()
-        .partition(|s| !providers::is_unwritable_value(&s.value));
+        .partition(|s| skip_reason(&s.value).is_none());
     let skipped_names: Vec<String> = skipped
         .iter()
         .map(|s| {
-            let reason = providers::unwritable_value_reason(&s.value).unwrap_or("?");
+            let reason = skip_reason(&s.value).unwrap_or("?");
             format!("{} ({})", s.key, reason)
         })
         .collect();

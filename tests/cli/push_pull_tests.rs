@@ -166,3 +166,75 @@ secrets:
     let content = fs::read_to_string(dir.path().join(".env.local")).unwrap();
     assert!(content.contains("KEY=secret_val"));
 }
+
+#[test]
+fn push_writes_empty_values_on_an_env_file_only_stage() {
+    // Review 6946064618, L2: the empty half of the write guard applies
+    // where a value is being protected. An env_file supports empty
+    // values (pull writes KEY="") and a file never held a secret to
+    // destroy — an env_file-only stage must write them, all-empty
+    // sources included. Mask text is refused everywhere.
+    let dir = TempDir::new().unwrap();
+    let from_file = dir.path().join("s.env");
+    fs::write(&from_file, "A_KEY=hello\nEMPTY_OK=\nB_KEY=****\n").unwrap();
+    let schema_path = dir.path().join("secretweaver.yaml");
+    fs::write(
+        &schema_path,
+        r#"version: "1"
+project:
+  name: "env-file-only-test"
+stages:
+  local:
+    providers:
+      - type: env_file
+        path: "target.env"
+secrets:
+  A_KEY:
+    required: [local]
+  EMPTY_OK:
+    required: [local]
+  B_KEY:
+    required: [local]
+"#,
+    )
+    .unwrap();
+
+    sw().args([
+        "-c",
+        schema_path.to_str().unwrap(),
+        "push",
+        "--stage",
+        "local",
+        "--from",
+        from_file.to_str().unwrap(),
+    ])
+    .assert()
+    .success()
+    .stdout(predicate::str::contains("B_KEY (placeholder)"));
+
+    let target = dir.path().join("target.env");
+    let content = fs::read_to_string(&target).unwrap();
+    assert!(content.contains("A_KEY=hello"), "{content}");
+    assert!(
+        content.contains("EMPTY_OK="),
+        "empty value dropped on an env_file-only stage: {content}"
+    );
+    assert!(!content.contains("B_KEY"), "mask text written: {content}");
+
+    // An all-empty source is a supported state here, not a broken one.
+    fs::write(&from_file, "EMPTY_OK=\n").unwrap();
+    sw().args([
+        "-c",
+        schema_path.to_str().unwrap(),
+        "push",
+        "--stage",
+        "local",
+        "--from",
+        from_file.to_str().unwrap(),
+    ])
+    .assert()
+    .success()
+    .stdout(predicate::str::contains("Pushing"));
+    let content = fs::read_to_string(&target).unwrap();
+    assert!(content.contains("EMPTY_OK="), "{content}");
+}
