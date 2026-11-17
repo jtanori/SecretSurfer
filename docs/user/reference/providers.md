@@ -44,6 +44,11 @@ providers:
 
 Behavior:
 
+- **Default push source**: `push` without `--from` reads its source from
+  the nearest configured `env_file` — searched from the requested stage
+  toward its ancestors and at any position within a stage's provider
+  list. `./.env` is the fallback only when no stage in the chain
+  configures an `env_file` provider.
 - **Format**: `KEY=value` per line, `#` comment lines, blank lines ignored,
   optional matching single/double quotes around values.
 - **Writing**: values containing whitespace, `#`, `=`, quotes or nothing are
@@ -262,7 +267,9 @@ run can never be pushed back over the real secret). A **real** local
 value for a withheld key is never deleted — a human-entered value is
 exactly what should stay for a key `pull` cannot fill in. A withheld
 value never overrides another provider's readable value for the same
-key. As the last line of defense, `push` writes a value **only if it is a
+key — and neither does a masked placeholder in the general merged views
+(`list`, `validate`): a later provider's withheld record cannot erase an
+earlier provider's real value. As the last line of defense, `push` writes a value **only if it is a
 real secret** — one predicate covers the whole family: never empty
 (`KEY=`, or whitespace-only), never masked placeholder text (`****`,
 `***`), padded or not, whatever put it in the source file. Classification

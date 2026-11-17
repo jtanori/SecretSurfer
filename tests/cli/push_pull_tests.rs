@@ -283,3 +283,50 @@ secrets:
         .success()
         .stdout(predicate::str::contains("Would push 2 secrets"));
 }
+
+#[test]
+fn push_defaults_to_the_requested_stage_env_file_not_an_ancestors() {
+    // Review 6947314774: with env_file configured on both an ancestor
+    // and the requested stage, the default push source is the requested
+    // stage's file — the search walks from the stage toward its
+    // ancestors, not base-first (the base-first walk pushed the parent's
+    // value over the child's configured value).
+    let dir = TempDir::new().unwrap();
+    fs::write(
+        dir.path().join("secretweaver.yaml"),
+        r#"version: "1"
+project:
+  name: "inherit-source-test"
+stages:
+  parent:
+    providers:
+      - type: env_file
+        path: "parent.env"
+  child:
+    inherits_from: parent
+    providers:
+      - type: env_file
+        path: "child.env"
+secrets:
+  KEY:
+    required: [child]
+"#,
+    )
+    .unwrap();
+    fs::write(dir.path().join("parent.env"), "KEY=parent-value\n").unwrap();
+    fs::write(dir.path().join("child.env"), "KEY=child-value\n").unwrap();
+
+    sw().args(["push", "--stage", "child"])
+        .arg("-c")
+        .arg(dir.path().join("secretweaver.yaml"))
+        .current_dir(dir.path())
+        .assert()
+        .success();
+
+    let child_out = fs::read_to_string(dir.path().join("child.env")).unwrap();
+    assert!(
+        child_out.contains("child-value"),
+        "the ancestor's source overwrote the child's file: {child_out}"
+    );
+    assert!(!child_out.contains("parent-value"), "{child_out}");
+}

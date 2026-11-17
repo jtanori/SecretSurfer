@@ -75,8 +75,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the command exits 1 after all were attempted); `pull` merges the
   readable providers only (never reads a write-only provider); `list`/
   `diff`/`validate` read the merged view — later providers override
-  earlier ones, and keys only a write-only provider holds appear as masked
-  `***` placeholders. `validate` reads the merged view (plan decision D2,
+  earlier ones, but a masked placeholder never overrides a readable
+  value, and keys only a write-only provider holds appear as masked
+  `***` placeholders. `push` without `--from` defaults its source to the
+  nearest configured `env_file` — searched from the requested stage
+  toward its ancestors, at any position within a stage's provider list —
+  with `./.env` only as the fallback when no stage configures one. `validate` reads the merged view (plan decision D2,
   `plans/phase-2-completion.md`). Provider construction failures are
   skipped with a named `⚠` warning and a stage with no usable provider is
   an error; because a skipped provider hides part of the stage, `validate`,

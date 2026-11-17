@@ -566,19 +566,21 @@ async fn cmd_push(config: &str, stage: &str, from: Option<String>, dry_run: bool
 
     // `--from` is resolved against the caller's CWD; the schema's own
     // provider path is resolved against the schema directory. The default
-    // source is the stage's configured env-file path wherever it sits in
-    // the chain (review 6946832606): a write-only provider listed before
-    // the env_file provider must not send the search to ./.env. `.env` is
-    // the fallback only when the stage configures no env_file provider.
+    // source is the nearest configured env-file path: searched from the
+    // requested stage toward its ancestors (review 6947314774 — base-first
+    // order would hand an ancestor's file the win) and at any position
+    // within a stage's provider list (review 6946832606 — a write-only
+    // provider listed first must not send the search to ./.env). `.env` is
+    // the fallback only when no stage in the chain configures an env_file
+    // provider. (A stage with no providers at all errors above, when the
+    // plan configs are resolved.)
     let source_path = match from {
         Some(path) => path,
-        None => {
-            let cfgs = resolver::effective_providers(&schema, stage)?;
-            if cfgs.is_empty() {
-                anyhow::bail!("Stage '{}' has no providers (including inherited)", stage);
-            }
-            cfgs.iter()
-                .find_map(|c| match c {
+        None => resolver::inheritance_chain(&schema, stage)?
+            .iter()
+            .rev()
+            .find_map(|s| {
+                schema.stages[s].providers.iter().find_map(|c| match c {
                     ProviderConfig::EnvFile { path, .. } => {
                         let p = PathBuf::from(path);
                         Some(if p.is_absolute() {
@@ -589,8 +591,8 @@ async fn cmd_push(config: &str, stage: &str, from: Option<String>, dry_run: bool
                     }
                     _ => None,
                 })
-                .unwrap_or_else(|| ".env".to_string())
-        }
+            })
+            .unwrap_or_else(|| ".env".to_string()),
     };
 
     let source = providers::env_file::EnvFileProvider::new(source_path.clone(), false);
