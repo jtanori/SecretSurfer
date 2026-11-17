@@ -248,3 +248,130 @@ secrets:
     let out = fs::read_to_string(dir.path().join(".env.out")).unwrap();
     assert!(out.contains("ENV_KEY=local_value"), "got: {out}");
 }
+
+/// A provider that cannot be constructed must not turn a read command into a
+/// silent pass: `validate` and `diff` fail, naming every skipped provider
+/// (FR-PRV-7: "skipped with a warning that names it").
+#[test]
+fn skipped_provider_fails_validate_and_diff_by_name() {
+    let schema = r#"
+version: "1"
+project:
+  name: "skipped"
+stages:
+  mixed:
+    providers:
+      - type: env_file
+        path: ".env.local"
+      - type: github_actions
+        repository: "org/repo"
+secrets:
+  PRESENT_KEY:
+    required: [mixed]
+  ONLY_IN_GHA:
+    required: [mixed]
+"#;
+    let dir = TempDir::new().unwrap();
+    write(&dir.path().join("secretweaver.yaml"), schema);
+    write(&dir.path().join(".env.local"), "PRESENT_KEY=here\n");
+
+    // No GITHUB_TOKEN: the github_actions provider cannot be constructed, so
+    // ONLY_IN_GHA's real state is unknown and the report would be incomplete.
+    for command in ["validate", "diff"] {
+        sw().arg(command)
+            .arg("--stage")
+            .arg("mixed")
+            .arg("--config")
+            .arg(dir.path().join("secretweaver.yaml"))
+            .env_remove("GITHUB_TOKEN")
+            .assert()
+            .failure()
+            .code(1)
+            .stderr(predicate::str::contains(
+                "github_actions (org/repo/repository)",
+            ))
+            .stderr(predicate::str::contains("incomplete"));
+    }
+
+    // `pull` would write an incomplete file if it ignored the skip.
+    sw().arg("pull")
+        .arg("--stage")
+        .arg("mixed")
+        .arg("--output")
+        .arg(dir.path().join(".env.out"))
+        .arg("--config")
+        .arg(dir.path().join("secretweaver.yaml"))
+        .env_remove("GITHUB_TOKEN")
+        .assert()
+        .failure()
+        .code(1)
+        .stderr(predicate::str::contains("incomplete"));
+    assert!(!dir.path().join(".env.out").exists());
+
+    // `list` keeps its stdout table but says plainly what is missing.
+    sw().arg("list")
+        .arg("--stage")
+        .arg("mixed")
+        .arg("--config")
+        .arg(dir.path().join("secretweaver.yaml"))
+        .env_remove("GITHUB_TOKEN")
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("incomplete"))
+        .stdout(predicate::str::contains("PRESENT_KEY"));
+}
+
+/// `push` must not report success while a provider was skipped (it would
+/// otherwise print `Done! N secrets pushed.` after writing only some of the
+/// targets). The dry-run plan stays credential-free, so it names every
+/// configured provider — including one a real push will have to skip.
+#[test]
+fn skipped_provider_fails_push_and_is_absent_from_the_dry_run_plan() {
+    let schema = r#"
+version: "1"
+project:
+  name: "skipped-push"
+stages:
+  mixed:
+    providers:
+      - type: env_file
+        path: ".env.local"
+      - type: github_actions
+        repository: "org/repo"
+secrets:
+  API_KEY:
+    required: [mixed]
+"#;
+    let dir = TempDir::new().unwrap();
+    write(&dir.path().join("secretweaver.yaml"), schema);
+    write(&dir.path().join(".env.local"), "API_KEY=abc\n");
+
+    // Dry run stays credential-free by design, so it cannot tell which
+    // providers are constructible: it lists every *configured* provider. The
+    // real push is the run that must not under-report (below).
+    sw().arg("push")
+        .arg("--stage")
+        .arg("mixed")
+        .arg("--config")
+        .arg(dir.path().join("secretweaver.yaml"))
+        .arg("--dry-run")
+        .env_remove("GITHUB_TOKEN")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("2 providers"));
+
+    sw().arg("push")
+        .arg("--stage")
+        .arg("mixed")
+        .arg("--config")
+        .arg(dir.path().join("secretweaver.yaml"))
+        .env_remove("GITHUB_TOKEN")
+        .assert()
+        .failure()
+        .code(1)
+        .stderr(predicate::str::contains("push incomplete"))
+        .stderr(predicate::str::contains(
+            "github_actions (org/repo/repository)",
+        ))
+        .stdout(predicate::str::contains("Done!").not());
+}

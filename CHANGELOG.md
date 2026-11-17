@@ -27,8 +27,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   earlier ones, and keys only a write-only provider holds appear as masked
   `***` placeholders. `validate` reads the merged view (plan decision D2,
   `plans/phase-2-completion.md`). Provider construction failures are
-  skipped with a named `⚠` warning; a stage with no usable provider is an
-  error. A single-provider stage behaves exactly as before.
+  skipped with a named `⚠` warning and a stage with no usable provider is
+  an error; because a skipped provider hides part of the stage, `validate`,
+  `diff` and `pull` then fail naming it instead of reporting on the
+  remainder, `list` keeps its table but marks the output incomplete, and
+  `push` exits 1 rather than report success for the providers it reached.
+  A single-provider stage behaves exactly as before.
 
 - **Stage provider inheritance** (#72, FR-SCH-7): `effective_providers`
   (the whole chain's providers, base first and child last; an error naming

@@ -217,8 +217,8 @@ fn load_schema(path: &str) -> Result<SecretWeaverSchema> {
 /// The provider a single-provider command uses for `stage`: the stage's own
 /// first provider or — when the stage omits `providers` because it inherits
 /// (FR-SCH-7) — the first provider of the nearest ancestor that declares
-/// one. Used only to pick default file paths (`push --from`, `pull`
-/// output); every provider operation goes through the orchestrator.
+/// one. Used only to pick the default `push --from` source; every provider
+/// operation goes through the orchestrator.
 fn effective_provider_config<'s>(
     schema: &'s SecretWeaverSchema,
     stage: &str,
@@ -242,9 +242,10 @@ fn build_orchestrator(
     schema: &SecretWeaverSchema,
     schema_dir: &Path,
     stage: &str,
-) -> Result<(Orchestrator, Vec<ProviderConfig>)> {
+) -> Result<(Orchestrator, Vec<ProviderConfig>, Vec<String>)> {
     let mut usable: Vec<Box<dyn SecretProvider>> = Vec::new();
     let mut configs: Vec<ProviderConfig> = Vec::new();
+    let mut skipped: Vec<String> = Vec::new();
     for cfg in resolver::effective_providers(schema, stage)? {
         let display_name = cfg.display_name();
         let resolved = providers::resolve_against_schema_dir(schema_dir, &cfg);
@@ -253,13 +254,32 @@ fn build_orchestrator(
                 usable.push(p);
                 configs.push(resolved);
             }
-            Err(e) => eprintln!("⚠ Provider {display_name} skipped: {e}"),
+            Err(e) => {
+                eprintln!("⚠ Provider {display_name} skipped: {e}");
+                skipped.push(display_name);
+            }
         }
     }
     if usable.is_empty() {
         anyhow::bail!("No usable providers for stage '{}'", stage);
     }
-    Ok((Orchestrator::new(usable), configs))
+    Ok((Orchestrator::new(usable), configs, skipped))
+}
+
+/// A read command that silently skipped a provider produces an incomplete
+/// report. For `validate`/`diff` silence would read as success, so the run is
+/// failed with a message naming every skipped provider (FR-PRV-7).
+fn fail_if_skipped(stage: &str, skipped: &[String]) -> Result<()> {
+    if skipped.is_empty() {
+        return Ok(());
+    }
+    anyhow::bail!(
+        "stage '{}': {} provider(s) could not be used and were skipped ({}), so this report is \
+         incomplete. Fix the provider configuration or credentials above and re-run.",
+        stage,
+        skipped.len(),
+        skipped.join(", ")
+    )
 }
 
 // ─── init ────────────────────────────────────────────────────
@@ -399,7 +419,8 @@ async fn cmd_validate(
     format: &OutputFormat,
 ) -> Result<i32> {
     let schema = load_schema(config)?;
-    let (orch, _) = build_orchestrator(&schema, &schema_dir(config), stage)?;
+    let (orch, _, skipped) = build_orchestrator(&schema, &schema_dir(config), stage)?;
+    fail_if_skipped(stage, &skipped)?;
     // Decision D2 (plans/phase-2-completion.md): `validate` reads the
     // merged view across the stage's providers — later providers override
     // earlier ones — with write-only keys masked.
@@ -663,7 +684,7 @@ async fn cmd_push(config: &str, stage: &str, from: Option<String>, dry_run: bool
             }
             continue;
         }
-        let (orch, usable_cfgs) = push_setup.as_ref().expect("setup built for non-dry-run");
+        let (orch, usable_cfgs, _) = push_setup.as_ref().expect("setup built for non-dry-run");
         for (i, (pname, result)) in orch
             .push_all(&s.key, &s.value)
             .await
@@ -706,8 +727,20 @@ async fn cmd_push(config: &str, stage: &str, from: Option<String>, dry_run: bool
     }
 
     if !dry_run {
+        let skipped = &push_setup.as_ref().expect("setup built for non-dry-run").2;
         if failed > 0 {
-            anyhow::bail!("push failed for {} secret/provider pair(s)", failed);
+            anyhow::bail!(
+                "push failed for {} secret/provider pair(s); every provider was attempted",
+                failed
+            );
+        }
+        if !skipped.is_empty() {
+            anyhow::bail!(
+                "push incomplete: {} provider(s) were skipped ({}) and did not receive the \
+                 secrets. Fix the warnings above and re-run.",
+                skipped.len(),
+                skipped.join(", ")
+            );
         }
         println!("Done! {} secrets pushed.", secrets.len());
     }
@@ -719,7 +752,9 @@ async fn cmd_push(config: &str, stage: &str, from: Option<String>, dry_run: bool
 async fn cmd_pull(config: &str, stage: &str, output: Option<String>) -> Result<i32> {
     let schema = load_schema(config)?;
     let schema_dir = schema_dir(config);
-    let (orch, _) = build_orchestrator(&schema, &schema_dir, stage)?;
+    let (orch, _, skipped) = build_orchestrator(&schema, &schema_dir, stage)?;
+    // A skipped provider means the pulled file would be missing keys it holds.
+    fail_if_skipped(stage, &skipped)?;
     // Never read values from a write-only provider (FR-PRV-9): `pull`
     // merges the readable providers only.
     if orch.first_readable().is_none() {
@@ -766,7 +801,12 @@ async fn cmd_pull(config: &str, stage: &str, output: Option<String>) -> Result<i
 async fn cmd_list(config: &str, stage: &str, show_values: bool) -> Result<i32> {
     let schema = load_schema(config)?;
     let schema_dir = schema_dir(config);
-    let (orch, _) = build_orchestrator(&schema, &schema_dir, stage)?;
+    let (orch, _, skipped) = build_orchestrator(&schema, &schema_dir, stage)?;
+    for name in &skipped {
+        eprintln!(
+            "⚠ Report is incomplete: provider {name} was skipped and its keys are not shown."
+        );
+    }
     // Merged view across the stage's providers; write-only providers
     // contribute masked placeholders (FR-PRV-7).
     let secrets = orch
@@ -892,7 +932,8 @@ fn generate_random(length: usize, charset: &str) -> String {
 async fn cmd_diff(config: &str, stage: &str) -> Result<i32> {
     let schema = load_schema(config)?;
     let schema_dir = schema_dir(config);
-    let (orch, _) = build_orchestrator(&schema, &schema_dir, stage)?;
+    let (orch, _, skipped) = build_orchestrator(&schema, &schema_dir, stage)?;
+    fail_if_skipped(stage, &skipped)?;
     // Union of the keys across the stage's providers (FR-PRV-7).
     let keys = orch
         .list_all_keys()

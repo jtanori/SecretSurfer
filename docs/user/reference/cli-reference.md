@@ -58,7 +58,8 @@ earlier ones; keys only a write-only provider holds count as present but
 skip value checks) and checks every secret relevant to the stage:
 presence (required/optional), conditional requirements (`required_when`),
 dependency-aware skipping, format, pattern, `min_length`/`max_length`, enum
-membership.
+membership. A skipped provider fails the command: a report that cannot see
+every provider of the stage must not read as a pass.
 
 - Missing secret whose dependency is absent → **warning** (`skipped`), not an error.
 - `--strict`: warnings also fail the run (exit 1).
@@ -82,7 +83,10 @@ shows the effective scope and provider-facing key name (`scope · KEY`) and
 needs **no credentials** — provider construction is skipped entirely.
 Prints `Done! N secrets pushed.`; a provider that fails is reported by
 name (`✗ KEY → provider [error]`) and the command exits 1 after every
-provider was attempted.
+provider was attempted. A provider that cannot even be constructed
+(missing credentials, unusable configuration) is skipped with a `⚠`
+warning and then also fails the command — it did not receive the secrets,
+so success would be misleading.
 
 For `github_actions` stages, authenticate with a PAT exposed via the
 `GITHUB_TOKEN` variable (or the provider's `token_env_var`) — the automatic
@@ -100,7 +104,8 @@ secretweaver pull --stage <STAGE> [--output <FILE>]
 Writes the merged secrets of the stage's **readable** providers to a file
 (later providers override earlier ones). Never reads from a write-only
 provider (`github_actions`) — a write-only-only stage refuses up front
-with guidance.
+with guidance. A provider that had to be skipped fails the command (the
+file would be missing its keys) and nothing is written.
 Default output:
 `.env.<stage>` next to the schema. For `env_file` providers the default
 rewrites the provider's own file (idempotent, quoting normalized).
@@ -115,7 +120,8 @@ Tabulates the secrets relevant to a stage with status (`set` / `default` /
 unset) over the merged view of the stage's providers. Values are shown
 only if the secret is non-sensitive or `--show-values` is passed —
 otherwise `****`. Keys only a write-only provider holds are shown as `***`
-(masked, never readable).
+(masked, never readable). If a provider was skipped, the table still prints
+but a warning on stderr says the output is incomplete and names it.
 
 ### `generate`
 
@@ -141,7 +147,8 @@ secretweaver diff --stage <STAGE>
 
 Compares schema ↔ providers (union of the keys across the stage's
 providers): lists `MISSING` (required/optional) and
-`NOT IN SCHEMA` keys, or `Everything is in sync!`.
+`NOT IN SCHEMA` keys, or `Everything is in sync!`. A skipped provider
+fails the command instead of comparing against part of the stage.
 
 ### `info`
 
