@@ -31,6 +31,31 @@ pub fn is_mask_placeholder(value: &str) -> bool {
     value == MASKED || value == "***"
 }
 
+/// Why a value is not a real secret and must never be written to a
+/// provider — `"empty"` or `"placeholder"` — or `None` when it is real.
+///
+/// This is the single predicate behind the whole family of findings
+/// (reviews 5933483080, 6940896610, 6941819310, 6945186505): masked
+/// placeholder text (F1/G4/H2) and empty values (I1) are both stub
+/// shapes the tool's own warnings invite, and writing either destroys
+/// the provider's copy of a real secret. Empty is checked first: the
+/// remedies differ, so the skip line names the reason per key.
+pub fn unwritable_value_reason(value: &str) -> Option<&'static str> {
+    if value.is_empty() {
+        Some("empty")
+    } else if is_mask_placeholder(value) {
+        Some("placeholder")
+    } else {
+        None
+    }
+}
+
+/// `true` when the value is not a real secret — empty or masked
+/// placeholder text — and must never be written to a provider.
+pub fn is_unwritable_value(value: &str) -> bool {
+    unwritable_value_reason(value).is_some()
+}
+
 /// Construct a provider from its schema configuration.
 ///
 /// `secrets` carries the schema's secret definitions so providers that

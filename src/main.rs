@@ -604,32 +604,41 @@ async fn cmd_push(config: &str, stage: &str, from: Option<String>, dry_run: bool
         .await
         .map_err(|e| anyhow::anyhow!("{}", e))?;
 
-    // Never write placeholder text as if it were a secret (review
-    // 6940896610, G4): the guard holds no matter how the placeholder got
-    // into the file (a stale pre-fix pull, a hand edit, a fixture).
-    let (secrets, placeholders): (Vec<_>, Vec<_>) = secrets
+    // Never write a value that is not a real secret (the single predicate
+    // behind reviews 5933483080/6940896610/6941819310/6945186505):
+    // placeholder text (G4) and empty values (I1) are both stub shapes
+    // the tool's own warnings invite, and writing either destroys the
+    // provider's copy. The guard fires no matter how the value got into
+    // the file (a stale pre-fix pull, a hand edit, a fixture).
+    let (secrets, skipped): (Vec<_>, Vec<_>) = secrets
         .into_iter()
-        .partition(|s| !providers::is_mask_placeholder(&s.value));
-    if !placeholders.is_empty() && !secrets.is_empty() {
-        let names: Vec<&str> = placeholders.iter().map(|s| s.key.as_str()).collect();
+        .partition(|s| !providers::is_unwritable_value(&s.value));
+    let skipped_names: Vec<String> = skipped
+        .iter()
+        .map(|s| {
+            let reason = providers::unwritable_value_reason(&s.value).unwrap_or("?");
+            format!("{} ({})", s.key, reason)
+        })
+        .collect();
+    if !skipped.is_empty() && !secrets.is_empty() {
         println!(
-            "{} {} secret(s) skipped — the value is masked placeholder text, not a secret: {}",
+            "{} {} secret(s) skipped — the value is not a real secret: {}",
             "⚠".yellow(),
-            placeholders.len(),
-            names.join(", ")
+            skipped.len(),
+            skipped_names.join(", ")
         );
     }
 
     if secrets.is_empty() {
-        if !placeholders.is_empty() {
-            // An all-placeholder source is a broken source, not an empty
-            // one (review 6941819310, H2): exiting 0 here would let CI go
-            // green having written nothing. Fail loudly instead.
-            let names: Vec<&str> = placeholders.iter().map(|s| s.key.as_str()).collect();
+        if !skipped.is_empty() {
+            // A source with no real secret is a broken source, not an
+            // empty one (H2, extended to empty values by I1): exiting 0
+            // would let CI go green having written nothing. The wording
+            // of this error is a stable interface — wrappers match on it.
             anyhow::bail!(
-                "every value in {} is masked placeholder text, not a secret: {}",
+                "every value in {} is not a real secret: {}",
                 source_path,
-                names.join(", ")
+                skipped_names.join(", ")
             );
         }
         println!("No secrets found in {}", source_path);

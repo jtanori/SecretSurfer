@@ -302,7 +302,7 @@ secrets:
     .assert()
     .success()
     .stdout(predicate::str::contains(
-        "the value is masked placeholder text, not a secret: B_KEY",
+        "the value is not a real secret: B_KEY (placeholder)",
     ));
 
     // Exactly one POST, and it carries the real value, never the
@@ -450,9 +450,176 @@ secrets:
     .env("VERCEL_TOKEN_TEST_CLI_PUSH", "test-token")
     .assert()
     .failure()
-    .stderr(predicate::str::contains("masked placeholder text"));
+    .stderr(
+        predicate::str::contains("every value in").and(predicate::str::contains(
+            "is not a real secret: B_KEY (placeholder)",
+        )),
+    );
 
     // Nothing reached the API — the guard fires before any network call.
+    let requests = rt.block_on(server.received_requests()).unwrap();
+    assert!(requests.is_empty(), "{requests:?}");
+
+    // An empty source is still "nothing to push", not an error.
+    fs::write(&from_file, "").unwrap();
+    sw().args([
+        "-c",
+        schema_path.to_str().unwrap(),
+        "push",
+        "--stage",
+        "production",
+        "--from",
+        from_file.to_str().unwrap(),
+    ])
+    .env("SW_VERCEL_API_URL", &server_uri)
+    .env("VERCEL_TOKEN_TEST_CLI_PUSH", "test-token")
+    .assert()
+    .success()
+    .stdout(predicate::str::contains("No secrets found"));
+}
+
+#[test]
+fn push_skips_an_empty_value() {
+    // Review 6945186505, I1: `KEY=` (empty) is the stub shape the
+    // withheld-key warning itself invites, and any push before it is
+    // filled in destroyed the provider's copy — the record holding
+    // REAL-PRODUCTION-SECRET became "". Empty values are not real
+    // secrets and are never written; the skip line names the reason per
+    // key, since the remedies differ (fill it in vs copy a value).
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let (server_uri, server) = rt.block_on(async {
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::method("GET"))
+            .and(wiremock::matchers::path("/v10/projects/prj_test/env"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "envs": []
+                })),
+            )
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(wiremock::matchers::method("POST"))
+            .and(wiremock::matchers::path("/v10/projects/prj_test/env"))
+            .respond_with(wiremock::ResponseTemplate::new(201).set_body_json(
+                serde_json::json!({"id": "e1", "key": "GOOD", "value": "fine",
+                    "type": "encrypted", "target": ["production"]}),
+            ))
+            .expect(1)
+            .mount(&server)
+            .await;
+        (server.uri(), server)
+    });
+
+    let dir = TempDir::new().unwrap();
+    let from_file = dir.path().join("s.env");
+    fs::write(&from_file, "GOOD=fine\nHOLD=\nB_KEY=****\n").unwrap();
+    let schema_path = dir.path().join("secretweaver.yaml");
+    fs::write(
+        &schema_path,
+        r#"version: "1"
+project:
+  name: "vercel-push-test"
+stages:
+  production:
+    providers:
+      - type: vercel
+        project_id: "prj_test"
+        target: ["production"]
+        token_env_var: "VERCEL_TOKEN_TEST_CLI_PUSH"
+secrets:
+  GOOD:
+    required: [production]
+  HOLD:
+    required: [production]
+  B_KEY:
+    required: [production]
+"#,
+    )
+    .unwrap();
+
+    sw().args([
+        "-c",
+        schema_path.to_str().unwrap(),
+        "push",
+        "--stage",
+        "production",
+        "--from",
+        from_file.to_str().unwrap(),
+    ])
+    .env("SW_VERCEL_API_URL", &server_uri)
+    .env("VERCEL_TOKEN_TEST_CLI_PUSH", "test-token")
+    .assert()
+    .success()
+    .stdout(predicate::str::contains(
+        "HOLD (empty), B_KEY (placeholder)",
+    ));
+
+    // Exactly one POST, carrying the real value; the empty and the
+    // placeholder keys never reach the API (the `expect(1)` on the POST
+    // mock plus the body check).
+    let requests = rt.block_on(server.received_requests()).unwrap();
+    let posts: Vec<_> = requests.iter().filter(|r| r.method == "POST").collect();
+    assert_eq!(posts.len(), 1, "{requests:?}");
+    let body: serde_json::Value = serde_json::from_slice(&posts[0].body).unwrap();
+    assert_eq!(body["key"], "GOOD");
+    assert_eq!(body["value"], "fine");
+}
+
+#[test]
+fn push_fails_when_every_value_is_empty() {
+    // Review 6945186505, I1: the H2 rule covers the whole family — a
+    // source whose every value is empty is a broken source (all keys are
+    // unfilled stubs), not an empty one. It fails; a genuinely empty
+    // source still exits 0.
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let (server_uri, server) = rt.block_on(async {
+        let server = wiremock::MockServer::start().await;
+        (server.uri(), server)
+    });
+
+    let dir = TempDir::new().unwrap();
+    let from_file = dir.path().join("s.env");
+    fs::write(&from_file, "HOLD=\n").unwrap();
+    let schema_path = dir.path().join("secretweaver.yaml");
+    fs::write(
+        &schema_path,
+        r#"version: "1"
+project:
+  name: "vercel-push-test"
+stages:
+  production:
+    providers:
+      - type: vercel
+        project_id: "prj_test"
+        target: ["production"]
+        token_env_var: "VERCEL_TOKEN_TEST_CLI_PUSH"
+secrets:
+  HOLD:
+    required: [production]
+"#,
+    )
+    .unwrap();
+
+    sw().args([
+        "-c",
+        schema_path.to_str().unwrap(),
+        "push",
+        "--stage",
+        "production",
+        "--from",
+        from_file.to_str().unwrap(),
+    ])
+    .env("SW_VERCEL_API_URL", &server_uri)
+    .env("VERCEL_TOKEN_TEST_CLI_PUSH", "test-token")
+    .assert()
+    .failure()
+    .stderr(
+        predicate::str::contains("every value in").and(predicate::str::contains(
+            "is not a real secret: HOLD (empty)",
+        )),
+    );
+
+    // The guard fires before any network call.
     let requests = rt.block_on(server.received_requests()).unwrap();
     assert!(requests.is_empty(), "{requests:?}");
 

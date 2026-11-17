@@ -28,10 +28,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `pull` (with a warning naming the provider — a placeholder is never
   written to a file a later `push` would send over the real secret;
   `pull` deletes stale placeholder lines from earlier runs but never a
-  real local value for a withheld key; `push` refuses placeholder text
-  as a value — placeholders are dropped with a warning, and a source
-  whose every value is placeholder text fails with exit 1 rather than
-  writing nothing). New schema
+  real local value for a withheld key; `push` writes a value only if it
+  is a real secret — never empty, never placeholder text — with the skip
+  line naming the reason per key, and a source whose every value is
+  unwritable fails with exit 1 rather than writing nothing). New schema
   field `token_env_var` (default `VERCEL_TOKEN`); the token comes from
   the environment, never from the schema. `SW_VERCEL_API_URL` overrides
   the API base URL. One record per key (exact target-set match wins;

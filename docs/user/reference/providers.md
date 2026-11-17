@@ -262,13 +262,18 @@ run can never be pushed back over the real secret). A **real** local
 value for a withheld key is never deleted — a human-entered value is
 exactly what should stay for a key `pull` cannot fill in. A withheld
 value never overrides another provider's readable value for the same
-key. As the last line of defense, `push` refuses placeholder text
-(`****`, `***`) as a value — deliberately narrow: a real secret that is
-literally asterisks is skipped too, with a warning. Placeholders are
-dropped with a warning when real values remain; if *every* value in the
-source is placeholder text, `push` fails (exit 1) instead of writing
-nothing, and an empty source still reports "No secrets found" and
-exits 0.
+key. As the last line of defense, `push` writes a value **only if it is a
+real secret** — one predicate covers the whole family: never empty
+(`KEY=`), never masked placeholder text (`****`, `***`), whatever put it
+in the source file. Deliberately narrow: a real secret that is literally
+asterisks is skipped too. Skipped values are named in a warning with the
+reason per key — `HOLD (empty)` vs `B_KEY (placeholder)`, since the
+remedies differ (fill in the stub vs copy a value). When real values
+remain, the rest is pushed; if *every* value in the source is unwritable,
+`push` fails (exit 1) instead of writing nothing, and an empty source
+still reports "No secrets found" and exits 0. The error line is a
+stable interface — wrappers may match on
+`every value in <source> is not a real secret: <key> (<reason>), …`.
 
 **One record per key.** Vercel allows several records to share a key
 (different targets or branches). SecretWeaver manages exactly one: the
