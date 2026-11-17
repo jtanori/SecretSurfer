@@ -86,6 +86,10 @@ pub enum ProviderConfig {
         /// Deployment targets: "production", "preview", "development".
         #[serde(default)]
         target: Vec<String>,
+        /// Environment variable that holds the Vercel token (never the
+        /// token itself — ADR-0012).
+        #[serde(default = "default_vercel_token_env_var")]
+        token_env_var: String,
     },
     #[serde(rename = "shell")]
     Shell {
@@ -305,6 +309,10 @@ fn default_shell_name() -> String {
     "shell".to_string()
 }
 
+fn default_vercel_token_env_var() -> String {
+    "VERCEL_TOKEN".to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::ProviderConfig;
@@ -338,6 +346,7 @@ mod tests {
             project_id: "prj_x".into(),
             team_id: None,
             target: vec![],
+            token_env_var: "VERCEL_TOKEN".into(),
         };
         assert_eq!(vercel.display_name(), "vercel (prj_x)");
 

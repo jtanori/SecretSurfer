@@ -81,10 +81,8 @@ use std::time::Duration;
 use super::traits::{
     DeleteResult, ProviderCapabilities, ProviderError, SecretProvider, SecretValue, WriteResult,
 };
+use super::MASKED;
 use crate::schema::types::ProviderSecretOptions;
-
-/// Placeholder used wherever a write-only provider must emit a value.
-const MASKED: &str = "****";
 
 const DEFAULT_API_BASE: &str = "https://api.github.com";
 const API_VERSION: &str = "2022-11-28";
