@@ -81,7 +81,15 @@ fn provider_fields(provider_type: &str) -> Option<&'static [&'static str]> {
         "aws_secrets_manager" => Some(&["type", "region", "prefix", "profile"]),
         "hashicorp_vault" => Some(&["type", "address", "path", "auth_method"]),
         "vercel" => Some(&["type", "project_id", "team_id", "target"]),
-        "shell" => Some(&["type", "push_command", "pull_command", "check_command"]),
+        "shell" => Some(&[
+            "type",
+            "name",
+            "push_command",
+            "pull_command",
+            "check_command",
+            "list_command",
+            "exists_command",
+        ]),
         _ => None,
     }
 }

@@ -27,7 +27,7 @@ pub trait SecretProvider: Send + Sync {
 | `aws_secrets_manager` | 🧩 typed + factory stub | Phase 2.1 |
 | `hashicorp_vault` | 🧩 typed + factory stub    | token/approle/kubernetes auth; Phase 2.1 |
 | `vercel`          | 🧩 typed + factory stub    | production/preview/development targets; Phase 2 |
-| `shell`           | 🧩 typed + factory stub    | generic escape hatch via push/pull commands; Phase 2 |
+| `shell`           | ✅ implemented             | generic escape hatch via `{{key}}`/`{{value}}` command templates (#14); Phase 2 |
 
 Non-implemented providers parse successfully in `secretweaver.yaml` (so
 `check` can validate forward-looking schemas) but the provider factory in
@@ -139,6 +139,87 @@ against the per-scope public key; 401/403/404/422 map to errors with
 remediation hints (token validity, PAT permission for secrets, repository
 spelling/visibility, name rules).
 
+## `shell` details
+
+User-defined commands run through `sh -c` — the escape hatch for backends
+SecretWeaver has no native provider for (#14, FR-PRV-1).
+
+```yaml
+      - type: shell
+        name: "internal-store"          # display name (default "shell")
+        push_command: "internal-secrets set {{key}} --value {{value}}"
+        pull_command: "internal-secrets get {{key}}"
+        check_command: "internal-secrets ping"   # optional
+        list_command: "internal-secrets keys"    # required
+        exists_command: "internal-secrets has {{key}}"  # optional
+```
+
+| field | required | meaning |
+|---|---|---|
+| `name` | no (default `shell`) | instance label shown by `info` and in warnings |
+| `push_command` | yes | runs on `set` |
+| `pull_command` | yes | runs on `get`; its stdout is the value |
+| `list_command` | **yes** | runs on `list_keys`; one key per stdout line (see below) |
+| `check_command` | no | runs on health check |
+| `exists_command` | no | runs on `exists`; `true`/`1`/`yes` (case-insensitive) means present; without it, `exists` falls back to `get` |
+
+`list_command` is required because every read the CLI does (merged `list`,
+`diff`, `validate`, `pull`) lists keys before reading any value. A shell
+provider without it would fail those commands outright, so `check` rejects the
+configuration up front instead.
+
+**Placeholders.** `{{key}}` and `{{value}}` are each replaced by one
+complete, single-quoted shell word (embedded quotes escaped), so neither
+can inject shell syntax — write templates with the placeholders **bare**
+and let the tool do the quoting. Only those two names are placeholders:
+any other `{{…}}` belongs to whatever the command pipes into (for example
+`docker ps --format '{{.Names}}'`) and is passed through unchanged:
+
+```yaml
+push_command: "internal-secrets set {{key}} --value {{value}}"
+```
+
+A simple value still works inside template single quotes (e.g.
+`echo '{{key}}={{value}}' >> f`), but a value containing quotes or shell
+metacharacters then misbehaves — keep placeholders bare. Substitution is a
+single pass, so a key that itself contains `{{value}}` or `{{key}}` is
+inserted literally and never expanded again.
+
+**Exit codes and timeouts.** `pull_command` and `exists_command` answer
+"not present" in exactly two cases: **exit status 1** (the convention shared
+by `grep`, `test` and `[`) or, for `pull_command`, **empty stdout**. Any
+other non-zero status — 127 for a missing binary, 2+ for a failing backend —
+is an **error** that reports the command and exit code, because a typo or an
+outage must not read as "the secret is absent" (that would skip the secret's
+format checks and mask the failure). A failing `push_command` or
+`check_command` is always an error that reports the exit code. A command that
+hangs is killed after **30 seconds** and reported — including `pull_command`,
+where a hang is not an "absent" answer. Secret values are redacted from error
+output.
+
+**Values are taken verbatim.** `pull_command` stdout has only its final
+newline removed: leading and trailing spaces are part of the value, and so
+are further lines (use `printf`, not `echo`, when exact bytes matter).
+A placeholder the command has no value for — `{{value}}` in
+`pull_command`/`list_command`/`exists_command` — is a configuration error
+rather than a literal `{{value}}` reaching the shell. An **empty** secret
+value is not redacted from error text (there is nothing to redact).
+
+**Process cleanup.** A timed-out command is killed as a **process group**,
+so anything it started — `some-upload & wait`, a helper script — dies with
+it instead of surviving in the background.
+
+**Where the value goes.** The substituted value is part of the command
+string, so it is visible in the process table (`ps`) on a multi-user host.
+Pass it on stdin or via a file *inside* the command (the placeholder itself
+is only substituted into the template text) if that matters to you.
+
+**Values** round-trip verbatim (whitespace, `#`, `=`, quotes), and the
+conformance suite runs against whatever the provider declares
+(capability contract, FR-PRV-9/ADR-0018): `can_read_values` yes,
+`can_list_keys` always (`list_command` is required), `can_delete` no (`delete`
+returns `Unsupported`), `supports_scoping` no.
+
 ## Design contract (all providers)
 
 - What a backend supports is declared through `capabilities()`
@@ -148,6 +229,7 @@ spelling/visibility, name rules).
   |---|---|---|---|---|
   | `env_file` | yes | yes | yes | no |
   | `github_actions` | no | yes | yes | yes |
+  | `shell` | yes | yes (`list_command` required) | no | no |
 
 - `get`/`get_all` may return values only when `can_read_values` is set.
   GitHub Actions secrets are write-only; the provider exposes

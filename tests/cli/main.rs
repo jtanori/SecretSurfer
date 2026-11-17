@@ -8,4 +8,5 @@ mod inheritance_tests;
 mod init_tests;
 mod multi_provider_tests;
 mod push_pull_tests;
+mod shell_provider_tests;
 mod validate_tests;

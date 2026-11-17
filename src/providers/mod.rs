@@ -7,6 +7,7 @@
 pub mod conformance;
 pub mod env_file;
 pub mod github_actions;
+pub mod shell;
 pub mod traits;
 
 use std::collections::HashMap;
@@ -69,6 +70,21 @@ pub fn create_provider(
             };
             Ok(Box::new(provider))
         }
+        ProviderConfig::Shell {
+            name,
+            push_command,
+            pull_command,
+            check_command,
+            list_command,
+            exists_command,
+        } => Ok(Box::new(shell::ShellProvider::new(
+            name.clone(),
+            push_command.clone(),
+            pull_command.clone(),
+            check_command.clone(),
+            list_command.clone(),
+            exists_command.clone(),
+        ))),
         other => Err(ProviderError::Unsupported(format!(
             "Provider '{}' is not available in this build. Planned for Phase 2 — see docs/engineering/roadmap.md",
             other.type_name()
@@ -199,16 +215,33 @@ mod tests {
     }
 
     #[test]
-    fn unsupported_providers_are_rejected() {
+    fn shell_constructs_with_commands() {
         let cfg = ProviderConfig::Shell {
+            name: "file-store".to_string(),
             push_command: "echo push".to_string(),
             pull_command: "echo pull".to_string(),
             check_command: None,
+            list_command: "echo K".to_string(),
+            exists_command: None,
+        };
+        let provider = create_provider(&cfg, &IndexMap::new()).expect("shell should construct");
+        assert_eq!(provider.name(), "file-store");
+        assert!(provider.capabilities().can_read_values);
+        assert!(provider.capabilities().can_list_keys);
+        assert!(!provider.capabilities().can_delete);
+    }
+
+    #[test]
+    fn unsupported_providers_are_rejected() {
+        let cfg = ProviderConfig::AwsSecretsManager {
+            region: "us-east-1".to_string(),
+            prefix: "sw".to_string(),
+            profile: None,
         };
         let result = create_provider(&cfg, &IndexMap::new());
         match result {
             Err(e) => assert!(matches!(e, ProviderError::Unsupported(_))),
-            Ok(_) => panic!("shell provider should be unsupported in this build"),
+            Ok(_) => panic!("aws_secrets_manager provider should be unsupported in this build"),
         }
     }
 }

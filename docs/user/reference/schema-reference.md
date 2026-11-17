@@ -27,11 +27,12 @@ groups:                 # optional, logical organization for bulk operations
 
 ## Stages and providers
 
-Each stage maps to one or more providers. Provider order matters: the CLI
-uses the **first** provider for `validate`, `push`, `pull`, `list` and `diff`
-(multi-provider fan-out is a Phase 2 feature). A stage with `inherits_from`
-may omit `providers` altogether — the CLI then uses the first provider of the
-nearest ancestor that declares one (FR-SCH-7).
+Each stage maps to one or more providers. Provider order matters: every
+stage command runs the effective provider chain through the orchestrator
+(#15) — `push` writes to all providers, reads see the merged view (later
+providers override earlier ones). A stage with `inherits_from`
+may omit `providers` altogether — the chain's providers are then inherited
+from ancestors (FR-SCH-7).
 
 Supported providers in this build:
 
@@ -39,10 +40,10 @@ Supported providers in this build:
 |------------------|---------------|--------------------------------|
 | `env_file`       | ✅ implemented | `path`, `create_if_missing` (default `true`) |
 | `github_actions` | ✅ implemented | `repository`, `environment` (optional), `token_env_var` (default `GITHUB_TOKEN`); write-only |
+| `shell`          | ✅ implemented | `name`, `push_command`, `pull_command`, `check_command`, `list_command`, `exists_command`; `{{key}}`/`{{value}}` templates (#14) |
 | `aws_secrets_manager` | parsed, rejected at runtime | Phase 2.1 |
 | `hashicorp_vault` | parsed, rejected at runtime | Phase 2.1 |
 | `vercel`         | parsed, rejected at runtime | Phase 2 |
-| `shell`          | parsed, rejected at runtime | Phase 2 (escape hatch) |
 
 **Relative `env_file` paths are resolved against the directory that contains
 the schema**, not the process working directory.
@@ -62,6 +63,17 @@ the schema**, not the process working directory.
   single-line form.
 - Empty values (`KEY=`) round-trip. Values with whitespace, `#`, `=`,
   quotes, or control characters are written double-quoted.
+
+#### `shell` command templates
+
+`push_command`, `pull_command` and `list_command` are required;
+`check_command` and `exists_command` are optional. `{{key}}` and
+`{{value}}` are substituted as quoted shell words (use them bare in
+templates); `pull_command` exits 1 (or prints nothing) to mean "not
+present" and any other failure is an error, as is a failing
+`push_command`/`check_command`, while commands that hang are killed after
+30 seconds and reported. Full contract:
+[providers → `shell` details](providers.md#shell-details).
 
 ### Stage inheritance (Phase 2)
 
