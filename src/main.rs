@@ -214,23 +214,6 @@ fn load_schema(path: &str) -> Result<SecretWeaverSchema> {
     parser::load_schema(config_path(path))
 }
 
-/// The provider a single-provider command uses for `stage`: the stage's own
-/// first provider or — when the stage omits `providers` because it inherits
-/// (FR-SCH-7) — the first provider of the nearest ancestor that declares
-/// one. Used only to pick the default `push --from` source; every provider
-/// operation goes through the orchestrator.
-fn effective_provider_config<'s>(
-    schema: &'s SecretWeaverSchema,
-    stage: &str,
-) -> Result<&'s ProviderConfig> {
-    resolver::inheritance_chain(schema, stage)?
-        .iter()
-        .rev()
-        .filter_map(|s| schema.stages[s].providers.first())
-        .next()
-        .ok_or_else(|| anyhow::anyhow!("Stage '{}' has no providers (including inherited)", stage))
-}
-
 /// Build the multi-provider orchestrator for a stage (FR-PRV-7): every
 /// provider of the stage's effective chain (base first), each skipped with
 /// a named ⚠ warning when construction fails (missing credentials,
@@ -582,20 +565,32 @@ async fn cmd_push(config: &str, stage: &str, from: Option<String>, dry_run: bool
     };
 
     // `--from` is resolved against the caller's CWD; the schema's own
-    // provider path is resolved against the schema directory.
+    // provider path is resolved against the schema directory. The default
+    // source is the stage's configured env-file path wherever it sits in
+    // the chain (review 6946832606): a write-only provider listed before
+    // the env_file provider must not send the search to ./.env. `.env` is
+    // the fallback only when the stage configures no env_file provider.
     let source_path = match from {
         Some(path) => path,
-        None => match effective_provider_config(&schema, stage)? {
-            ProviderConfig::EnvFile { path, .. } => {
-                let p = PathBuf::from(path);
-                if p.is_absolute() {
-                    path.clone()
-                } else {
-                    schema_dir.join(p).to_string_lossy().into_owned()
-                }
+        None => {
+            let cfgs = resolver::effective_providers(&schema, stage)?;
+            if cfgs.is_empty() {
+                anyhow::bail!("Stage '{}' has no providers (including inherited)", stage);
             }
-            _ => ".env".to_string(),
-        },
+            cfgs.iter()
+                .find_map(|c| match c {
+                    ProviderConfig::EnvFile { path, .. } => {
+                        let p = PathBuf::from(path);
+                        Some(if p.is_absolute() {
+                            path.clone()
+                        } else {
+                            schema_dir.join(p).to_string_lossy().into_owned()
+                        })
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| ".env".to_string())
+        }
     };
 
     let source = providers::env_file::EnvFileProvider::new(source_path.clone(), false);

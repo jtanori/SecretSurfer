@@ -798,3 +798,94 @@ secrets:
     assert_eq!(body["key"], "PAD");
     assert_eq!(body["value"], "  real value  ");
 }
+
+#[test]
+fn a_later_withheld_value_does_not_mask_an_earlier_readable_value() {
+    // Review 6946832606: a later provider's withheld record (`****`)
+    // overwrote an earlier provider's real value in the general merged
+    // view — `list --show-values` displayed `****` instead of the real
+    // value, and `validate` skipped the value's constraints. A masked
+    // placeholder never overrides a readable value.
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let (server_uri, _server) = rt.block_on(async {
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::method("GET"))
+            .and(wiremock::matchers::path("/v10/projects/prj_test/env"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "envs": [
+                        {"id": "e2", "key": "KEY", "value": null, "type": "sensitive",
+                         "target": ["production"]},
+                    ]
+                })),
+            )
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(wiremock::matchers::method("GET"))
+            .and(wiremock::matchers::path("/v9/projects/prj_test/env/e2"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "id": "e2", "key": "KEY", "value": null, "type": "sensitive",
+                    "target": ["production"]
+                })),
+            )
+            .mount(&server)
+            .await;
+        (server.uri(), server)
+    });
+
+    let dir = TempDir::new().unwrap();
+    fs::write(dir.path().join("readable.env"), "KEY=the-real-value\n").unwrap();
+    let schema_path = dir.path().join("secretweaver.yaml");
+    fs::write(
+        &schema_path,
+        r#"version: "1"
+project:
+  name: "vercel-merge-test"
+stages:
+  production:
+    providers:
+      - type: env_file
+        path: "readable.env"
+      - type: vercel
+        project_id: "prj_test"
+        token_env_var: "VERCEL_TOKEN_TEST_CLI_MERGE"
+secrets:
+  KEY:
+    required: [production]
+    pattern: "^https://"
+"#,
+    )
+    .unwrap();
+
+    // list --show-values shows the readable value, not the mask.
+    sw().args([
+        "-c",
+        schema_path.to_str().unwrap(),
+        "list",
+        "--stage",
+        "production",
+        "--show-values",
+    ])
+    .env("SW_VERCEL_API_URL", &server_uri)
+    .env("VERCEL_TOKEN_TEST_CLI_MERGE", "test-token")
+    .assert()
+    .success()
+    .stdout(predicate::str::contains("the-real-value"))
+    .stdout(predicate::str::contains("****").not());
+
+    // validate checks the readable value's constraints (the real value
+    // violates `pattern` — masked, it would have been skipped).
+    sw().args([
+        "-c",
+        schema_path.to_str().unwrap(),
+        "validate",
+        "--stage",
+        "production",
+    ])
+    .env("SW_VERCEL_API_URL", &server_uri)
+    .env("VERCEL_TOKEN_TEST_CLI_MERGE", "test-token")
+    .assert()
+    .failure()
+    .stdout(predicate::str::contains("pattern mismatch"));
+}

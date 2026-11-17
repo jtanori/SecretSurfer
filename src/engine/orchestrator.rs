@@ -80,7 +80,10 @@ impl Orchestrator {
     /// All secrets merged across providers: later providers override
     /// earlier ones. Write-only providers contribute their keys as masked
     /// placeholders (`***`, `write_only=true` metadata) — and only where no
-    /// readable provider supplied the key.
+    /// readable provider supplied the key. A masked placeholder never
+    /// overrides a readable value (review 6946832606): a later provider's
+    /// withheld record must not erase an earlier provider's real value in
+    /// the general merged view (`list`, `validate`).
     ///
     /// A read failure is propagated with the provider's name rather than
     /// skipped (see the module docs).
@@ -104,6 +107,13 @@ impl Orchestrator {
             }
 
             for s in p.get_all().await.map_err(|e| named(p.name(), e))? {
+                if crate::providers::is_mask_placeholder(&s.value)
+                    && map.get(&s.key).is_some_and(|existing| {
+                        !crate::providers::is_mask_placeholder(&existing.value)
+                    })
+                {
+                    continue;
+                }
                 map.insert(s.key.clone(), s);
             }
         }

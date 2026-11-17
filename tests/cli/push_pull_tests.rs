@@ -238,3 +238,48 @@ secrets:
     let content = fs::read_to_string(&target).unwrap();
     assert!(content.contains("EMPTY_OK="), "{content}");
 }
+
+#[test]
+fn push_defaults_to_the_configured_env_file_in_a_mixed_stage() {
+    // Review 6946832606: when a mixed stage lists a write-only provider
+    // before its env_file provider, `push` without `--from` must still
+    // default to the configured env-file path — not ./.env.
+    let dir = TempDir::new().unwrap();
+    fs::write(
+        dir.path().join("secretweaver.yaml"),
+        r#"version: "1"
+project:
+  name: "mixed-source-test"
+stages:
+  production:
+    providers:
+      - type: vercel
+        project_id: "prj_test"
+        target: ["production"]
+        token_env_var: "VERCEL_TOKEN_TEST_MIXED"
+      - type: env_file
+        path: "mysource.env"
+secrets:
+  A_KEY:
+    required: [production]
+  B_KEY:
+    required: [production]
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("mysource.env"),
+        "A_KEY=hello\nB_KEY=world\n",
+    )
+    .unwrap();
+
+    // .current_dir: the ./.env fallback would resolve here — and there is
+    // none, so only the configured path can satisfy the push.
+    sw().args(["push", "--stage", "production", "--dry-run"])
+        .arg("-c")
+        .arg(dir.path().join("secretweaver.yaml"))
+        .current_dir(dir.path())
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Would push 2 secrets"));
+}
