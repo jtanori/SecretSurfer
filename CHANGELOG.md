@@ -33,7 +33,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   removed), `exists_command` matches its answer case-insensitively, a
   placeholder with no value to fill it is a configuration error,
   substitution is a single pass (a key containing `{{value}}` is never
-  re-expanded), and `list_command` is required because the merged read
+  re-expanded), every `{{…}}` other than `{{key}}`/`{{value}}` is passed
+  through for other template engines, a timeout kills the command's whole
+  process group (backgrounded children no longer outlive it), and
+  `list_command` is required because the merged read
   commands list keys before reading values. Secret values are redacted from
   error output. `delete` is unsupported (`can_delete: false`).
 

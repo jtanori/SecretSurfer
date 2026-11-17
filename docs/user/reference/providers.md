@@ -171,7 +171,9 @@ configuration up front instead.
 **Placeholders.** `{{key}}` and `{{value}}` are each replaced by one
 complete, single-quoted shell word (embedded quotes escaped), so neither
 can inject shell syntax — write templates with the placeholders **bare**
-and let the tool do the quoting:
+and let the tool do the quoting. Only those two names are placeholders:
+any other `{{…}}` belongs to whatever the command pipes into (for example
+`docker ps --format '{{.Names}}'`) and is passed through unchanged:
 
 ```yaml
 push_command: "internal-secrets set {{key}} --value {{value}}"
@@ -200,7 +202,17 @@ newline removed: leading and trailing spaces are part of the value, and so
 are further lines (use `printf`, not `echo`, when exact bytes matter).
 A placeholder the command has no value for — `{{value}}` in
 `pull_command`/`list_command`/`exists_command` — is a configuration error
-rather than a literal `{{value}}` reaching the shell.
+rather than a literal `{{value}}` reaching the shell. An **empty** secret
+value is not redacted from error text (there is nothing to redact).
+
+**Process cleanup.** A timed-out command is killed as a **process group**,
+so anything it started — `some-upload & wait`, a helper script — dies with
+it instead of surviving in the background.
+
+**Where the value goes.** The substituted value is part of the command
+string, so it is visible in the process table (`ps`) on a multi-user host.
+Pass it on stdin or via a file *inside* the command (the placeholder itself
+is only substituted into the template text) if that matters to you.
 
 **Values** round-trip verbatim (whitespace, `#`, `=`, quotes), and the
 conformance suite runs against whatever the provider declares

@@ -85,20 +85,34 @@ impl ShellProvider {
         while let Some(start) = rest.find("{{") {
             out.push_str(&rest[..start]);
             let tail = &rest[start..];
-            let (replacement, placeholder) = if key.is_some() && tail.starts_with("{{key}}") {
-                (sh_quote(key.unwrap_or_default()), "{{key}}")
-            } else if value.is_some() && tail.starts_with("{{value}}") {
-                (sh_quote(value.unwrap_or_default()), "{{value}}")
+            // Only `{{key}}` and `{{value}}` are SecretWeaver placeholders.
+            // Any other `{{...}}` belongs to another template engine (docker
+            // `--format '{{.Names}}'`, Helm, kubectl) and is copied through
+            // untouched, so such commands keep working without escaping.
+            let (replacement, consumed) = if tail.starts_with("{{key}}") {
+                match key {
+                    Some(k) => (Some(sh_quote(k)), 7),
+                    None => {
+                        complete = false;
+                        (None, 7)
+                    }
+                }
+            } else if tail.starts_with("{{value}}") {
+                match value {
+                    Some(v) => (Some(sh_quote(v)), 9),
+                    None => {
+                        complete = false;
+                        (None, 9)
+                    }
+                }
             } else {
-                // Not a placeholder this call can fill: copy the `{{` through
-                // and keep scanning after it.
-                out.push_str("{{");
-                rest = &tail[2..];
-                complete = false;
-                continue;
+                (None, 0)
             };
-            out.push_str(&replacement);
-            rest = &tail[placeholder.len()..];
+            match replacement {
+                Some(r) => out.push_str(&r),
+                None => out.push_str("{{"),
+            }
+            rest = &tail[if consumed == 0 { 2 } else { consumed }.min(tail.len())..];
         }
         out.push_str(rest);
         (out, complete)
@@ -135,26 +149,114 @@ impl ShellProvider {
     async fn exec(&self, command: &str, secret: Option<&str>) -> Result<String, ExecFailure> {
         let mut cmd = Command::new("sh");
         cmd.arg("-c").arg(command);
-        // Killing on drop turns a timed-out `output()` future into a killed
-        // child instead of an orphan that keeps running.
+        // The command runs in its own process group so a timeout can stop
+        // everything it started. Without the group, `kill_on_drop` signals
+        // only the shell: `cmd & wait` (or any script that backgrounds work)
+        // leaves the background process running after the timeout is
+        // reported — verified, a `sleep 120` outlived the 30s timeout.
+        #[cfg(unix)]
+        {
+            // SAFETY: `pre_exec` runs in the child between fork and exec and
+            // only calls the async-signal-safe `setpgid`.
+            unsafe {
+                cmd.pre_exec(|| {
+                    // Raw syscall number instead of a `libc` dependency: the
+                    // crate is not a direct dependency of this build.
+                    extern "C" {
+                        fn setpgid(pid: i32, pgid: i32) -> i32;
+                    }
+                    if setpgid(0, 0) == -1 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    Ok(())
+                });
+            }
+        }
         cmd.kill_on_drop(true);
+        cmd.stdout(std::process::Stdio::piped());
+        cmd.stderr(std::process::Stdio::piped());
 
-        let output = match tokio::time::timeout(self.timeout, cmd.output()).await {
-            Ok(result) => result.map_err(|e| ExecFailure::Spawn(e.to_string()))?,
-            Err(_) => return Err(ExecFailure::Timeout),
+        let mut child = cmd.spawn().map_err(|e| ExecFailure::Spawn(e.to_string()))?;
+        let pid = child.id();
+
+        // Read both pipes concurrently with the wait: a command that writes
+        // more than a pipe buffer to stderr would otherwise deadlock.
+        let mut stdout = child.stdout.take().expect("stdout piped");
+        let mut stderr = child.stderr.take().expect("stderr piped");
+        let collected = async {
+            let (out, err, status) = tokio::join!(
+                async {
+                    let mut buf = Vec::new();
+                    use tokio::io::AsyncReadExt;
+                    let _ = stdout.read_to_end(&mut buf).await;
+                    buf
+                },
+                async {
+                    let mut buf = Vec::new();
+                    use tokio::io::AsyncReadExt;
+                    let _ = stderr.read_to_end(&mut buf).await;
+                    buf
+                },
+                child.wait(),
+            );
+            (out, err, status)
         };
 
-        if !output.status.success() {
-            let mut stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-            if let Some(v) = secret {
-                stderr = stderr.replace(v, "[redacted]");
+        let (out, err, status) = match tokio::time::timeout(self.timeout, collected).await {
+            Ok((out, err, status)) => {
+                let status = status.map_err(|e| ExecFailure::Spawn(e.to_string()))?;
+                (out, err, status)
             }
+            Err(_) => {
+                #[cfg(unix)]
+                Self::kill_process_group(pid);
+                // Dropping the child (below) also reaps it; the group kill is
+                // what reaches the descendants.
+                let _ = child.start_kill();
+                let _ = child.wait().await;
+                return Err(ExecFailure::Timeout);
+            }
+        };
+
+        if !status.success() {
+            let stderr = String::from_utf8_lossy(&err)
+                .lines()
+                .collect::<Vec<_>>()
+                .join("\n")
+                .trim()
+                .to_string();
+            // An empty value must not become an empty needle: `replace("")`
+            // would insert the marker between every character.
+            let stderr = match secret.filter(|v| !v.is_empty()) {
+                Some(v) => stderr.replace(v, "[redacted]"),
+                None => stderr,
+            };
             return Err(ExecFailure::Exit {
-                code: output.status.code().unwrap_or(-1),
+                code: status.code().unwrap_or(-1),
                 stderr,
             });
         }
-        Ok(decode_stdout(&output.stdout))
+        Ok(decode_stdout(&out))
+    }
+
+    /// Kill a timed-out command's whole process group.
+    ///
+    /// The group id is the leader's pid, as established by the `setpgid` in
+    /// `exec`; it stays valid while any member is alive.
+    #[cfg(unix)]
+    fn kill_process_group(pid: Option<u32>) {
+        let Some(pid) = pid else { return };
+        // The build has no `libc` dependency (it is only a transitive crate),
+        // and `std` has no `killpg`: shell out to the `kill` utility, which
+        // every POSIX `/bin/sh` host has. `kill -s KILL -- -PID` addresses the
+        // process group whose id is the leader's pid. Best effort: ESRCH just
+        // means everything already exited.
+        let _ = std::process::Command::new("kill")
+            .args(["-s", "KILL", "--", &format!("-{pid}")])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
     }
 
     fn failure_to_error(op: &str, failure: ExecFailure, timeout: Duration) -> ProviderError {
@@ -666,6 +768,73 @@ mod tests {
         ] {
             assert!(err.contains("{{value}}"), "{err}");
         }
+    }
+
+    /// Another template engine's `{{...}}` (docker/kubectl `--format`) is not
+    /// a SecretWeaver placeholder and must pass through untouched.
+    #[tokio::test]
+    async fn foreign_template_braces_pass_through() {
+        let dir = tmp_file();
+        let lit = dir.path().join("lit");
+        let p = ShellProvider::new(
+            "dockerish".into(),
+            format!("printf '%s' '{{{{.Names}}}}' > {}", lit.display()),
+            "printf '%s' '{{.Names}}'; exit 1".into(),
+            Some("echo '{{.State}}'".into()),
+            "echo '{{.Names}}'".into(),
+            Some("echo '{{.Names}}'".into()),
+        );
+        p.set("K", "v").await.unwrap();
+        assert_eq!(std::fs::read_to_string(&lit).unwrap(), "{{.Names}}");
+        // No placeholder was left unfilled, so the template is legal.
+        assert!(p.health_check().await.is_ok());
+        assert!(p.list_keys().await.unwrap().contains(&"{{.Names}}".into()));
+        assert!(!p.exists("K").await.unwrap());
+    }
+
+    /// An empty secret value must not become an empty redaction needle
+    /// (`replace("")` would insert the marker between every character).
+    #[tokio::test]
+    async fn an_empty_secret_does_not_garble_error_output() {
+        let p = ShellProvider::new(
+            "empty".into(),
+            "echo 'storage rejected the write' >&2; exit 7".into(),
+            "exit 1".into(),
+            None,
+            "echo K".into(),
+            Some("echo false".into()),
+        );
+        let err = p.set("K", "").await.unwrap_err().to_string();
+        assert_eq!(
+            err,
+            "push command failed with exit code 7: storage rejected the write"
+        );
+    }
+
+    /// A timeout must stop descendants too: `kill_on_drop` reaches only the
+    /// shell, so a backgrounded child used to outlive the reported timeout.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_timeout_kills_the_commands_process_group() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let marker = dir.path().join("survived");
+        let p = ShellProvider::new(
+            "hang".into(),
+            format!("sh -c 'sleep 1; echo yes > {}' & wait", marker.display()),
+            "exit 1".into(),
+            None,
+            "echo K".into(),
+            Some("echo false".into()),
+        )
+        .with_timeout(Duration::from_millis(150));
+        let err = p.set("K", "v").await.unwrap_err().to_string();
+        assert!(err.contains("timed out"), "{err}");
+        // The child would write after its sleep if the group survived.
+        tokio::time::sleep(Duration::from_millis(2500)).await;
+        assert!(
+            !marker.exists(),
+            "a backgrounded child outlived the timeout"
+        );
     }
 
     #[tokio::test]
