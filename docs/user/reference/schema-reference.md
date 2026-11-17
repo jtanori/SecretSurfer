@@ -98,6 +98,23 @@ A chain without any provider is an error that names the stage — `check`
 rejects it up front. `info` shows each provider's `display_name()` (e.g.
 `env_file (.env.local)`) next to the parent stage: `staging ← local`.
 
+### Multi-provider behavior (Phase 2)
+
+Every stage command runs its effective provider chain through the
+orchestrator (#15, FR-PRV-7):
+
+- **`push` writes to all providers** — one write per provider per secret.
+  A provider that fails is reported by name and the command exits 1 after
+  every provider was attempted.
+- **Reads use the merged view** (`validate`, `list`, `diff`, `pull`):
+  later providers override earlier ones (a child stage's value wins over
+  its base's). `pull` merges the **readable** providers only — it never
+  reads from a write-only provider.
+- **Write-only providers contribute masked placeholders**: keys only they
+  hold appear in `list`/`diff` as `***` and count as present for
+  `validate`, but never run format/value checks.
+- A stage with a single provider behaves exactly as before.
+
 ### Schema strictness
 
 Unknown keys are rejected at parse time with a precise path

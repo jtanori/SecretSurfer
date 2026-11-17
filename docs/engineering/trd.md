@@ -25,7 +25,8 @@ src/
 │   ├── github_actions.rs # GitHub Actions secrets (Phase 2)
 │   └── conformance.rs   # shared behavioral suite (capability-gated — see §6A)
 ├── engine/
-│   └── checker.rs       # validate_stage → ValidationReport (format-independent)
+│   ├── checker.rs       # validate_present/validate_stage → ValidationReport (format-independent)
+│   └── orchestrator.rs  # multi-provider fan-out: push_all, merged views (FR-PRV-7)
 ├── stage/
 │   └── resolver.rs      # Phase 2: inheritance_chain, effective requirements/providers/secrets (FR-SCH-6/7)
 └── security/
@@ -225,9 +226,14 @@ them all.
   are never read (they cannot be).
 - Stage inheritance is wired into `validate`, `list` and `diff` (base-first
   effective requirements; `required_when` stages expanded through the chain).
-  Providers inherit too (FR-SCH-7): single-provider commands use the stage's
-  own first provider, falling back to the nearest ancestor's — full
-  multi-provider fan-out waits for the orchestrator (#15).
+  Providers inherit too (FR-SCH-7) and every stage command now runs through
+  the multi-provider orchestrator (#15, FR-PRV-7): `push` writes to all
+  providers (a failing provider is reported by name and the command exits 1),
+  `list`/`diff`/`validate` read the merged view (later providers override
+  earlier ones; write-only providers contribute masked placeholders), and
+  `pull` merges the readable providers only — it never reads from a
+  write-only provider. `validate` reads the merged view (plan decision D2,
+  `plans/phase-2-completion.md`).
 - Scanner: heuristic only — flags patterns, proves nothing; advisory until
   Phase 3 wires enforcement.
 - No file watching, no daemon, no network in the default path.

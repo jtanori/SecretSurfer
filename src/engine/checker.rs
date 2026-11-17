@@ -27,6 +27,45 @@ pub async fn validate_stage(
     stage: &str,
     provider: &dyn SecretProvider,
 ) -> anyhow::Result<ValidationReport> {
+    let all_secrets = provider
+        .get_all()
+        .await
+        .map_err(|e| anyhow::anyhow!("{}", e))?;
+    // Write-only providers (GitHub Actions) report presence with masked
+    // placeholder values — never run format/pattern/length checks on them
+    // (capability contract, FR-PRV-9). A readable provider masks only the
+    // keys carrying `write_only` metadata (mixed merged views).
+    let masked: std::collections::HashSet<String> = if !provider.capabilities().can_read_values {
+        schema.secrets.keys().cloned().collect()
+    } else {
+        all_secrets
+            .iter()
+            .filter(|s| {
+                s.metadata
+                    .get("write_only")
+                    .map(|v| v == "true")
+                    .unwrap_or(false)
+            })
+            .map(|s| s.key.clone())
+            .collect()
+    };
+    let present: HashMap<String, String> =
+        all_secrets.into_iter().map(|s| (s.key, s.value)).collect();
+    validate_present(schema, stage, present, &masked)
+}
+
+/// Validate an already-gathered `present` map against the schema.
+///
+/// This is the multi-provider entry point (plan decision D2): `cmd_validate`
+/// passes the orchestrator's merged view here. `masked` names keys whose
+/// values are hidden behind a write-only provider — they still count as
+/// present but skip format/pattern/length checks.
+pub fn validate_present(
+    schema: &SecretWeaverSchema,
+    stage: &str,
+    present: HashMap<String, String>,
+    masked: &std::collections::HashSet<String>,
+) -> anyhow::Result<ValidationReport> {
     if !schema.stages.contains_key(stage) {
         anyhow::bail!(
             "Unknown stage '{}'. Available stages: {}",
@@ -34,17 +73,6 @@ pub async fn validate_stage(
             schema.stages.keys().cloned().collect::<Vec<_>>().join(", ")
         );
     }
-
-    let all_secrets = provider
-        .get_all()
-        .await
-        .map_err(|e| anyhow::anyhow!("{}", e))?;
-    let present: HashMap<String, String> =
-        all_secrets.into_iter().map(|s| (s.key, s.value)).collect();
-    // Write-only providers (GitHub Actions) report presence with masked
-    // placeholder values — never run format/pattern/length checks on them
-    // (capability contract, FR-PRV-9).
-    let values_readable = provider.capabilities().can_read_values;
 
     let dep_graph = DependencyGraph::build(schema).map_err(|e| anyhow::anyhow!("{}", e))?;
 
@@ -56,7 +84,7 @@ pub async fn validate_stage(
             Some(v) => v,
             None => continue,
         };
-        if !values_readable {
+        if masked.contains(name) {
             continue;
         }
 
