@@ -254,8 +254,15 @@ values come back on the list; `encrypted` values are read back through
 the decrypting record read. Anything Vercel withholds (`sensitive`,
 `secret`, `system`) is shown masked (`****`), is **not** format-checked
 by `validate`, and is **not** written by `pull` — the same treatment
-write-only providers' keys get. `pull` reports what it skipped:
-`⚠ N secret(s) not pulled — the provider will not return their values: …`.
+write-only providers' keys get. `pull` reports what it skipped, naming
+the provider: `⚠ N secret(s) not pulled — the provider will not return
+their values: KEY (vercel)`, and it **deletes** those keys from the
+output file, so a stale placeholder left by an earlier run can never be
+pushed back over the real secret. A withheld value never overrides
+another provider's readable value for the same key. As the last line of
+defense, `push` refuses placeholder text (`****`, `***`) as a value —
+deliberately narrow: a real secret that is literally asterisks is
+skipped too, with a warning.
 
 **One record per key.** Vercel allows several records to share a key
 (different targets or branches). SecretWeaver manages exactly one: the

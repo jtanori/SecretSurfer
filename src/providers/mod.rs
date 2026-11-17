@@ -23,6 +23,14 @@ use crate::schema::types::{ProviderConfig, ProviderSecretOptions, SecretDefiniti
 /// providers, or records whose value the backend withholds).
 pub(crate) const MASKED: &str = "****";
 
+/// The two placeholder forms the CLI renders (`****` and `***`). Used to
+/// refuse writing placeholder text as if it were a secret — deliberately
+/// narrow: a real secret that is literally asterisks is skipped too, and
+/// that trade is documented (review 6940896610, G4).
+pub fn is_mask_placeholder(value: &str) -> bool {
+    value == MASKED || value == "***"
+}
+
 /// Construct a provider from its schema configuration.
 ///
 /// `secrets` carries the schema's secret definitions so providers that

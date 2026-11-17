@@ -25,8 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `secret` records keep their write-only protection). Values are readable
   only where Vercel returns them decrypted (`plain`, and `encrypted` via
   the decrypting read); withheld values are skipped by `validate` and
-  `pull` (with a warning naming them — a placeholder is never written to
-  a file a later `push` would send over the real secret). New schema
+  `pull` (with a warning naming the provider — a placeholder is never
+  written to a file a later `push` would send over the real secret, and
+  `pull` deletes stale placeholder lines from earlier runs; `push`
+  refuses placeholder text as a value). New schema
   field `token_env_var` (default `VERCEL_TOKEN`); the token comes from
   the environment, never from the schema. `SW_VERCEL_API_URL` overrides
   the API base URL. One record per key (exact target-set match wins;

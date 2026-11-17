@@ -604,6 +604,22 @@ async fn cmd_push(config: &str, stage: &str, from: Option<String>, dry_run: bool
         .await
         .map_err(|e| anyhow::anyhow!("{}", e))?;
 
+    // Never write placeholder text as if it were a secret (review
+    // 6940896610, G4): the guard holds no matter how the placeholder got
+    // into the file (a stale pre-fix pull, a hand edit, a fixture).
+    let (secrets, placeholders): (Vec<_>, Vec<_>) = secrets
+        .into_iter()
+        .partition(|s| !providers::is_mask_placeholder(&s.value));
+    if !placeholders.is_empty() {
+        let names: Vec<&str> = placeholders.iter().map(|s| s.key.as_str()).collect();
+        println!(
+            "{} {} secret(s) skipped — the value is masked placeholder text, not a secret: {}",
+            "⚠".yellow(),
+            placeholders.len(),
+            names.join(", ")
+        );
+    }
+
     if secrets.is_empty() {
         println!("No secrets found in {}", source_path);
         return Ok(0);
@@ -772,7 +788,17 @@ async fn cmd_pull(config: &str, stage: &str, output: Option<String>) -> Result<i
         .await
         .map_err(|e| anyhow::anyhow!("{}", e))?;
     if !withheld.is_empty() {
-        let names: Vec<&str> = withheld.iter().map(|s| s.key.as_str()).collect();
+        let names: Vec<String> = withheld
+            .iter()
+            .map(|s| {
+                let provider = s
+                    .metadata
+                    .get("provider")
+                    .map(String::as_str)
+                    .unwrap_or("?");
+                format!("{} ({})", s.key, provider)
+            })
+            .collect();
         println!(
             "{} {} secret(s) not pulled — the provider will not return their values: {}",
             "⚠".yellow(),
@@ -788,6 +814,22 @@ async fn cmd_pull(config: &str, stage: &str, output: Option<String>) -> Result<i
             .into_owned()
     });
     let target = providers::env_file::EnvFileProvider::new(out_path.clone(), true);
+
+    // A withheld key must not survive in the output file from an earlier
+    // run (review 6940896610, G1): a stale `****` line would be pushed
+    // back over the real secret by the next `push`. Remove it first.
+    for s in &withheld {
+        if target
+            .exists(&s.key)
+            .await
+            .map_err(|e| anyhow::anyhow!("{}", e))?
+        {
+            target
+                .delete(&s.key)
+                .await
+                .map_err(|e| anyhow::anyhow!("{}", e))?;
+        }
+    }
 
     for s in &secrets {
         target
