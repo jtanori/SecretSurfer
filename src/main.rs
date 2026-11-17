@@ -214,23 +214,6 @@ fn load_schema(path: &str) -> Result<SecretWeaverSchema> {
     parser::load_schema(config_path(path))
 }
 
-/// The provider a single-provider command uses for `stage`: the stage's own
-/// first provider or — when the stage omits `providers` because it inherits
-/// (FR-SCH-7) — the first provider of the nearest ancestor that declares
-/// one. Used only to pick the default `push --from` source; every provider
-/// operation goes through the orchestrator.
-fn effective_provider_config<'s>(
-    schema: &'s SecretWeaverSchema,
-    stage: &str,
-) -> Result<&'s ProviderConfig> {
-    resolver::inheritance_chain(schema, stage)?
-        .iter()
-        .rev()
-        .filter_map(|s| schema.stages[s].providers.first())
-        .next()
-        .ok_or_else(|| anyhow::anyhow!("Stage '{}' has no providers (including inherited)", stage))
-}
-
 /// Build the multi-provider orchestrator for a stage (FR-PRV-7): every
 /// provider of the stage's effective chain (base first), each skipped with
 /// a named ⚠ warning when construction fails (missing credentials,
@@ -582,20 +565,34 @@ async fn cmd_push(config: &str, stage: &str, from: Option<String>, dry_run: bool
     };
 
     // `--from` is resolved against the caller's CWD; the schema's own
-    // provider path is resolved against the schema directory.
+    // provider path is resolved against the schema directory. The default
+    // source is the nearest configured env-file path: searched from the
+    // requested stage toward its ancestors (review 6947314774 — base-first
+    // order would hand an ancestor's file the win) and at any position
+    // within a stage's provider list (review 6946832606 — a write-only
+    // provider listed first must not send the search to ./.env). `.env` is
+    // the fallback only when no stage in the chain configures an env_file
+    // provider. (A stage with no providers at all errors above, when the
+    // plan configs are resolved.)
     let source_path = match from {
         Some(path) => path,
-        None => match effective_provider_config(&schema, stage)? {
-            ProviderConfig::EnvFile { path, .. } => {
-                let p = PathBuf::from(path);
-                if p.is_absolute() {
-                    path.clone()
-                } else {
-                    schema_dir.join(p).to_string_lossy().into_owned()
-                }
-            }
-            _ => ".env".to_string(),
-        },
+        None => resolver::inheritance_chain(&schema, stage)?
+            .iter()
+            .rev()
+            .find_map(|s| {
+                schema.stages[s].providers.iter().find_map(|c| match c {
+                    ProviderConfig::EnvFile { path, .. } => {
+                        let p = PathBuf::from(path);
+                        Some(if p.is_absolute() {
+                            path.clone()
+                        } else {
+                            schema_dir.join(p).to_string_lossy().into_owned()
+                        })
+                    }
+                    _ => None,
+                })
+            })
+            .unwrap_or_else(|| ".env".to_string()),
     };
 
     let source = providers::env_file::EnvFileProvider::new(source_path.clone(), false);
@@ -604,7 +601,57 @@ async fn cmd_push(config: &str, stage: &str, from: Option<String>, dry_run: bool
         .await
         .map_err(|e| anyhow::anyhow!("{}", e))?;
 
+    // Never write a value that is not a real secret (the single predicate
+    // behind reviews 5933483080/6940896610/6941819310/6945186505/6945786332):
+    // placeholder text (G4) and empty values (I1), padded or not (J1/J2),
+    // are stub shapes the tool's own warnings invite, and writing any of
+    // them destroys the provider's copy. The guard fires no matter how
+    // the value got into the file (a stale pre-fix pull, a hand edit, a
+    // fixture). Mask text is refused everywhere; the empty half applies
+    // only where a value is being protected (review 6946064618, L2):
+    // `env_file` supports empty values (pull writes KEY="") and a file
+    // never held a secret to destroy, so an env_file-only stage writes
+    // them — any stage with a non-env_file provider keeps the strict rule.
+    let empty_is_unwritable = plan_cfgs
+        .iter()
+        .any(|c| !matches!(c, ProviderConfig::EnvFile { .. }));
+    let skip_reason = |value: &str| -> Option<&'static str> {
+        match providers::unwritable_value_reason(value) {
+            Some("empty") if !empty_is_unwritable => None,
+            other => other,
+        }
+    };
+    let (secrets, skipped): (Vec<_>, Vec<_>) = secrets
+        .into_iter()
+        .partition(|s| skip_reason(&s.value).is_none());
+    let skipped_names: Vec<String> = skipped
+        .iter()
+        .map(|s| {
+            let reason = skip_reason(&s.value).unwrap_or("?");
+            format!("{} ({})", s.key, reason)
+        })
+        .collect();
+    if !skipped.is_empty() && !secrets.is_empty() {
+        println!(
+            "{} {} secret(s) skipped — the value is not a real secret: {}",
+            "⚠".yellow(),
+            skipped.len(),
+            skipped_names.join(", ")
+        );
+    }
+
     if secrets.is_empty() {
+        if !skipped.is_empty() {
+            // A source with no real secret is a broken source, not an
+            // empty one (H2, extended to empty values by I1): exiting 0
+            // would let CI go green having written nothing. The wording
+            // of this error is a stable interface — wrappers match on it.
+            anyhow::bail!(
+                "every value in {} is not a real secret: {}",
+                source_path,
+                skipped_names.join(", ")
+            );
+        }
         println!("No secrets found in {}", source_path);
         return Ok(0);
     }
@@ -772,7 +819,17 @@ async fn cmd_pull(config: &str, stage: &str, output: Option<String>) -> Result<i
         .await
         .map_err(|e| anyhow::anyhow!("{}", e))?;
     if !withheld.is_empty() {
-        let names: Vec<&str> = withheld.iter().map(|s| s.key.as_str()).collect();
+        let names: Vec<String> = withheld
+            .iter()
+            .map(|s| {
+                let provider = s
+                    .metadata
+                    .get("provider")
+                    .map(String::as_str)
+                    .unwrap_or("?");
+                format!("{} ({})", s.key, provider)
+            })
+            .collect();
         println!(
             "{} {} secret(s) not pulled — the provider will not return their values: {}",
             "⚠".yellow(),
@@ -788,6 +845,28 @@ async fn cmd_pull(config: &str, stage: &str, output: Option<String>) -> Result<i
             .into_owned()
     });
     let target = providers::env_file::EnvFileProvider::new(out_path.clone(), true);
+
+    // A withheld key must not survive in the output file as a stale
+    // *placeholder* (review 6940896610, G1): a `****` line would be pushed
+    // back over the real secret by the next `push`. But the local file may
+    // hold a real value a human typed for a key the provider won't return
+    // — the normal workaround for a withheld key — and `pull` cannot
+    // replace it, so deleting it destroys a human-entered secret (review
+    // 6941819310, H1). Delete placeholder text only; leave anything else.
+    for s in &withheld {
+        if let Some(existing) = target
+            .get(&s.key)
+            .await
+            .map_err(|e| anyhow::anyhow!("{}", e))?
+        {
+            if providers::is_mask_placeholder(&existing.value) {
+                target
+                    .delete(&s.key)
+                    .await
+                    .map_err(|e| anyhow::anyhow!("{}", e))?;
+            }
+        }
+    }
 
     for s in &secrets {
         target

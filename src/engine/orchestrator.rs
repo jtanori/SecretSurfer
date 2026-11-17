@@ -80,7 +80,10 @@ impl Orchestrator {
     /// All secrets merged across providers: later providers override
     /// earlier ones. Write-only providers contribute their keys as masked
     /// placeholders (`***`, `write_only=true` metadata) — and only where no
-    /// readable provider supplied the key.
+    /// readable provider supplied the key. A masked placeholder never
+    /// overrides a readable value (review 6946832606): a later provider's
+    /// withheld record must not erase an earlier provider's real value in
+    /// the general merged view (`list`, `validate`).
     ///
     /// A read failure is propagated with the provider's name rather than
     /// skipped (see the module docs).
@@ -104,6 +107,13 @@ impl Orchestrator {
             }
 
             for s in p.get_all().await.map_err(|e| named(p.name(), e))? {
+                if crate::providers::is_mask_placeholder(&s.value)
+                    && map.get(&s.key).is_some_and(|existing| {
+                        !crate::providers::is_mask_placeholder(&existing.value)
+                    })
+                {
+                    continue;
+                }
                 map.insert(s.key.clone(), s);
             }
         }
@@ -117,28 +127,39 @@ impl Orchestrator {
     /// backend withholds — those entries carry only a masked placeholder
     /// (`****`), which is not a secret value and must not reach a file a
     /// later `push` would send back over the real secret.
+    ///
+    /// A withheld entry never overrides a readable one for the same key
+    /// (review 6940896610, G2): one withholding provider must not erase
+    /// another provider's readable value. A readable entry evicts an
+    /// earlier withheld entry; only keys with no readable source anywhere
+    /// are reported as withheld. Each entry is stamped with the `provider`
+    /// metadata the `pull` warning names (G3).
     pub async fn get_all_merged_readable_and_withheld(
         &self,
     ) -> Result<(Vec<SecretValue>, Vec<SecretValue>), ProviderError> {
-        let mut map: IndexMap<String, SecretValue> = IndexMap::new();
+        let mut readable: IndexMap<String, SecretValue> = IndexMap::new();
+        let mut withheld: IndexMap<String, SecretValue> = IndexMap::new();
         for p in &self.providers {
             if !p.capabilities().can_read_values {
                 continue;
             }
-            for s in p.get_all().await.map_err(|e| named(p.name(), e))? {
-                map.insert(s.key.clone(), s);
+            for mut s in p.get_all().await.map_err(|e| named(p.name(), e))? {
+                s.metadata
+                    .insert("provider".to_string(), p.name().to_string());
+                if is_withheld(&s) {
+                    if !readable.contains_key(&s.key) {
+                        withheld.insert(s.key.clone(), s);
+                    }
+                } else {
+                    withheld.shift_remove(&s.key);
+                    readable.insert(s.key.clone(), s);
+                }
             }
         }
-        let mut readable = Vec::new();
-        let mut withheld = Vec::new();
-        for s in map.into_values() {
-            if is_withheld(&s) {
-                withheld.push(s);
-            } else {
-                readable.push(s);
-            }
-        }
-        Ok((readable, withheld))
+        Ok((
+            readable.into_values().collect(),
+            withheld.into_values().collect(),
+        ))
     }
 
     /// The merged readable view without the withheld entries (thin
@@ -453,6 +474,39 @@ mod tests {
         // The wrapper keeps the old contract for other callers.
         let wrapped = merged_map(orch.get_all_merged_readable().await.unwrap());
         assert_eq!(wrapped.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_withheld_entry_does_not_erase_an_earlier_readable_value() {
+        // Review 6940896610, G2: one withholding provider must not veto a
+        // readable value another provider already holds for the same key.
+        let orch = Orchestrator::new(vec![
+            Box::new(Stub::readable("env", &[("SHARED", "local-copy")])),
+            Box::new(Stub::readable_with_withheld(
+                "vercel",
+                &[("SHARED", "real-secret")],
+                &["SHARED"],
+            )),
+        ]);
+        let (readable, withheld) = orch.get_all_merged_readable_and_withheld().await.unwrap();
+        let readable = merged_map(readable);
+        assert_eq!(readable.len(), 1);
+        assert_eq!(
+            readable["SHARED"].value, "local-copy",
+            "the readable value must survive a later withholding provider"
+        );
+        assert!(
+            withheld.is_empty(),
+            "nothing is withheld here: {withheld:?}"
+        );
+        // G3: entries carry the provider name the pull warning prints.
+        assert_eq!(
+            readable["SHARED"]
+                .metadata
+                .get("provider")
+                .map(String::as_str),
+            Some("env")
+        );
     }
 
     #[tokio::test]

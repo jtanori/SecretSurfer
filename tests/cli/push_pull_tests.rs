@@ -166,3 +166,167 @@ secrets:
     let content = fs::read_to_string(dir.path().join(".env.local")).unwrap();
     assert!(content.contains("KEY=secret_val"));
 }
+
+#[test]
+fn push_writes_empty_values_on_an_env_file_only_stage() {
+    // Review 6946064618, L2: the empty half of the write guard applies
+    // where a value is being protected. An env_file supports empty
+    // values (pull writes KEY="") and a file never held a secret to
+    // destroy — an env_file-only stage must write them, all-empty
+    // sources included. Mask text is refused everywhere.
+    let dir = TempDir::new().unwrap();
+    let from_file = dir.path().join("s.env");
+    fs::write(&from_file, "A_KEY=hello\nEMPTY_OK=\nB_KEY=****\n").unwrap();
+    let schema_path = dir.path().join("secretweaver.yaml");
+    fs::write(
+        &schema_path,
+        r#"version: "1"
+project:
+  name: "env-file-only-test"
+stages:
+  local:
+    providers:
+      - type: env_file
+        path: "target.env"
+secrets:
+  A_KEY:
+    required: [local]
+  EMPTY_OK:
+    required: [local]
+  B_KEY:
+    required: [local]
+"#,
+    )
+    .unwrap();
+
+    sw().args([
+        "-c",
+        schema_path.to_str().unwrap(),
+        "push",
+        "--stage",
+        "local",
+        "--from",
+        from_file.to_str().unwrap(),
+    ])
+    .assert()
+    .success()
+    .stdout(predicate::str::contains("B_KEY (placeholder)"));
+
+    let target = dir.path().join("target.env");
+    let content = fs::read_to_string(&target).unwrap();
+    assert!(content.contains("A_KEY=hello"), "{content}");
+    assert!(
+        content.contains("EMPTY_OK="),
+        "empty value dropped on an env_file-only stage: {content}"
+    );
+    assert!(!content.contains("B_KEY"), "mask text written: {content}");
+
+    // An all-empty source is a supported state here, not a broken one.
+    fs::write(&from_file, "EMPTY_OK=\n").unwrap();
+    sw().args([
+        "-c",
+        schema_path.to_str().unwrap(),
+        "push",
+        "--stage",
+        "local",
+        "--from",
+        from_file.to_str().unwrap(),
+    ])
+    .assert()
+    .success()
+    .stdout(predicate::str::contains("Pushing"));
+    let content = fs::read_to_string(&target).unwrap();
+    assert!(content.contains("EMPTY_OK="), "{content}");
+}
+
+#[test]
+fn push_defaults_to_the_configured_env_file_in_a_mixed_stage() {
+    // Review 6946832606: when a mixed stage lists a write-only provider
+    // before its env_file provider, `push` without `--from` must still
+    // default to the configured env-file path — not ./.env.
+    let dir = TempDir::new().unwrap();
+    fs::write(
+        dir.path().join("secretweaver.yaml"),
+        r#"version: "1"
+project:
+  name: "mixed-source-test"
+stages:
+  production:
+    providers:
+      - type: vercel
+        project_id: "prj_test"
+        target: ["production"]
+        token_env_var: "VERCEL_TOKEN_TEST_MIXED"
+      - type: env_file
+        path: "mysource.env"
+secrets:
+  A_KEY:
+    required: [production]
+  B_KEY:
+    required: [production]
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("mysource.env"),
+        "A_KEY=hello\nB_KEY=world\n",
+    )
+    .unwrap();
+
+    // .current_dir: the ./.env fallback would resolve here — and there is
+    // none, so only the configured path can satisfy the push.
+    sw().args(["push", "--stage", "production", "--dry-run"])
+        .arg("-c")
+        .arg(dir.path().join("secretweaver.yaml"))
+        .current_dir(dir.path())
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Would push 2 secrets"));
+}
+
+#[test]
+fn push_defaults_to_the_requested_stage_env_file_not_an_ancestors() {
+    // Review 6947314774: with env_file configured on both an ancestor
+    // and the requested stage, the default push source is the requested
+    // stage's file — the search walks from the stage toward its
+    // ancestors, not base-first (the base-first walk pushed the parent's
+    // value over the child's configured value).
+    let dir = TempDir::new().unwrap();
+    fs::write(
+        dir.path().join("secretweaver.yaml"),
+        r#"version: "1"
+project:
+  name: "inherit-source-test"
+stages:
+  parent:
+    providers:
+      - type: env_file
+        path: "parent.env"
+  child:
+    inherits_from: parent
+    providers:
+      - type: env_file
+        path: "child.env"
+secrets:
+  KEY:
+    required: [child]
+"#,
+    )
+    .unwrap();
+    fs::write(dir.path().join("parent.env"), "KEY=parent-value\n").unwrap();
+    fs::write(dir.path().join("child.env"), "KEY=child-value\n").unwrap();
+
+    sw().args(["push", "--stage", "child"])
+        .arg("-c")
+        .arg(dir.path().join("secretweaver.yaml"))
+        .current_dir(dir.path())
+        .assert()
+        .success();
+
+    let child_out = fs::read_to_string(dir.path().join("child.env")).unwrap();
+    assert!(
+        child_out.contains("child-value"),
+        "the ancestor's source overwrote the child's file: {child_out}"
+    );
+    assert!(!child_out.contains("parent-value"), "{child_out}");
+}

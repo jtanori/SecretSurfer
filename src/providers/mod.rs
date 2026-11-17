@@ -23,6 +23,47 @@ use crate::schema::types::{ProviderConfig, ProviderSecretOptions, SecretDefiniti
 /// providers, or records whose value the backend withholds).
 pub(crate) const MASKED: &str = "****";
 
+/// The two placeholder forms the CLI renders (`****` and `***`). Used to
+/// refuse writing placeholder text as if it were a secret — deliberately
+/// narrow: a real secret that is literally asterisks is skipped too, and
+/// that trade is documented (review 6940896610, G4). Classification is
+/// on the trimmed value (review 6945786332, J2): `" **** "` is the same
+/// mask text as `****`; the trim classifies only and never alters what
+/// would be written.
+pub fn is_mask_placeholder(value: &str) -> bool {
+    let trimmed = value.trim();
+    trimmed == MASKED || trimmed == "***"
+}
+
+/// Why a value is not a real secret and must never be written to a
+/// provider — `"empty"` or `"placeholder"` — or `None` when it is real.
+///
+/// This is the single predicate behind the whole family of findings
+/// (reviews 5933483080, 6940896610, 6941819310, 6945186505, 6945786332):
+/// masked placeholder text (F1/G4/H2), empty values (I1), and their
+/// whitespace-padded forms (J1/J2) are all stub shapes the tool's own
+/// warnings invite, and writing any of them destroys the provider's
+/// copy of a real secret. Classification is on `value.trim()` only —
+/// the write itself is never altered, so `"  real value  "` is real and
+/// keeps its whitespace. Empty is checked first: the remedies differ, so
+/// the skip line names the reason per key.
+pub fn unwritable_value_reason(value: &str) -> Option<&'static str> {
+    if value.trim().is_empty() {
+        Some("empty")
+    } else if is_mask_placeholder(value) {
+        Some("placeholder")
+    } else {
+        None
+    }
+}
+
+/// `true` when the value is not a real secret — empty or masked
+/// placeholder text, padded or not — and must never be written to a
+/// provider.
+pub fn is_unwritable_value(value: &str) -> bool {
+    unwritable_value_reason(value).is_some()
+}
+
 /// Construct a provider from its schema configuration.
 ///
 /// `secrets` carries the schema's secret definitions so providers that
@@ -266,5 +307,32 @@ mod tests {
             Err(e) => assert!(matches!(e, ProviderError::Unsupported(_))),
             Ok(_) => panic!("aws_secrets_manager provider should be unsupported in this build"),
         }
+    }
+
+    #[test]
+    fn unwritable_value_reason_classifies_on_the_trimmed_value() {
+        // Reviews 6945186505 (I1) and 6945786332 (J1/J2): the predicate
+        // is trim + empty + mask text. Boundary shapes must stay
+        // writable — classification trims, never the write.
+        use super::{is_unwritable_value, unwritable_value_reason};
+        // Empty and whitespace-only (J1).
+        assert_eq!(unwritable_value_reason(""), Some("empty"));
+        assert_eq!(unwritable_value_reason("   "), Some("empty"));
+        assert_eq!(unwritable_value_reason("\t\n "), Some("empty"));
+        // Mask text, padded or not (G4/J2).
+        assert_eq!(unwritable_value_reason("****"), Some("placeholder"));
+        assert_eq!(unwritable_value_reason("***"), Some("placeholder"));
+        assert_eq!(unwritable_value_reason(" **** "), Some("placeholder"));
+        assert_eq!(unwritable_value_reason("\t***\n"), Some("placeholder"));
+        assert_eq!(unwritable_value_reason(" ***"), Some("placeholder"));
+        // Boundary: asterisk shapes that are NOT the two rendered masks
+        // stay writable — a real secret that is literally asterisks.
+        assert_eq!(unwritable_value_reason("*****"), None);
+        assert_eq!(unwritable_value_reason("keys****"), None);
+        // Boundary: real values keep their whitespace (never trimmed).
+        assert_eq!(unwritable_value_reason("  0  "), None);
+        assert_eq!(unwritable_value_reason("  real value  "), None);
+        assert!(!is_unwritable_value("  real value  "));
+        assert!(is_unwritable_value("   "));
     }
 }

@@ -25,8 +25,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `secret` records keep their write-only protection). Values are readable
   only where Vercel returns them decrypted (`plain`, and `encrypted` via
   the decrypting read); withheld values are skipped by `validate` and
-  `pull` (with a warning naming them — a placeholder is never written to
-  a file a later `push` would send over the real secret). New schema
+  `pull` (with a warning naming the provider — a placeholder is never
+  written to a file a later `push` would send over the real secret;
+  `pull` deletes stale placeholder lines from earlier runs but never a
+  real local value for a withheld key; `push` writes a value only if it
+  is a real secret — mask text is refused everywhere and empty values
+  (padded or not) wherever a value is being protected, so an
+  `env_file`-only stage still writes its supported empty values —
+  classification trims, the written value is never altered; the skip
+  line names the reason per key, and a source whose every value is
+  unwritable fails with exit 1 rather than writing nothing). New schema
   field `token_env_var` (default `VERCEL_TOKEN`); the token comes from
   the environment, never from the schema. `SW_VERCEL_API_URL` overrides
   the API base URL. One record per key (exact target-set match wins;
@@ -67,8 +75,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the command exits 1 after all were attempted); `pull` merges the
   readable providers only (never reads a write-only provider); `list`/
   `diff`/`validate` read the merged view — later providers override
-  earlier ones, and keys only a write-only provider holds appear as masked
-  `***` placeholders. `validate` reads the merged view (plan decision D2,
+  earlier ones, but a masked placeholder never overrides a readable
+  value, and keys only a write-only provider holds appear as masked
+  `***` placeholders. `push` without `--from` defaults its source to the
+  nearest configured `env_file` — searched from the requested stage
+  toward its ancestors, at any position within a stage's provider list —
+  with `./.env` only as the fallback when no stage configures one. `validate` reads the merged view (plan decision D2,
   `plans/phase-2-completion.md`). Provider construction failures are
   skipped with a named `⚠` warning and a stage with no usable provider is
   an error; because a skipped provider hides part of the stage, `validate`,

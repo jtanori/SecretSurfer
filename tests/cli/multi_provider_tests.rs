@@ -375,3 +375,158 @@ secrets:
         ))
         .stdout(predicate::str::contains("Done!").not());
 }
+
+#[test]
+fn push_writes_both_github_and_env_file() {
+    // Issue #8 AC4, in one mixed stage (env_file + github_actions):
+    // (a) `push` writes to **both** providers,
+    // (b) `pull` reads from `env_file` only,
+    // (c) `list`/`diff` show the GitHub keys masked where no readable
+    //     provider holds the key.
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let _ = sodiumoxide::init();
+    let (pk, _sk) = sodiumoxide::crypto::box_::gen_keypair();
+    let (server_uri, _server) = rt.block_on(async {
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::method("GET"))
+            .and(wiremock::matchers::path(
+                "/repos/octocat/hello-world/actions/secrets/public-key",
+            ))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(
+                serde_json::json!({"key_id": "kid-1", "key": STANDARD.encode(pk.as_ref())}),
+            ))
+            .mount(&server)
+            .await;
+        // The existence check lists the scope's secrets first; C_KEY exists
+        // in GitHub only (never in the env_file) — the masked case.
+        wiremock::Mock::given(wiremock::matchers::method("GET"))
+            .and(wiremock::matchers::path(
+                "/repos/octocat/hello-world/actions/secrets",
+            ))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(
+                serde_json::json!({"total_count": 1, "secrets": [
+                    {"name": "C_KEY", "created_at": "2026-01-01T00:00:00Z",
+                     "updated_at": "2026-01-01T00:00:00Z"}
+                ]}),
+            ))
+            .mount(&server)
+            .await;
+        for name in ["A_KEY", "B_KEY"] {
+            wiremock::Mock::given(wiremock::matchers::method("PUT"))
+                .and(wiremock::matchers::path(format!(
+                    "/repos/octocat/hello-world/actions/secrets/{name}"
+                )))
+                .respond_with(wiremock::ResponseTemplate::new(201))
+                .expect(1)
+                .mount(&server)
+                .await;
+        }
+        // The masked `C_KEY` must never be pushed (it is not in the file).
+        wiremock::Mock::given(wiremock::matchers::method("PUT"))
+            .and(wiremock::matchers::path(
+                "/repos/octocat/hello-world/actions/secrets/C_KEY",
+            ))
+            .respond_with(wiremock::ResponseTemplate::new(201))
+            .expect(0)
+            .mount(&server)
+            .await;
+        (server.uri(), server)
+    });
+
+    let dir = TempDir::new().unwrap();
+    let store = dir.path().join(".env.store");
+    write(
+        &dir.path().join("secretweaver.yaml"),
+        r#"version: "1"
+project:
+  name: "interplay"
+stages:
+  production:
+    providers:
+      - type: env_file
+        path: ".env.store"
+      - type: github_actions
+        repository: "octocat/hello-world"
+secrets:
+  A_KEY:
+    required: [production]
+  B_KEY:
+    required: [production]
+  C_KEY:
+    required: [production]
+"#,
+    );
+    write(&dir.path().join(".env.from"), "A_KEY=alpha\nB_KEY=beta\n");
+
+    // (a) push writes to both: the env_file holds the values and the
+    // GitHub API received exactly one PUT per pushed key.
+    sw().arg("push")
+        .arg("--stage")
+        .arg("production")
+        .arg("--from")
+        .arg(dir.path().join(".env.from"))
+        .arg("--config")
+        .arg(dir.path().join("secretweaver.yaml"))
+        .env("GITHUB_TOKEN", "test-token")
+        .env("SW_GITHUB_API_URL", &server_uri)
+        .assert()
+        .success();
+    let stored = fs::read_to_string(&store).unwrap();
+    assert!(stored.contains("A_KEY=alpha"), "{stored}");
+    assert!(stored.contains("B_KEY=beta"), "{stored}");
+
+    // (b) pull reads from env_file only (the write-only provider is never
+    // read; its keys are withheld rather than placeholder-written).
+    let pulled = dir.path().join("pulled.env");
+    sw().arg("pull")
+        .arg("--stage")
+        .arg("production")
+        .arg("--output")
+        .arg(&pulled)
+        .arg("--config")
+        .arg(dir.path().join("secretweaver.yaml"))
+        .env("GITHUB_TOKEN", "test-token")
+        .env("SW_GITHUB_API_URL", &server_uri)
+        .assert()
+        .success();
+    let pulled_content = fs::read_to_string(&pulled).unwrap();
+    assert!(pulled_content.contains("A_KEY=alpha"), "{pulled_content}");
+    assert!(pulled_content.contains("B_KEY=beta"), "{pulled_content}");
+    assert!(
+        !pulled_content.contains("C_KEY"),
+        "withheld key written: {pulled_content}"
+    );
+
+    // (c) the GitHub-only key shows masked in the merged value view. The
+    // merged placeholder is `***` (orchestrator; provider-side MASKED is
+    // `****` — a pre-existing display inconsistency, pinned as-is here).
+    sw().arg("list")
+        .arg("--stage")
+        .arg("production")
+        .arg("--show-values")
+        .arg("--config")
+        .arg(dir.path().join("secretweaver.yaml"))
+        .env("GITHUB_TOKEN", "test-token")
+        .env("SW_GITHUB_API_URL", &server_uri)
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("C_KEY"))
+        .stdout(predicate::str::contains("***"));
+
+    // (c, names-only half): `diff` renders key names only — the masked
+    // display lives in `list`. What `diff` owes the merged view is that a
+    // GitHub-held key counts as present: no false MISSING for C_KEY.
+    sw().arg("diff")
+        .arg("--stage")
+        .arg("production")
+        .arg("--config")
+        .arg(dir.path().join("secretweaver.yaml"))
+        .env("GITHUB_TOKEN", "test-token")
+        .env("SW_GITHUB_API_URL", &server_uri)
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Everything is in sync"))
+        .stdout(predicate::str::contains("MISSING").not());
+}

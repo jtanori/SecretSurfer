@@ -23,7 +23,7 @@ pub trait SecretProvider: Send + Sync {
 | Provider          | Status                    | Notes |
 |-------------------|---------------------------|-------|
 | `env_file`        | ✅ implemented             | local `.env` files; MVP |
-| `github_actions`  | ✅ implemented             | write-only REST API (sealed-box); environment/repository scopes; Phase 2 |
+| `github_actions`  | ✅ implemented             | write-only REST API (sealed-box); environment/repository scopes; orchestrator-verified under #8 (mixed `env_file` stages: push writes both, pull reads `env_file` only, GitHub keys masked); live push: see #8; Phase 2 |
 | `aws_secrets_manager` | 🧩 typed + factory stub | Phase 2.1 |
 | `hashicorp_vault` | 🧩 typed + factory stub    | token/approle/kubernetes auth; Phase 2.1 |
 | `vercel`          | ✅ implemented             | project env variables, `encrypted` writes, production/preview/development targets (#13); Phase 2 |
@@ -44,6 +44,11 @@ providers:
 
 Behavior:
 
+- **Default push source**: `push` without `--from` reads its source from
+  the nearest configured `env_file` — searched from the requested stage
+  toward its ancestors and at any position within a stage's provider
+  list. `./.env` is the fallback only when no stage in the chain
+  configures an `env_file` provider.
 - **Format**: `KEY=value` per line, `#` comment lines, blank lines ignored,
   optional matching single/double quotes around values.
 - **Writing**: values containing whitespace, `#`, `=`, quotes or nothing are
@@ -254,8 +259,36 @@ values come back on the list; `encrypted` values are read back through
 the decrypting record read. Anything Vercel withholds (`sensitive`,
 `secret`, `system`) is shown masked (`****`), is **not** format-checked
 by `validate`, and is **not** written by `pull` — the same treatment
-write-only providers' keys get. `pull` reports what it skipped:
-`⚠ N secret(s) not pulled — the provider will not return their values: …`.
+write-only providers' keys get. `pull` reports what it skipped, naming
+the provider: `⚠ N secret(s) not pulled — the provider will not return
+their values: KEY (vercel)`, and it **deletes** stale *placeholder* text
+for those keys from the output file (`****` / `***` left by an earlier
+run can never be pushed back over the real secret). A **real** local
+value for a withheld key is never deleted — a human-entered value is
+exactly what should stay for a key `pull` cannot fill in. A withheld
+value never overrides another provider's readable value for the same
+key — and neither does a masked placeholder in the general merged views
+(`list`, `validate`): a later provider's withheld record cannot erase an
+earlier provider's real value. As the last line of defense, `push` writes a value **only if it is a
+real secret** — one predicate covers the whole family: never empty
+(`KEY=`, or whitespace-only), never masked placeholder text (`****`,
+`***`), padded or not, whatever put it in the source file. Classification
+is on the **trimmed** value; the write itself is never altered — a real
+value with surrounding whitespace (`"  real value  "`) keeps it exactly.
+The rule, in one sentence: **mask text is never a value anywhere; an
+empty value is not a value where a value is being protected.** An
+`env_file`-only stage writes empty values — a supported value there
+(`pull` writes `KEY=""`, and a file never held a secret to destroy) —
+while any stage with a non-`env_file` provider refuses empty and
+whitespace-only values. Deliberately narrow: a real secret that is
+literally asterisks is skipped too. Skipped values are named in a
+warning with the reason per key — `HOLD (empty)` vs `B_KEY
+(placeholder)`, since the remedies differ (fill in the stub vs copy a
+value). When real values remain, the rest is pushed; if *every* value in
+the source is unwritable, `push` fails (exit 1) instead of writing
+nothing, and an empty source still reports "No secrets found" and
+exits 0. The error line is a stable interface — wrappers may match on
+`every value in <source> is not a real secret: <key> (<reason>), …`.
 
 **One record per key.** Vercel allows several records to share a key
 (different targets or branches). SecretWeaver manages exactly one: the

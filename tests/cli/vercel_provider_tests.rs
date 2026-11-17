@@ -153,3 +153,739 @@ secrets:
         .failure()
         .stdout(predicate::str::contains("bogus_field"));
 }
+
+#[test]
+fn pull_removes_a_stale_placeholder_from_the_output_file() {
+    // Review 6940896610, G1: a pre-fix build left `WITHHELD=****` in the
+    // output file; a re-pull must delete it, or the next `push` sends the
+    // placeholder over the real secret.
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let (server_uri, _server) = rt.block_on(async {
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::method("GET"))
+            .and(wiremock::matchers::path("/v10/projects/prj_test/env"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "envs": [
+                        {"id": "e1", "key": "PLAIN", "value": "readable", "type": "plain",
+                         "target": ["production"]},
+                        {"id": "e2", "key": "WITHHELD", "value": null, "type": "sensitive",
+                         "target": ["production"]},
+                    ]
+                })),
+            )
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(wiremock::matchers::method("GET"))
+            .and(wiremock::matchers::path("/v9/projects/prj_test/env/e2"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "id": "e2", "key": "WITHHELD", "value": null, "type": "sensitive",
+                    "target": ["production"]
+                })),
+            )
+            .mount(&server)
+            .await;
+        (server.uri(), server)
+    });
+
+    let dir = TempDir::new().unwrap();
+    let out_file = dir.path().join("pulled.env");
+    fs::write(&out_file, "PLAIN=old\nWITHHELD=****\n").unwrap();
+    let schema_path = dir.path().join("secretweaver.yaml");
+    fs::write(
+        &schema_path,
+        r#"version: "1"
+project:
+  name: "vercel-pull-test"
+stages:
+  production:
+    providers:
+      - type: vercel
+        project_id: "prj_test"
+        token_env_var: "VERCEL_TOKEN_TEST_CLI_PULL"
+secrets:
+  PLAIN:
+    required: [production]
+  WITHHELD:
+    required: [production]
+"#,
+    )
+    .unwrap();
+
+    sw().args([
+        "-c",
+        schema_path.to_str().unwrap(),
+        "pull",
+        "--stage",
+        "production",
+        "--output",
+        out_file.to_str().unwrap(),
+    ])
+    .env("SW_VERCEL_API_URL", &server_uri)
+    .env("VERCEL_TOKEN_TEST_CLI_PULL", "test-token")
+    .assert()
+    .success();
+
+    let content = fs::read_to_string(&out_file).unwrap();
+    assert!(content.contains("PLAIN=readable"), "{content}");
+    assert!(
+        !content.contains("WITHHELD"),
+        "stale placeholder survived the re-pull: {content}"
+    );
+}
+
+#[test]
+fn push_never_writes_a_placeholder_value() {
+    // Review 6940896610, G4: the write side guards placeholder text no
+    // matter how it got into the source file.
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let (server_uri, server) = rt.block_on(async {
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::method("GET"))
+            .and(wiremock::matchers::path("/v10/projects/prj_test/env"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "envs": []
+                })),
+            )
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(wiremock::matchers::method("POST"))
+            .and(wiremock::matchers::path("/v10/projects/prj_test/env"))
+            .respond_with(wiremock::ResponseTemplate::new(201).set_body_json(
+                serde_json::json!({"id": "e1", "key": "A_KEY", "value": "good",
+                    "type": "encrypted", "target": ["production"]}),
+            ))
+            .expect(1)
+            .mount(&server)
+            .await;
+        (server.uri(), server)
+    });
+
+    let dir = TempDir::new().unwrap();
+    let from_file = dir.path().join("s.env");
+    fs::write(&from_file, "A_KEY=good\nB_KEY=****\n").unwrap();
+    let schema_path = dir.path().join("secretweaver.yaml");
+    fs::write(
+        &schema_path,
+        r#"version: "1"
+project:
+  name: "vercel-push-test"
+stages:
+  production:
+    providers:
+      - type: vercel
+        project_id: "prj_test"
+        target: ["production"]
+        token_env_var: "VERCEL_TOKEN_TEST_CLI_PUSH"
+secrets:
+  A_KEY:
+    required: [production]
+  B_KEY:
+    required: [production]
+"#,
+    )
+    .unwrap();
+
+    sw().args([
+        "-c",
+        schema_path.to_str().unwrap(),
+        "push",
+        "--stage",
+        "production",
+        "--from",
+        from_file.to_str().unwrap(),
+    ])
+    .env("SW_VERCEL_API_URL", &server_uri)
+    .env("VERCEL_TOKEN_TEST_CLI_PUSH", "test-token")
+    .assert()
+    .success()
+    .stdout(predicate::str::contains(
+        "the value is not a real secret: B_KEY (placeholder)",
+    ));
+
+    // Exactly one POST, and it carries the real value, never the
+    // placeholder (the `expect(1)` on the POST mock plus the body check).
+    let requests = rt.block_on(server.received_requests()).unwrap();
+    let posts: Vec<_> = requests.iter().filter(|r| r.method == "POST").collect();
+    assert_eq!(posts.len(), 1, "{requests:?}");
+    let body: serde_json::Value = serde_json::from_slice(&posts[0].body).unwrap();
+    assert_eq!(body["key"], "A_KEY");
+    assert_eq!(body["value"], "good");
+}
+
+#[test]
+fn pull_keeps_a_real_local_value_for_a_withheld_key() {
+    // Review 6941819310, H1: G1's cleanup deleted ANY value left for a
+    // withheld key — including a real secret a human typed locally,
+    // precisely because `pull` cannot fill that key in. Deleting it
+    // destroys a human-entered value with no way to restore it. Only
+    // placeholder text may be removed.
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let (server_uri, _server) = rt.block_on(async {
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::method("GET"))
+            .and(wiremock::matchers::path("/v10/projects/prj_test/env"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "envs": [
+                        {"id": "e1", "key": "PLAIN", "value": "readable", "type": "plain",
+                         "target": ["production"]},
+                        {"id": "e2", "key": "WITHHELD", "value": null, "type": "sensitive",
+                         "target": ["production"]},
+                    ]
+                })),
+            )
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(wiremock::matchers::method("GET"))
+            .and(wiremock::matchers::path("/v9/projects/prj_test/env/e2"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "id": "e2", "key": "WITHHELD", "value": null, "type": "sensitive",
+                    "target": ["production"]
+                })),
+            )
+            .mount(&server)
+            .await;
+        (server.uri(), server)
+    });
+
+    let dir = TempDir::new().unwrap();
+    let out_file = dir.path().join("pulled.env");
+    fs::write(
+        &out_file,
+        "PLAIN=old\nWITHHELD=the-real-secret-i-keep-locally\n",
+    )
+    .unwrap();
+    let schema_path = dir.path().join("secretweaver.yaml");
+    fs::write(
+        &schema_path,
+        r#"version: "1"
+project:
+  name: "vercel-pull-test"
+stages:
+  production:
+    providers:
+      - type: vercel
+        project_id: "prj_test"
+        token_env_var: "VERCEL_TOKEN_TEST_CLI_PULL"
+secrets:
+  PLAIN:
+    required: [production]
+  WITHHELD:
+    required: [production]
+"#,
+    )
+    .unwrap();
+
+    sw().args([
+        "-c",
+        schema_path.to_str().unwrap(),
+        "pull",
+        "--stage",
+        "production",
+        "--output",
+        out_file.to_str().unwrap(),
+    ])
+    .env("SW_VERCEL_API_URL", &server_uri)
+    .env("VERCEL_TOKEN_TEST_CLI_PULL", "test-token")
+    .assert()
+    .success();
+
+    let content = fs::read_to_string(&out_file).unwrap();
+    assert!(content.contains("PLAIN=readable"), "{content}");
+    assert!(
+        content.contains("WITHHELD=the-real-secret-i-keep-locally"),
+        "pull destroyed a human-entered local value: {content}"
+    );
+}
+
+#[test]
+fn push_fails_when_every_value_is_a_placeholder() {
+    // Review 6941819310, H2: a source whose values are ALL placeholder
+    // text must fail, not print "No secrets found" and exit 0 — CI would
+    // go green having written nothing. An actually-empty source still
+    // exits 0.
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let (server_uri, server) = rt.block_on(async {
+        let server = wiremock::MockServer::start().await;
+        (server.uri(), server)
+    });
+
+    let dir = TempDir::new().unwrap();
+    let from_file = dir.path().join("s.env");
+    fs::write(&from_file, "B_KEY=****\n").unwrap();
+    let schema_path = dir.path().join("secretweaver.yaml");
+    fs::write(
+        &schema_path,
+        r#"version: "1"
+project:
+  name: "vercel-push-test"
+stages:
+  production:
+    providers:
+      - type: vercel
+        project_id: "prj_test"
+        target: ["production"]
+        token_env_var: "VERCEL_TOKEN_TEST_CLI_PUSH"
+secrets:
+  B_KEY:
+    required: [production]
+"#,
+    )
+    .unwrap();
+
+    sw().args([
+        "-c",
+        schema_path.to_str().unwrap(),
+        "push",
+        "--stage",
+        "production",
+        "--from",
+        from_file.to_str().unwrap(),
+    ])
+    .env("SW_VERCEL_API_URL", &server_uri)
+    .env("VERCEL_TOKEN_TEST_CLI_PUSH", "test-token")
+    .assert()
+    .failure()
+    .stderr(
+        predicate::str::contains("every value in").and(predicate::str::contains(
+            "is not a real secret: B_KEY (placeholder)",
+        )),
+    );
+
+    // Nothing reached the API — the guard fires before any network call.
+    let requests = rt.block_on(server.received_requests()).unwrap();
+    assert!(requests.is_empty(), "{requests:?}");
+
+    // An empty source is still "nothing to push", not an error.
+    fs::write(&from_file, "").unwrap();
+    sw().args([
+        "-c",
+        schema_path.to_str().unwrap(),
+        "push",
+        "--stage",
+        "production",
+        "--from",
+        from_file.to_str().unwrap(),
+    ])
+    .env("SW_VERCEL_API_URL", &server_uri)
+    .env("VERCEL_TOKEN_TEST_CLI_PUSH", "test-token")
+    .assert()
+    .success()
+    .stdout(predicate::str::contains("No secrets found"));
+}
+
+#[test]
+fn push_skips_an_empty_value() {
+    // Review 6945186505, I1: `KEY=` (empty) is the stub shape the
+    // withheld-key warning itself invites, and any push before it is
+    // filled in destroyed the provider's copy — the record holding
+    // REAL-PRODUCTION-SECRET became "". Empty values are not real
+    // secrets and are never written; the skip line names the reason per
+    // key, since the remedies differ (fill it in vs copy a value).
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let (server_uri, server) = rt.block_on(async {
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::method("GET"))
+            .and(wiremock::matchers::path("/v10/projects/prj_test/env"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "envs": []
+                })),
+            )
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(wiremock::matchers::method("POST"))
+            .and(wiremock::matchers::path("/v10/projects/prj_test/env"))
+            .respond_with(wiremock::ResponseTemplate::new(201).set_body_json(
+                serde_json::json!({"id": "e1", "key": "GOOD", "value": "fine",
+                    "type": "encrypted", "target": ["production"]}),
+            ))
+            .expect(1)
+            .mount(&server)
+            .await;
+        (server.uri(), server)
+    });
+
+    let dir = TempDir::new().unwrap();
+    let from_file = dir.path().join("s.env");
+    fs::write(&from_file, "GOOD=fine\nHOLD=\nB_KEY=****\n").unwrap();
+    let schema_path = dir.path().join("secretweaver.yaml");
+    fs::write(
+        &schema_path,
+        r#"version: "1"
+project:
+  name: "vercel-push-test"
+stages:
+  production:
+    providers:
+      - type: vercel
+        project_id: "prj_test"
+        target: ["production"]
+        token_env_var: "VERCEL_TOKEN_TEST_CLI_PUSH"
+secrets:
+  GOOD:
+    required: [production]
+  HOLD:
+    required: [production]
+  B_KEY:
+    required: [production]
+"#,
+    )
+    .unwrap();
+
+    sw().args([
+        "-c",
+        schema_path.to_str().unwrap(),
+        "push",
+        "--stage",
+        "production",
+        "--from",
+        from_file.to_str().unwrap(),
+    ])
+    .env("SW_VERCEL_API_URL", &server_uri)
+    .env("VERCEL_TOKEN_TEST_CLI_PUSH", "test-token")
+    .assert()
+    .success()
+    .stdout(predicate::str::contains(
+        "HOLD (empty), B_KEY (placeholder)",
+    ));
+
+    // Exactly one POST, carrying the real value; the empty and the
+    // placeholder keys never reach the API (the `expect(1)` on the POST
+    // mock plus the body check).
+    let requests = rt.block_on(server.received_requests()).unwrap();
+    let posts: Vec<_> = requests.iter().filter(|r| r.method == "POST").collect();
+    assert_eq!(posts.len(), 1, "{requests:?}");
+    let body: serde_json::Value = serde_json::from_slice(&posts[0].body).unwrap();
+    assert_eq!(body["key"], "GOOD");
+    assert_eq!(body["value"], "fine");
+}
+
+#[test]
+fn push_fails_when_every_value_is_empty() {
+    // Review 6945186505, I1: the H2 rule covers the whole family — a
+    // source whose every value is empty is a broken source (all keys are
+    // unfilled stubs), not an empty one. It fails; a genuinely empty
+    // source still exits 0.
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let (server_uri, server) = rt.block_on(async {
+        let server = wiremock::MockServer::start().await;
+        (server.uri(), server)
+    });
+
+    let dir = TempDir::new().unwrap();
+    let from_file = dir.path().join("s.env");
+    fs::write(&from_file, "HOLD=\n").unwrap();
+    let schema_path = dir.path().join("secretweaver.yaml");
+    fs::write(
+        &schema_path,
+        r#"version: "1"
+project:
+  name: "vercel-push-test"
+stages:
+  production:
+    providers:
+      - type: vercel
+        project_id: "prj_test"
+        target: ["production"]
+        token_env_var: "VERCEL_TOKEN_TEST_CLI_PUSH"
+secrets:
+  HOLD:
+    required: [production]
+"#,
+    )
+    .unwrap();
+
+    sw().args([
+        "-c",
+        schema_path.to_str().unwrap(),
+        "push",
+        "--stage",
+        "production",
+        "--from",
+        from_file.to_str().unwrap(),
+    ])
+    .env("SW_VERCEL_API_URL", &server_uri)
+    .env("VERCEL_TOKEN_TEST_CLI_PUSH", "test-token")
+    .assert()
+    .failure()
+    .stderr(
+        predicate::str::contains("every value in").and(predicate::str::contains(
+            "is not a real secret: HOLD (empty)",
+        )),
+    );
+
+    // The guard fires before any network call.
+    let requests = rt.block_on(server.received_requests()).unwrap();
+    assert!(requests.is_empty(), "{requests:?}");
+
+    // An empty source is still "nothing to push", not an error.
+    fs::write(&from_file, "").unwrap();
+    sw().args([
+        "-c",
+        schema_path.to_str().unwrap(),
+        "push",
+        "--stage",
+        "production",
+        "--from",
+        from_file.to_str().unwrap(),
+    ])
+    .env("SW_VERCEL_API_URL", &server_uri)
+    .env("VERCEL_TOKEN_TEST_CLI_PUSH", "test-token")
+    .assert()
+    .success()
+    .stdout(predicate::str::contains("No secrets found"));
+}
+
+#[test]
+fn push_skips_a_whitespace_only_value() {
+    // Review 6945786332, J1: whitespace-only is empty after trim — a
+    // stub that picked up indentation, a "${UNSET}" render, a padded
+    // template must not overwrite the provider's copy of a real secret.
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let (server_uri, server) = rt.block_on(async {
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::method("GET"))
+            .and(wiremock::matchers::path("/v10/projects/prj_test/env"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "envs": []
+                })),
+            )
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(wiremock::matchers::method("POST"))
+            .and(wiremock::matchers::path("/v10/projects/prj_test/env"))
+            .respond_with(wiremock::ResponseTemplate::new(201).set_body_json(
+                serde_json::json!({"id": "e1", "key": "GOOD", "value": "fine",
+                    "type": "encrypted", "target": ["production"]}),
+            ))
+            .expect(1)
+            .mount(&server)
+            .await;
+        (server.uri(), server)
+    });
+
+    let dir = TempDir::new().unwrap();
+    let from_file = dir.path().join("s.env");
+    fs::write(&from_file, "GOOD=fine\nW1=\"   \"\n").unwrap();
+    let schema_path = dir.path().join("secretweaver.yaml");
+    fs::write(
+        &schema_path,
+        r#"version: "1"
+project:
+  name: "vercel-push-test"
+stages:
+  production:
+    providers:
+      - type: vercel
+        project_id: "prj_test"
+        target: ["production"]
+        token_env_var: "VERCEL_TOKEN_TEST_CLI_PUSH"
+secrets:
+  GOOD:
+    required: [production]
+  W1:
+    required: [production]
+"#,
+    )
+    .unwrap();
+
+    sw().args([
+        "-c",
+        schema_path.to_str().unwrap(),
+        "push",
+        "--stage",
+        "production",
+        "--from",
+        from_file.to_str().unwrap(),
+    ])
+    .env("SW_VERCEL_API_URL", &server_uri)
+    .env("VERCEL_TOKEN_TEST_CLI_PUSH", "test-token")
+    .assert()
+    .success()
+    .stdout(predicate::str::contains("W1 (empty)"));
+
+    // Exactly one POST carrying the real value; the whitespace stub
+    // never reaches the API.
+    let requests = rt.block_on(server.received_requests()).unwrap();
+    let posts: Vec<_> = requests.iter().filter(|r| r.method == "POST").collect();
+    assert_eq!(posts.len(), 1, "{requests:?}");
+    let body: serde_json::Value = serde_json::from_slice(&posts[0].body).unwrap();
+    assert_eq!(body["key"], "GOOD");
+    assert_eq!(body["value"], "fine");
+}
+
+#[test]
+fn push_skips_a_padded_placeholder_and_keeps_padded_values() {
+    // Review 6945786332, J2: classification trims, never the write. A
+    // padded mask (" **** ") is placeholder text and is skipped; a real
+    // value with surrounding whitespace keeps it exactly.
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let (server_uri, server) = rt.block_on(async {
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::method("GET"))
+            .and(wiremock::matchers::path("/v10/projects/prj_test/env"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "envs": []
+                })),
+            )
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(wiremock::matchers::method("POST"))
+            .and(wiremock::matchers::path("/v10/projects/prj_test/env"))
+            .respond_with(wiremock::ResponseTemplate::new(201).set_body_json(
+                serde_json::json!({"id": "e1", "key": "PAD", "value": "  real value  ",
+                    "type": "encrypted", "target": ["production"]}),
+            ))
+            .expect(1)
+            .mount(&server)
+            .await;
+        (server.uri(), server)
+    });
+
+    let dir = TempDir::new().unwrap();
+    let from_file = dir.path().join("s.env");
+    fs::write(&from_file, "W2=\" **** \"\nPAD=\"  real value  \"\n").unwrap();
+    let schema_path = dir.path().join("secretweaver.yaml");
+    fs::write(
+        &schema_path,
+        r#"version: "1"
+project:
+  name: "vercel-push-test"
+stages:
+  production:
+    providers:
+      - type: vercel
+        project_id: "prj_test"
+        target: ["production"]
+        token_env_var: "VERCEL_TOKEN_TEST_CLI_PUSH"
+secrets:
+  W2:
+    required: [production]
+  PAD:
+    required: [production]
+"#,
+    )
+    .unwrap();
+
+    sw().args([
+        "-c",
+        schema_path.to_str().unwrap(),
+        "push",
+        "--stage",
+        "production",
+        "--from",
+        from_file.to_str().unwrap(),
+    ])
+    .env("SW_VERCEL_API_URL", &server_uri)
+    .env("VERCEL_TOKEN_TEST_CLI_PUSH", "test-token")
+    .assert()
+    .success()
+    .stdout(predicate::str::contains("W2 (placeholder)"));
+
+    // Exactly one POST, and the padded real value is written verbatim —
+    // the classification trim never alters what is written.
+    let requests = rt.block_on(server.received_requests()).unwrap();
+    let posts: Vec<_> = requests.iter().filter(|r| r.method == "POST").collect();
+    assert_eq!(posts.len(), 1, "{requests:?}");
+    let body: serde_json::Value = serde_json::from_slice(&posts[0].body).unwrap();
+    assert_eq!(body["key"], "PAD");
+    assert_eq!(body["value"], "  real value  ");
+}
+
+#[test]
+fn a_later_withheld_value_does_not_mask_an_earlier_readable_value() {
+    // Review 6946832606: a later provider's withheld record (`****`)
+    // overwrote an earlier provider's real value in the general merged
+    // view — `list --show-values` displayed `****` instead of the real
+    // value, and `validate` skipped the value's constraints. A masked
+    // placeholder never overrides a readable value.
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let (server_uri, _server) = rt.block_on(async {
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::method("GET"))
+            .and(wiremock::matchers::path("/v10/projects/prj_test/env"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "envs": [
+                        {"id": "e2", "key": "KEY", "value": null, "type": "sensitive",
+                         "target": ["production"]},
+                    ]
+                })),
+            )
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(wiremock::matchers::method("GET"))
+            .and(wiremock::matchers::path("/v9/projects/prj_test/env/e2"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "id": "e2", "key": "KEY", "value": null, "type": "sensitive",
+                    "target": ["production"]
+                })),
+            )
+            .mount(&server)
+            .await;
+        (server.uri(), server)
+    });
+
+    let dir = TempDir::new().unwrap();
+    fs::write(dir.path().join("readable.env"), "KEY=the-real-value\n").unwrap();
+    let schema_path = dir.path().join("secretweaver.yaml");
+    fs::write(
+        &schema_path,
+        r#"version: "1"
+project:
+  name: "vercel-merge-test"
+stages:
+  production:
+    providers:
+      - type: env_file
+        path: "readable.env"
+      - type: vercel
+        project_id: "prj_test"
+        token_env_var: "VERCEL_TOKEN_TEST_CLI_MERGE"
+secrets:
+  KEY:
+    required: [production]
+    pattern: "^https://"
+"#,
+    )
+    .unwrap();
+
+    // list --show-values shows the readable value, not the mask.
+    sw().args([
+        "-c",
+        schema_path.to_str().unwrap(),
+        "list",
+        "--stage",
+        "production",
+        "--show-values",
+    ])
+    .env("SW_VERCEL_API_URL", &server_uri)
+    .env("VERCEL_TOKEN_TEST_CLI_MERGE", "test-token")
+    .assert()
+    .success()
+    .stdout(predicate::str::contains("the-real-value"))
+    .stdout(predicate::str::contains("****").not());
+
+    // validate checks the readable value's constraints (the real value
+    // violates `pattern` — masked, it would have been skipped).
+    sw().args([
+        "-c",
+        schema_path.to_str().unwrap(),
+        "validate",
+        "--stage",
+        "production",
+    ])
+    .env("SW_VERCEL_API_URL", &server_uri)
+    .env("VERCEL_TOKEN_TEST_CLI_MERGE", "test-token")
+    .assert()
+    .failure()
+    .stdout(predicate::str::contains("pattern mismatch"));
+}
