@@ -1,0 +1,1128 @@
+//! Vercel project env-var provider (issue #13, FR-PRV-5/FR-PRV-1).
+//!
+//! Manages one environment-variable record per secret key in a Vercel
+//! project through the REST API:
+//!
+//! - collection `/v10/projects/{project_id}/env` — list and create;
+//! - record `/v9/projects/{project_id}/env/{env_id}` — read (with
+//!   decryption), edit (PATCH) and delete;
+//! - health `/v9/projects/{project_id}`;
+//! - `teamId` is added to every query when `team_id` is configured.
+//!
+//! Semantics pinned by `plans/vercel-provider-13.md`:
+//!
+//! - **Writes are `type: "encrypted"` and edit-only**: updating an existing
+//!   variable PATCHes its record; the provider never deletes-then-creates
+//!   (issue AC: "Updating a variable never leaves it deleted").
+//! - **A value is readable only when the API returned it decrypted.**
+//!   `plain` values come back on the list; `encrypted` values are fetched
+//!   per record through the decrypting read; anything the API withholds
+//!   (`sensitive`, `secret`, `system`) is a masked placeholder with
+//!   `write_only=true` metadata, so `validate` does not format-check it and
+//!   `pull` never writes it (the checker and orchestrator already honor
+//!   that metadata).
+//! - **One managed record per key.** Vercel allows several records sharing
+//!   a key (different targets/branches). The provider manages exactly one:
+//!   the record whose `target` set equals the configured targets, else the
+//!   single record with that key (retargeted on write), else — when several
+//!   compete with no exact match — an error naming the `env_id`s. Batch
+//!   reads (`get_all`) mark such keys masked+ambiguous instead of failing.
+//! - **Truncated lists fail loud** (`has_next_page`): a partial list would
+//!   read as missing keys.
+//!
+//! Out of scope for v0.2.0 (documented in providers.md): branch-scoped
+//! preview variables, team-shared env vars, pagination beyond one list call.
+//!
+//! Errors never echo the token or secret values; API errors carry Vercel's
+//! `x-vercel-id` request id and actionable 401/403/404 guidance.
+
+use std::collections::HashMap;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use serde_json::{json, Value};
+
+use super::traits::{
+    DeleteResult, ProviderCapabilities, ProviderError, SecretProvider, SecretValue, WriteResult,
+};
+use super::MASKED;
+
+const DEFAULT_API_BASE: &str = "https://api.vercel.com";
+const VALID_TARGETS: [&str; 3] = ["production", "preview", "development"];
+
+/// One environment-variable record as returned by the Vercel API.
+struct EnvRecord {
+    id: String,
+    key: String,
+    /// `value` as the API returned it: `Some` only when decrypted.
+    value: Option<String>,
+    env_type: Option<String>,
+    target: Vec<String>,
+}
+
+/// How a key resolves to the managed record (the one-record-per-key rule).
+enum Resolved {
+    None,
+    One(EnvRecord),
+    /// Several records share the key with no exact target match; carries
+    /// `(env_id, targets)` pairs for the error message.
+    Ambiguous(Vec<(String, Vec<String>)>),
+}
+
+pub struct VercelProvider {
+    project_id: String,
+    team_id: Option<String>,
+    target: Vec<String>,
+    /// Name of the environment variable holding the token (for error text).
+    token_env_var: String,
+    token: String,
+    api_base: String,
+    client: reqwest::Client,
+}
+
+impl VercelProvider {
+    /// Build a provider. `token_env_var` names the environment variable
+    /// that holds the Vercel token (the issue's constructor signature); the
+    /// token itself is never taken from the schema. An empty `target` list
+    /// means all three deployment targets.
+    pub fn new(
+        project_id: &str,
+        team_id: Option<String>,
+        target: Vec<String>,
+        token_env_var: &str,
+    ) -> Result<Self, ProviderError> {
+        if project_id.trim().is_empty() {
+            return Err(ProviderError::Validation(
+                "vercel: `project_id` must not be empty.".to_string(),
+            ));
+        }
+        if token_env_var.trim().is_empty() {
+            return Err(ProviderError::Validation(
+                "vercel: `token_env_var` must name an environment variable.".to_string(),
+            ));
+        }
+        let target = if target.is_empty() {
+            VALID_TARGETS.iter().map(|s| s.to_string()).collect()
+        } else {
+            for t in &target {
+                if !VALID_TARGETS.contains(&t.as_str()) {
+                    return Err(ProviderError::Validation(format!(
+                        "vercel: unknown target '{t}'. Valid targets are: {}.",
+                        VALID_TARGETS.join(", ")
+                    )));
+                }
+            }
+            target
+        };
+        let token = std::env::var(token_env_var).unwrap_or_default();
+        if token.trim().is_empty() {
+            return Err(ProviderError::Auth(format!(
+                "vercel: environment variable '{token_env_var}' is not set. Create a Vercel \
+                 access token (vercel.com/account/tokens) with read/write access to the \
+                 project's environment variables and export it as '{token_env_var}'."
+            )));
+        }
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(30))
+            .connect_timeout(Duration::from_secs(10))
+            .build()
+            .map_err(|e| ProviderError::Other(format!("failed to build HTTP client: {e}")))?;
+        Ok(Self {
+            project_id: project_id.to_string(),
+            team_id,
+            target,
+            token_env_var: token_env_var.to_string(),
+            token,
+            api_base: DEFAULT_API_BASE.to_string(),
+            client,
+        })
+    }
+
+    /// Override the API base URL (tests). The value is used verbatim minus
+    /// a trailing `/`.
+    pub fn with_api_base(mut self, api_base: &str) -> Self {
+        self.api_base = api_base.trim_end_matches('/').to_string();
+        self
+    }
+
+    /// `?teamId=…` when a team is configured.
+    fn team_query(&self) -> String {
+        match &self.team_id {
+            Some(t) => format!("?teamId={t}"),
+            None => String::new(),
+        }
+    }
+
+    fn team_clause(&self) -> String {
+        match &self.team_id {
+            Some(t) => format!(" (team: {t})"),
+            None => String::new(),
+        }
+    }
+
+    async fn send(
+        &self,
+        method: reqwest::Method,
+        path_and_query: &str,
+        body: Option<Value>,
+    ) -> Result<reqwest::Response, ProviderError> {
+        let url = format!("{}{}", self.api_base, path_and_query);
+        let mut req = self
+            .client
+            .request(method, &url)
+            .bearer_auth(&self.token)
+            .header(reqwest::header::ACCEPT, "application/json")
+            .header(
+                reqwest::header::USER_AGENT,
+                concat!("secretweaver/", env!("CARGO_PKG_VERSION")),
+            );
+        if let Some(b) = body {
+            req = req.json(&b);
+        }
+        req.send().await.map_err(|e| {
+            ProviderError::Other(format!(
+                "Vercel API request to {url} failed: {e}. Check network access."
+            ))
+        })
+    }
+
+    /// Convert a non-success response into an actionable error carrying the
+    /// Vercel request id. Never echoes the token or secret values.
+    async fn error_from_response(&self, resp: reqwest::Response, context: &str) -> ProviderError {
+        let status = resp.status();
+        let request_id = resp
+            .headers()
+            .get("x-vercel-id")
+            .and_then(|v| v.to_str().ok())
+            .map(String::from);
+        let body = resp.text().await.unwrap_or_default();
+        let message = serde_json::from_str::<Value>(&body)
+            .ok()
+            .and_then(|v| {
+                v.pointer("/error/message")
+                    .or_else(|| v.get("message"))
+                    .and_then(|m| m.as_str())
+                    .map(String::from)
+            })
+            .unwrap_or_else(|| body.chars().take(200).collect());
+        let mut detail = String::new();
+        if !message.is_empty() {
+            detail.push_str(&format!(" Vercel says: '{message}'."));
+        }
+        if let Some(id) = &request_id {
+            detail.push_str(&format!(" vercel request id: {id}."));
+        }
+        match status.as_u16() {
+            401 => ProviderError::Auth(format!(
+                "{context}: Vercel authentication failed (401). Check that the token in \
+                 environment variable '{}' is valid and unexpired (create one at \
+                 vercel.com/account/tokens with read/write access to project '{}'{}).{}",
+                self.token_env_var,
+                self.project_id,
+                self.team_clause(),
+                detail
+            )),
+            403 => ProviderError::Auth(format!(
+                "{context}: Vercel denied access (403). The token in environment variable '{}' \
+                 cannot manage environment variables of project '{}'{} — check the token's team \
+                 scope and that `team_id` names the team that owns the project.{}",
+                self.token_env_var,
+                self.project_id,
+                self.team_clause(),
+                detail
+            )),
+            404 => ProviderError::NotFound(format!(
+                "{context}: not found (404). Verify `project_id: {}` spelling{} and that the \
+                 token can see the project.{}",
+                self.project_id,
+                self.team_clause(),
+                detail
+            )),
+            _ => ProviderError::Other(format!("{context}: Vercel API error ({status}).{detail}")),
+        }
+    }
+
+    /// List every env record in one call. Fails loud when Vercel flags the
+    /// response as truncated (D10).
+    async fn list_envs(&self) -> Result<Vec<EnvRecord>, ProviderError> {
+        let path = format!("/v10/projects/{}/env{}", self.project_id, self.team_query());
+        let resp = self.send(reqwest::Method::GET, &path, None).await?;
+        if !resp.status().is_success() {
+            return Err(self.error_from_response(resp, "list env vars").await);
+        }
+        let body: Value = resp.json().await.map_err(|e| {
+            ProviderError::Other(format!("Vercel env list response unreadable: {e}"))
+        })?;
+        let truncated = body
+            .get("has_next_page")
+            .or_else(|| body.get("hasNextPage"))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        if truncated {
+            return Err(ProviderError::Other(format!(
+                "Vercel returned a truncated environment list for project '{}'{}, so keys would \
+                 silently read as missing. Refusing to continue; a later release may paginate.",
+                self.project_id,
+                self.team_clause()
+            )));
+        }
+        let envs = body.get("envs").and_then(|v| v.as_array()).ok_or_else(|| {
+            ProviderError::Other(
+                "Vercel env list response has no `envs` array (unexpected shape).".to_string(),
+            )
+        })?;
+        envs.iter()
+            .map(|e| {
+                let id = e.get("id").and_then(|v| v.as_str()).unwrap_or_default();
+                let key = e.get("key").and_then(|v| v.as_str()).unwrap_or_default();
+                if id.is_empty() || key.is_empty() {
+                    return Err(ProviderError::Other(
+                        "Vercel returned an environment record without an id or key.".to_string(),
+                    ));
+                }
+                Ok(EnvRecord {
+                    id: id.to_string(),
+                    key: key.to_string(),
+                    value: e.get("value").and_then(|v| v.as_str()).map(String::from),
+                    env_type: e.get("type").and_then(|v| v.as_str()).map(String::from),
+                    target: e
+                        .get("target")
+                        .and_then(|v| v.as_array())
+                        .map(|a| {
+                            a.iter()
+                                .filter_map(|t| t.as_str().map(String::from))
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                })
+            })
+            .collect()
+    }
+
+    /// The one-record-per-key rule (D3): exact target-set match wins; a
+    /// lone record with the key is taken (and retargeted on write); several
+    /// competitors with no exact match are an error naming the `env_id`s.
+    fn resolve(records: &[EnvRecord], key: &str, target: &[String]) -> Resolved {
+        let candidates: Vec<&EnvRecord> = records.iter().filter(|r| r.key == key).collect();
+        if candidates.is_empty() {
+            return Resolved::None;
+        }
+        let same_set = |a: &[String], b: &[String]| {
+            let mut x = a.to_vec();
+            let mut y = b.to_vec();
+            x.sort();
+            y.sort();
+            x == y
+        };
+        let exact: Vec<&&EnvRecord> = candidates
+            .iter()
+            .filter(|r| same_set(&r.target, target))
+            .collect();
+        if exact.len() == 1 {
+            return Resolved::One(EnvRecord {
+                id: exact[0].id.clone(),
+                key: exact[0].key.clone(),
+                value: exact[0].value.clone(),
+                env_type: exact[0].env_type.clone(),
+                target: exact[0].target.clone(),
+            });
+        }
+        if exact.is_empty() && candidates.len() == 1 {
+            return Resolved::One(EnvRecord {
+                id: candidates[0].id.clone(),
+                key: candidates[0].key.clone(),
+                value: candidates[0].value.clone(),
+                env_type: candidates[0].env_type.clone(),
+                target: candidates[0].target.clone(),
+            });
+        }
+        Resolved::Ambiguous(
+            candidates
+                .iter()
+                .map(|r| (r.id.clone(), r.target.clone()))
+                .collect(),
+        )
+    }
+
+    fn ambiguous_error(key: &str, pairs: &[(String, Vec<String>)]) -> ProviderError {
+        let detail = pairs
+            .iter()
+            .map(|(id, t)| format!("id '{id}' (target: {})", t.join("+")))
+            .collect::<Vec<_>>()
+            .join(", ");
+        ProviderError::Validation(format!(
+            "several Vercel env records share the key '{key}' with no record matching the \
+             configured targets exactly ({detail}). SecretWeaver manages one record per key — \
+             align the records' targets, or delete the extras in the Vercel dashboard."
+        ))
+    }
+
+    /// Fetch the value of one record: what the list already carried, else
+    /// one decrypting read. `None` means the API withheld the value.
+    async fn decrypt_value(&self, record: &EnvRecord) -> Result<Option<String>, ProviderError> {
+        if record.value.is_some() {
+            return Ok(record.value.clone());
+        }
+        let path = format!(
+            "/v9/projects/{}/env/{}?decrypt=true{}",
+            self.project_id,
+            record.id,
+            match &self.team_id {
+                Some(t) => format!("&teamId={t}"),
+                None => String::new(),
+            }
+        );
+        let resp = self.send(reqwest::Method::GET, &path, None).await?;
+        match resp.status().as_u16() {
+            200 => {
+                let body: Value = resp.json().await.unwrap_or(Value::Null);
+                Ok(body.get("value").and_then(|v| v.as_str()).map(String::from))
+            }
+            // The record vanished between list and read: it is absent now.
+            404 => Ok(None),
+            _ => Err(self.error_from_response(resp, "read env var").await),
+        }
+    }
+
+    fn secret_value(&self, record: &EnvRecord, value: Option<String>) -> SecretValue {
+        let mut metadata = HashMap::new();
+        metadata.insert("vercel_id".to_string(), record.id.clone());
+        if let Some(t) = &record.env_type {
+            metadata.insert("type".to_string(), t.clone());
+        }
+        metadata.insert("target".to_string(), record.target.join(","));
+        match value {
+            Some(v) => SecretValue {
+                key: record.key.clone(),
+                value: v,
+                metadata,
+            },
+            None => {
+                metadata.insert("masked".to_string(), "true".to_string());
+                metadata.insert("write_only".to_string(), "true".to_string());
+                SecretValue {
+                    key: record.key.clone(),
+                    value: MASKED.to_string(),
+                    metadata,
+                }
+            }
+        }
+    }
+}
+
+#[async_trait]
+impl SecretProvider for VercelProvider {
+    fn name(&self) -> &str {
+        "vercel"
+    }
+
+    fn capabilities(&self) -> ProviderCapabilities {
+        ProviderCapabilities {
+            can_read_values: true,
+            can_list_keys: true,
+            can_delete: true,
+            supports_scoping: true,
+        }
+    }
+
+    async fn health_check(&self) -> Result<(), ProviderError> {
+        let path = format!("/v9/projects/{}{}", self.project_id, self.team_query());
+        let resp = self.send(reqwest::Method::GET, &path, None).await?;
+        if resp.status().is_success() {
+            Ok(())
+        } else {
+            Err(self.error_from_response(resp, "health check").await)
+        }
+    }
+
+    async fn get(&self, key: &str) -> Result<Option<SecretValue>, ProviderError> {
+        let records = self.list_envs().await?;
+        match Self::resolve(&records, key, &self.target) {
+            Resolved::None => Ok(None),
+            Resolved::Ambiguous(pairs) => Err(Self::ambiguous_error(key, &pairs)),
+            Resolved::One(record) => {
+                let value = self.decrypt_value(&record).await?;
+                Ok(Some(self.secret_value(&record, value)))
+            }
+        }
+    }
+
+    async fn get_all(&self) -> Result<Vec<SecretValue>, ProviderError> {
+        let records = self.list_envs().await?;
+        let mut out = Vec::new();
+        let mut seen: Vec<String> = Vec::new();
+        for record in &records {
+            if seen.contains(&record.key) {
+                continue;
+            }
+            seen.push(record.key.clone());
+            match Self::resolve(&records, &record.key, &self.target) {
+                Resolved::One(r) => {
+                    let value = self.decrypt_value(&r).await?;
+                    out.push(self.secret_value(&r, value));
+                }
+                // Batch reads never guess: a contested key degrades to a
+                // masked placeholder so list/diff show it without a value.
+                Resolved::Ambiguous(pairs) => {
+                    let mut metadata = HashMap::new();
+                    metadata.insert("masked".to_string(), "true".to_string());
+                    metadata.insert("write_only".to_string(), "true".to_string());
+                    metadata.insert("ambiguous".to_string(), "true".to_string());
+                    let detail = pairs
+                        .iter()
+                        .map(|(id, t)| format!("{id}:{}", t.join("+")))
+                        .collect::<Vec<_>>()
+                        .join(",");
+                    metadata.insert("vercel_ids".to_string(), detail);
+                    out.push(SecretValue {
+                        key: record.key.clone(),
+                        value: MASKED.to_string(),
+                        metadata,
+                    });
+                }
+                Resolved::None => {}
+            }
+        }
+        Ok(out)
+    }
+
+    async fn set(&self, key: &str, value: &str) -> Result<WriteResult, ProviderError> {
+        let records = self.list_envs().await?;
+        let body_target = self
+            .target
+            .iter()
+            .map(|t| Value::String(t.clone()))
+            .collect::<Vec<_>>();
+        match Self::resolve(&records, key, &self.target) {
+            Resolved::Ambiguous(pairs) => Err(Self::ambiguous_error(key, &pairs)),
+            // Edit-only upsert: PATCH the record. Deleting first is
+            // forbidden (issue AC) — a window where the variable is gone
+            // would break running deployments.
+            Resolved::One(record) => {
+                let path = format!(
+                    "/v9/projects/{}/env/{}{}",
+                    self.project_id,
+                    record.id,
+                    self.team_query()
+                );
+                let body = json!({
+                    "value": value,
+                    "type": "encrypted",
+                    "target": body_target,
+                });
+                let resp = self.send(reqwest::Method::PATCH, &path, Some(body)).await?;
+                if resp.status().is_success() {
+                    Ok(WriteResult::Updated)
+                } else {
+                    Err(self.error_from_response(resp, "update env var").await)
+                }
+            }
+            Resolved::None => {
+                let path = format!("/v10/projects/{}/env{}", self.project_id, self.team_query());
+                let body = json!({
+                    "key": key,
+                    "value": value,
+                    "type": "encrypted",
+                    "target": body_target,
+                });
+                let resp = self.send(reqwest::Method::POST, &path, Some(body)).await?;
+                if resp.status().is_success() {
+                    Ok(WriteResult::Created)
+                } else {
+                    Err(self.error_from_response(resp, "create env var").await)
+                }
+            }
+        }
+    }
+
+    async fn delete(&self, key: &str) -> Result<DeleteResult, ProviderError> {
+        let records = self.list_envs().await?;
+        match Self::resolve(&records, key, &self.target) {
+            Resolved::None => Ok(DeleteResult::NotFound),
+            Resolved::Ambiguous(pairs) => Err(Self::ambiguous_error(key, &pairs)),
+            Resolved::One(record) => {
+                let path = format!(
+                    "/v9/projects/{}/env/{}{}",
+                    self.project_id,
+                    record.id,
+                    self.team_query()
+                );
+                let resp = self.send(reqwest::Method::DELETE, &path, None).await?;
+                match resp.status().as_u16() {
+                    200 | 204 => Ok(DeleteResult::Deleted),
+                    404 => Ok(DeleteResult::NotFound),
+                    _ => Err(self.error_from_response(resp, "delete env var").await),
+                }
+            }
+        }
+    }
+
+    async fn exists(&self, key: &str) -> Result<bool, ProviderError> {
+        let records = self.list_envs().await?;
+        Ok(!matches!(
+            Self::resolve(&records, key, &self.target),
+            Resolved::None
+        ))
+    }
+
+    async fn list_keys(&self) -> Result<Vec<String>, ProviderError> {
+        let records = self.list_envs().await?;
+        let mut keys: Vec<String> = records.into_iter().map(|r| r.key).collect();
+        keys.sort();
+        keys.dedup();
+        Ok(keys)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::providers::conformance::run_suite;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::{Arc, Mutex};
+    use wiremock::matchers::{any, method, path};
+    use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
+
+    static VAR_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    /// Unique env-var name per test so parallel tests never race on the
+    /// process environment.
+    fn set_token() -> String {
+        let var = format!(
+            "VERCEL_TOKEN_TEST_{}_{}",
+            std::process::id(),
+            VAR_COUNTER.fetch_add(1, Ordering::SeqCst)
+        );
+        std::env::set_var(&var, "test-token");
+        var
+    }
+
+    fn provider(server: &MockServer) -> VercelProvider {
+        provider_with(server, None, vec![])
+    }
+
+    fn provider_with(
+        server: &MockServer,
+        team_id: Option<&str>,
+        target: Vec<&str>,
+    ) -> VercelProvider {
+        let var = set_token();
+        VercelProvider::new(
+            "prj_test",
+            team_id.map(String::from),
+            target.into_iter().map(String::from).collect(),
+            &var,
+        )
+        .unwrap()
+        .with_api_base(&server.uri())
+    }
+
+    fn record(id: &str, key: &str, value: Option<&str>, env_type: &str, target: &[&str]) -> Value {
+        json!({
+            "id": id,
+            "key": key,
+            "value": value,
+            "type": env_type,
+            "target": target,
+        })
+    }
+
+    fn env_list(records: Vec<Value>) -> Value {
+        json!({ "envs": records })
+    }
+
+    #[tokio::test]
+    async fn push_creates_encrypted_for_configured_targets() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v10/projects/prj_test/env"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(env_list(vec![])))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/v10/projects/prj_test/env"))
+            .respond_with(ResponseTemplate::new(201).set_body_json(record(
+                "e1",
+                "K",
+                Some("v"),
+                "encrypted",
+                &["production", "preview", "development"],
+            )))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let p = provider(&server);
+        let result = p.set("K", "v").await.unwrap();
+        assert!(matches!(result, WriteResult::Created), "{result:?}");
+
+        let requests = server.received_requests().await.unwrap();
+        let post = requests
+            .iter()
+            .find(|r| r.method == "POST")
+            .expect("one POST");
+        let body: Value = serde_json::from_slice(&post.body).unwrap();
+        assert_eq!(body["key"], "K");
+        assert_eq!(body["value"], "v");
+        assert_eq!(body["type"], "encrypted");
+        assert_eq!(
+            body["target"],
+            json!(["production", "preview", "development"])
+        );
+    }
+
+    #[tokio::test]
+    async fn push_updates_by_edit_never_deletes() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v10/projects/prj_test/env"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(env_list(vec![record(
+                    "e7",
+                    "K",
+                    None,
+                    "encrypted",
+                    &["production"],
+                )])),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("PATCH"))
+            .and(path("/v9/projects/prj_test/env/e7"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(record(
+                "e7",
+                "K",
+                Some("v2"),
+                "encrypted",
+                &["production"],
+            )))
+            .expect(1)
+            .mount(&server)
+            .await;
+        // The AC regression: a DELETE during set fails the test.
+        Mock::given(method("DELETE"))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(0)
+            .mount(&server)
+            .await;
+
+        let p = provider_with(&server, None, vec!["production"]);
+        let result = p.set("K", "v2").await.unwrap();
+        assert!(matches!(result, WriteResult::Updated), "{result:?}");
+
+        let requests = server.received_requests().await.unwrap();
+        let patch = requests
+            .iter()
+            .find(|r| r.method == "PATCH")
+            .expect("one PATCH");
+        let body: Value = serde_json::from_slice(&patch.body).unwrap();
+        assert_eq!(body["value"], "v2");
+        assert_eq!(body["type"], "encrypted");
+        assert_eq!(body["target"], json!(["production"]));
+    }
+
+    #[tokio::test]
+    async fn delete_removes_and_reports_not_found() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v10/projects/prj_test/env"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(env_list(vec![record(
+                    "e9",
+                    "K",
+                    None,
+                    "encrypted",
+                    &["production"],
+                )])),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("DELETE"))
+            .and(path("/v9/projects/prj_test/env/e9"))
+            .respond_with(ResponseTemplate::new(204))
+            .mount(&server)
+            .await;
+
+        let p = provider_with(&server, None, vec!["production"]);
+        assert!(matches!(
+            p.delete("K").await.unwrap(),
+            DeleteResult::Deleted
+        ));
+        assert!(matches!(
+            p.delete("ABSENT").await.unwrap(),
+            DeleteResult::NotFound
+        ));
+    }
+
+    #[tokio::test]
+    async fn list_returns_names_only() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v10/projects/prj_test/env"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(env_list(vec![
+                record("e1", "B_KEY", Some("secret-b"), "plain", &["production"]),
+                record("e2", "A_KEY", None, "encrypted", &["production"]),
+            ])))
+            .mount(&server)
+            .await;
+
+        let p = provider(&server);
+        let keys = p.list_keys().await.unwrap();
+        assert_eq!(keys, vec!["A_KEY".to_string(), "B_KEY".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn team_scoping_sends_team_id() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v9/projects/prj_test"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/v10/projects/prj_test/env"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(env_list(vec![])))
+            .mount(&server)
+            .await;
+
+        let p = provider_with(&server, Some("team_1"), vec![]);
+        p.health_check().await.unwrap();
+        p.list_keys().await.unwrap();
+
+        let requests = server.received_requests().await.unwrap();
+        assert!(!requests.is_empty());
+        for r in &requests {
+            let q = r.url.query().unwrap_or_default();
+            assert!(q.contains("teamId=team_1"), "missing teamId in {q:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn auth_failure_is_actionable() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v9/projects/prj_test"))
+            .respond_with(ResponseTemplate::new(401).set_body_json(
+                json!({"error": {"code": "unauthorized", "message": "Not authorized"}}),
+            ))
+            .mount(&server)
+            .await;
+
+        let p = provider(&server);
+        let err = p.health_check().await.unwrap_err().to_string();
+        assert!(err.contains("authentication failed (401)"), "{err}");
+        // Actionable: names the token's environment variable.
+        assert!(err.contains("VERCEL_TOKEN_TEST_"), "{err}");
+        assert!(!err.contains("test-token"), "token leaked: {err}");
+    }
+
+    #[tokio::test]
+    async fn errors_include_the_vercel_request_id() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v9/projects/prj_test"))
+            .respond_with(
+                ResponseTemplate::new(404)
+                    .insert_header("x-vercel-id", "req_abc123")
+                    .set_body_json(
+                        json!({"error": {"code": "not_found", "message": "Project not found"}}),
+                    ),
+            )
+            .mount(&server)
+            .await;
+
+        let p = provider(&server);
+        let err = p.health_check().await.unwrap_err().to_string();
+        assert!(err.contains("req_abc123"), "{err}");
+        assert!(err.contains("vercel request id"), "{err}");
+        assert!(err.contains("not found (404)"), "{err}");
+        assert!(err.contains("prj_test"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn undecryptable_values_are_masked() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v10/projects/prj_test/env"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(env_list(vec![record(
+                    "e5",
+                    "S",
+                    None,
+                    "sensitive",
+                    &["production"],
+                )])),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/v9/projects/prj_test/env/e5"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(record(
+                "e5",
+                "S",
+                None,
+                "sensitive",
+                &["production"],
+            )))
+            .mount(&server)
+            .await;
+
+        let p = provider(&server);
+        let sv = p.get("S").await.unwrap().unwrap();
+        assert_eq!(sv.value, MASKED);
+        assert_eq!(sv.metadata.get("masked").map(String::as_str), Some("true"));
+        assert_eq!(
+            sv.metadata.get("write_only").map(String::as_str),
+            Some("true")
+        );
+    }
+
+    #[tokio::test]
+    async fn decrypted_values_are_readable() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v10/projects/prj_test/env"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(env_list(vec![
+                record("e1", "PLAIN_K", Some("from-list"), "plain", &["production"]),
+                record("e2", "ENC_K", None, "encrypted", &["production"]),
+            ])))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/v9/projects/prj_test/env/e2"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(record(
+                "e2",
+                "ENC_K",
+                Some("from-decrypt"),
+                "encrypted",
+                &["production"],
+            )))
+            .mount(&server)
+            .await;
+
+        let p = provider(&server);
+        let plain = p.get("PLAIN_K").await.unwrap().unwrap();
+        assert_eq!(plain.value, "from-list");
+        assert!(!plain.metadata.contains_key("write_only"));
+
+        let enc = p.get("ENC_K").await.unwrap().unwrap();
+        assert_eq!(enc.value, "from-decrypt");
+    }
+
+    #[tokio::test]
+    async fn ambiguous_key_is_an_error() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v10/projects/prj_test/env"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(env_list(vec![
+                record("e1", "K", None, "encrypted", &["production"]),
+                record("e2", "K", None, "encrypted", &["preview"]),
+            ])))
+            .mount(&server)
+            .await;
+
+        let p = provider_with(&server, None, vec!["development"]);
+        let err = p.set("K", "v").await.unwrap_err().to_string();
+        assert!(err.contains("e1") && err.contains("e2"), "{err}");
+        assert!(err.contains("share the key 'K'"), "{err}");
+        assert!(p.get("K").await.is_err());
+        assert!(p.delete("K").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn truncated_list_fails_loud() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v10/projects/prj_test/env"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"envs": [], "has_next_page": true})),
+            )
+            .mount(&server)
+            .await;
+
+        let p = provider(&server);
+        let err = p.list_keys().await.unwrap_err().to_string();
+        assert!(err.contains("truncated"), "{err}");
+        assert!(p.get_all().await.is_err());
+    }
+
+    #[tokio::test]
+    async fn missing_token_names_the_variable() {
+        let err =
+            match VercelProvider::new("prj_test", None, vec![], "VERCEL_TOKEN_TEST_missing_zzz") {
+                Err(e) => e.to_string(),
+                Ok(_) => panic!("construction must fail without a token"),
+            };
+        assert!(err.contains("VERCEL_TOKEN_TEST_missing_zzz"), "{err}");
+        assert!(err.contains("is not set"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn invalid_target_is_rejected() {
+        let var = set_token();
+        let err = match VercelProvider::new("prj_test", None, vec!["staging".to_string()], &var) {
+            Err(e) => e.to_string(),
+            Ok(_) => panic!("construction must fail on an unknown target"),
+        };
+        assert!(err.contains("unknown target 'staging'"), "{err}");
+    }
+
+    // ── Conformance against a stateful mock ─────────────────────────────
+    //
+    // The suite drives create/update/read/list/delete end to end; the
+    // responder below keeps an in-memory record store so set/get round
+    // trips work exactly like the API would (list returns values withheld
+    // for `encrypted` records; the decrypting read returns them).
+
+    #[derive(Default)]
+    struct EnvStore {
+        records: Mutex<HashMap<String, StoredRecord>>, // key -> record
+        next_id: AtomicU64,
+    }
+
+    struct StoredRecord {
+        id: String,
+        value: String,
+        target: Vec<String>,
+        env_type: String,
+    }
+
+    struct EnvStoreResponder(Arc<EnvStore>);
+
+    impl Respond for EnvStoreResponder {
+        fn respond(&self, request: &Request) -> ResponseTemplate {
+            let store = &self.0;
+            let path = request.url.path().to_string();
+            let method = request.method.as_str();
+            let json_record =
+                |id: &str, key: &str, value: Option<&str>, t: &str, target: &[String]| {
+                    ResponseTemplate::new(200).set_body_json(json!({
+                        "id": id,
+                        "key": key,
+                        "value": value,
+                        "type": t,
+                        "target": target,
+                    }))
+                };
+            let body: Value = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
+
+            if path == "/v9/projects/prj_test" && method == "GET" {
+                return ResponseTemplate::new(200).set_body_json(json!({}));
+            }
+            if path == "/v10/projects/prj_test/env" {
+                let mut records = store.records.lock().unwrap();
+                match method {
+                    "GET" => {
+                        let envs: Vec<Value> = records
+                            .iter()
+                            .map(|(key, rec)| {
+                                json!({
+                                    "id": rec.id,
+                                    "key": key,
+                                    "value": Value::Null, // encrypted: withheld on list
+                                    "type": rec.env_type,
+                                    "target": rec.target,
+                                })
+                            })
+                            .collect();
+                        return ResponseTemplate::new(200).set_body_json(json!({ "envs": envs }));
+                    }
+                    "POST" => {
+                        let key = body["key"].as_str().unwrap_or_default().to_string();
+                        let value = body["value"].as_str().unwrap_or_default().to_string();
+                        let target: Vec<String> = body["target"]
+                            .as_array()
+                            .map(|a| {
+                                a.iter()
+                                    .filter_map(|t| t.as_str().map(String::from))
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        let t = body["type"].as_str().unwrap_or("encrypted").to_string();
+                        let id = format!("e{}", store.next_id.fetch_add(1, Ordering::SeqCst));
+                        records.insert(
+                            key.clone(),
+                            StoredRecord {
+                                id: id.clone(),
+                                value: value.clone(),
+                                target: target.clone(),
+                                env_type: t.clone(),
+                            },
+                        );
+                        return json_record(&id, &key, Some(value.as_str()), &t, &target);
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(rest) = path.strip_prefix("/v9/projects/prj_test/env/") {
+                let mut records = store.records.lock().unwrap();
+                if method == "DELETE" {
+                    let existed = records.values().any(|rec| rec.id == rest);
+                    if !existed {
+                        return ResponseTemplate::new(404);
+                    }
+                    records.retain(|_, rec| rec.id != rest);
+                    return ResponseTemplate::new(204);
+                }
+                let entry = records.iter_mut().find(|(_, rec)| rec.id == rest);
+                match method {
+                    "GET" => {
+                        return match entry {
+                            Some((key, rec)) => json_record(
+                                &rec.id,
+                                key,
+                                Some(rec.value.as_str()),
+                                &rec.env_type,
+                                &rec.target,
+                            ),
+                            None => ResponseTemplate::new(404),
+                        };
+                    }
+                    "PATCH" => {
+                        return match entry {
+                            Some((key, rec)) => {
+                                if let Some(v) = body["value"].as_str() {
+                                    rec.value = v.to_string();
+                                }
+                                if let Some(arr) = body["target"].as_array() {
+                                    rec.target = arr
+                                        .iter()
+                                        .filter_map(|x| x.as_str().map(String::from))
+                                        .collect();
+                                }
+                                if let Some(ty) = body["type"].as_str() {
+                                    rec.env_type = ty.to_string();
+                                }
+                                json_record(
+                                    &rec.id,
+                                    key,
+                                    Some(rec.value.as_str()),
+                                    &rec.env_type,
+                                    &rec.target,
+                                )
+                            }
+                            None => ResponseTemplate::new(404),
+                        };
+                    }
+                    _ => {}
+                }
+            }
+            ResponseTemplate::new(500).set_body_string("unhandled request in EnvStoreResponder")
+        }
+    }
+
+    #[tokio::test]
+    async fn conformance_suite_passes_for_declared_capabilities() {
+        let server = MockServer::start().await;
+        let store = Arc::new(EnvStore::default());
+        Mock::given(any())
+            .respond_with(EnvStoreResponder(store))
+            .mount(&server)
+            .await;
+
+        let p = provider(&server);
+        let failures = run_suite(&p).await;
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+}

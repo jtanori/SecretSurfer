@@ -43,7 +43,7 @@ Supported providers in this build:
 | `shell`          | ✅ implemented | `name`, `push_command`, `pull_command`, `check_command`, `list_command`, `exists_command`; `{{key}}`/`{{value}}` templates (#14) |
 | `aws_secrets_manager` | parsed, rejected at runtime | Phase 2.1 |
 | `hashicorp_vault` | parsed, rejected at runtime | Phase 2.1 |
-| `vercel`         | parsed, rejected at runtime | Phase 2 |
+| `vercel`         | ✅ implemented | `project_id`, `team_id` (optional), `target` (optional list; default production/preview/development), `token_env_var` (default `VERCEL_TOKEN`); writes `encrypted` (#13) |
 
 **Relative `env_file` paths are resolved against the directory that contains
 the schema**, not the process working directory.

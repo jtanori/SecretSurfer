@@ -9,6 +9,7 @@ pub mod env_file;
 pub mod github_actions;
 pub mod shell;
 pub mod traits;
+pub mod vercel;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -17,6 +18,10 @@ use indexmap::IndexMap;
 
 use self::traits::{ProviderError, SecretProvider};
 use crate::schema::types::{ProviderConfig, ProviderSecretOptions, SecretDefinition};
+
+/// Placeholder shown wherever a secret value is masked (write-only
+/// providers, or records whose value the backend withholds).
+pub(crate) const MASKED: &str = "****";
 
 /// Construct a provider from its schema configuration.
 ///
@@ -85,6 +90,17 @@ pub fn create_provider(
             list_command.clone(),
             exists_command.clone(),
         ))),
+        ProviderConfig::Vercel {
+            project_id,
+            team_id,
+            target,
+            token_env_var,
+        } => Ok(Box::new(vercel::VercelProvider::new(
+            project_id,
+            team_id.clone(),
+            target.clone(),
+            token_env_var,
+        )?)),
         other => Err(ProviderError::Unsupported(format!(
             "Provider '{}' is not available in this build. Planned for Phase 2 — see docs/engineering/roadmap.md",
             other.type_name()

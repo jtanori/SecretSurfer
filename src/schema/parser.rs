@@ -80,7 +80,7 @@ fn provider_fields(provider_type: &str) -> Option<&'static [&'static str]> {
         "github_actions" => Some(&["type", "repository", "environment", "token_env_var"]),
         "aws_secrets_manager" => Some(&["type", "region", "prefix", "profile"]),
         "hashicorp_vault" => Some(&["type", "address", "path", "auth_method"]),
-        "vercel" => Some(&["type", "project_id", "team_id", "target"]),
+        "vercel" => Some(&["type", "project_id", "team_id", "target", "token_env_var"]),
         "shell" => Some(&[
             "type",
             "name",

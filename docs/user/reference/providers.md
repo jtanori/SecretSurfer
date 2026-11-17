@@ -26,7 +26,7 @@ pub trait SecretProvider: Send + Sync {
 | `github_actions`  | ✅ implemented             | write-only REST API (sealed-box); environment/repository scopes; Phase 2 |
 | `aws_secrets_manager` | 🧩 typed + factory stub | Phase 2.1 |
 | `hashicorp_vault` | 🧩 typed + factory stub    | token/approle/kubernetes auth; Phase 2.1 |
-| `vercel`          | 🧩 typed + factory stub    | production/preview/development targets; Phase 2 |
+| `vercel`          | ✅ implemented             | project env variables, `encrypted` writes, production/preview/development targets (#13); Phase 2 |
 | `shell`           | ✅ implemented             | generic escape hatch via `{{key}}`/`{{value}}` command templates (#14); Phase 2 |
 
 Non-implemented providers parse successfully in `secretweaver.yaml` (so
@@ -219,6 +219,58 @@ conformance suite runs against whatever the provider declares
 (capability contract, FR-PRV-9/ADR-0018): `can_read_values` yes,
 `can_list_keys` always (`list_command` is required), `can_delete` no (`delete`
 returns `Unsupported`), `supports_scoping` no.
+
+## `vercel` details
+
+```yaml
+providers:
+  - type: vercel
+    project_id: "prj_xxxxxxxxxxxxx"   # required
+    team_id: "team_xxxxxxxxxxxxx"     # optional; sent as teamId when set
+    target: ["production"]            # optional; default: all three
+    token_env_var: "VERCEL_TOKEN"     # optional; default: "VERCEL_TOKEN"
+```
+
+The provider manages **project** environment variables through the Vercel
+REST API (`/v10/projects/{project_id}/env`, record reads/edits/deletes by
+env id, health through `/v9/projects/{project_id}`). The token is read
+from the named environment variable — never from the schema — and should
+be a Vercel access token with read/write access to the project's
+environment variables.
+
+**Writes are `encrypted` and edit-only.** `push` creates a variable as
+type `encrypted` for the configured `target` list (default: production,
+preview and development), and updates by editing the existing record — a
+variable is never deleted during an update, so a running deployment never
+sees its secret vanish mid-push. The API never reports `unchanged`
+(existence decides `created`/`updated`).
+
+**Values are readable only when Vercel returns them decrypted.** `plain`
+values come back on the list; `encrypted` values are read back through
+the decrypting record read. Anything Vercel withholds (`sensitive`,
+`secret`, `system`) is shown masked (`****`), is **not** format-checked
+by `validate`, and is **not** written by `pull` — the same treatment
+write-only providers' keys get.
+
+**One record per key.** Vercel allows several records to share a key
+(different targets or branches). SecretWeaver manages exactly one: the
+record whose target set matches the configured `target` list exactly,
+else — when exactly one record has the key — that record (retargeted on
+the next write). When several compete with no exact match, `get`, `set`
+and `delete` fail with an error naming the record ids; batch views
+(`list`, `diff`) show such keys masked.
+
+**Out of scope (v0.2.0):** branch-scoped preview variables
+(`gitBranch`), team-shared env vars, and pagination — one list call; if
+Vercel flags the response as truncated the provider refuses to continue
+rather than let keys silently read as missing.
+
+**Errors** carry Vercel's `x-vercel-id` request id and say what to fix
+for 401/403/404; they never echo the token or secret values.
+
+**Capabilities** (all four declared, FR-PRV-9/ADR-0018): `can_read_values`
+yes (where the API returns values), `can_list_keys` yes, `can_delete` yes,
+`supports_scoping` yes (deployment targets).
 
 ## Design contract (all providers)
 
