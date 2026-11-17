@@ -65,7 +65,10 @@ and immediately before merge:
       sensitive findings rather than posting secrets publicly.
 - [ ] Add meaningful positive, negative and regression tests. Where relevant,
       check provider conformance, schema/public API and CLI output/exit-code
-      contracts and MSRV. For code changes run at least `cargo fmt --all --
+      contracts and MSRV. Provider PRs carry at least one CLI-level test that
+      exercises the provider end-to-end through the binary (review 5933483080
+      F8: the pull/push regressions of PR #97 would have been caught there).
+      For code changes run at least `cargo fmt --all --
       --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test`
       (plus targeted tests); record exact commands and outcomes. Report missing
       tools/network and failures; do not claim readiness on unknown required

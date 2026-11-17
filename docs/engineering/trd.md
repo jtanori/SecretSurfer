@@ -133,6 +133,15 @@ else is false.
 
 ## 6A. GitHub Actions Provider Semantics
 
+- **Phase 2 completion (#8).** The provider adopts the capability
+  contract (ADR-0018) and works under the orchestrator: in a mixed
+  `env_file` + `github_actions` stage, `push` writes to both providers,
+  `pull` reads the `env_file` values only (write-only keys are withheld,
+  never placeholder-written), and merged views mask the GitHub keys —
+  pinned end-to-end through the binary by
+  `push_writes_both_github_and_env_file` (`tests/cli/multi_provider_tests.rs`).
+  A live push to a real repository secret and a real environment secret
+  is recorded on issue #8.
 - Token from the environment variable named by `token_env_var`
   (default `GITHUB_TOKEN`) — never from the schema. Missing/empty →
   actionable `ProviderError::Auth` (CI example included).
