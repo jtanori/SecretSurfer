@@ -61,8 +61,11 @@ Design rules:
   last; an error naming the stage when the chain declares none) and
   `effective_secrets` (declaration order, `(name, is_required)`). A stage
   with `inherits_from` may omit `providers`; the parser rejects a chain
-  without any provider, and single-provider commands use the stage's own
-  first provider, falling back to the nearest ancestor's.
+  without any provider. Multi-provider commands use the effective chain
+  (base first, child last); for `push` without `--from`, the input defaults
+  to the first `env_file` in the nearest stage that declares one, searching
+  from the requested stage toward its ancestors, and to `./.env` only when
+  the chain has no `env_file` provider.
 - `ValidationIssue` (enum) — `Missing | ConditionalMissing | SkippedDueToDependency | InvalidFormat | PatternMismatch | TooShort | TooLong | InvalidEnum`.
   `is_error()` is true for everything except `SkippedDueToDependency`.
 - `SecretProvider` (async trait): `health_check`, `get`, `get_all`, `set`,
