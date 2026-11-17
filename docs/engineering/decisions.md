@@ -355,7 +355,7 @@ command's behaviour changes.
 
 ## ADR-0019 — `sodiumoxide` stays for v0.2.0; port sealed-box encryption to `crypto_box` in Phase 2.1
 
-**Status**: accepted · **Date**: 2026-11-11 · relates: ADR-0016, #74
+**Status**: accepted · **Date**: 2026-11-16 · relates: ADR-0016, #74
 
 **Context.** RUSTSEC-2021-0137 (informational: `sodiumoxide` is unmaintained)
 affects the sealed-box encryption the `github_actions` provider uses. The
