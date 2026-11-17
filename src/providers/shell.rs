@@ -39,7 +39,7 @@ pub struct ShellProvider {
     push_command: String,
     pull_command: String,
     check_command: Option<String>,
-    list_command: Option<String>,
+    list_command: String,
     exists_command: Option<String>,
     timeout: Duration,
 }
@@ -50,7 +50,7 @@ impl ShellProvider {
         push_command: String,
         pull_command: String,
         check_command: Option<String>,
-        list_command: Option<String>,
+        list_command: String,
         exists_command: Option<String>,
     ) -> Self {
         Self {
@@ -73,16 +73,59 @@ impl ShellProvider {
 
     /// Render a template: `{{key}}` and `{{value}}` are each replaced by a
     /// complete single-quoted shell word, so substitution cannot inject
-    /// shell syntax through either of them.
-    fn render(template: &str, key: Option<&str>, value: Option<&str>) -> String {
-        let mut cmd = template.to_string();
-        if let Some(k) = key {
-            cmd = cmd.replace("{{key}}", &sh_quote(k));
+    /// shell syntax through either of them, and reports whether every
+    /// occurrence of a placeholder the caller had a value for was replaced. Substitution is a single pass over
+    /// the template: text that came from a substituted key or value is never
+    /// scanned again, so a key containing `{{value}}` cannot be expanded into
+    /// the secret.
+    fn render_inner(template: &str, key: Option<&str>, value: Option<&str>) -> (String, bool) {
+        let mut out = String::with_capacity(template.len());
+        let mut complete = true;
+        let mut rest = template;
+        while let Some(start) = rest.find("{{") {
+            out.push_str(&rest[..start]);
+            let tail = &rest[start..];
+            let (replacement, placeholder) = if key.is_some() && tail.starts_with("{{key}}") {
+                (sh_quote(key.unwrap_or_default()), "{{key}}")
+            } else if value.is_some() && tail.starts_with("{{value}}") {
+                (sh_quote(value.unwrap_or_default()), "{{value}}")
+            } else {
+                // Not a placeholder this call can fill: copy the `{{` through
+                // and keep scanning after it.
+                out.push_str("{{");
+                rest = &tail[2..];
+                complete = false;
+                continue;
+            };
+            out.push_str(&replacement);
+            rest = &tail[placeholder.len()..];
         }
-        if let Some(v) = value {
-            cmd = cmd.replace("{{value}}", &sh_quote(v));
+        out.push_str(rest);
+        (out, complete)
+    }
+
+    /// Render a command that must be fully substituted for the operation it
+    /// belongs to. A `{{value}}` in `pull_command`/`list_command` (no value
+    /// is available there) would otherwise reach the shell literally and
+    /// act as a path/argument, which fails in a confusing way much later.
+    fn render_complete(
+        op: &str,
+        template: &str,
+        key: Option<&str>,
+        value: Option<&str>,
+    ) -> Result<String, ProviderError> {
+        let (rendered, complete) = Self::render_inner(template, key, value);
+        if complete {
+            return Ok(rendered);
         }
-        cmd
+        let unsubstituted = if value.is_none() && template.contains("{{value}}") {
+            "{{value}} (no value is available for this command)"
+        } else {
+            "a placeholder this command did not fill"
+        };
+        Err(ProviderError::Validation(format!(
+            "{op} command left {unsubstituted} in its template: {template}"
+        )))
     }
 
     /// Run a rendered command with `sh -c`, capturing stdout.
@@ -111,7 +154,7 @@ impl ShellProvider {
                 stderr,
             });
         }
-        Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+        Ok(decode_stdout(&output.stdout))
     }
 
     fn failure_to_error(op: &str, failure: ExecFailure, timeout: Duration) -> ProviderError {
@@ -131,6 +174,20 @@ impl ShellProvider {
             }
         }
     }
+}
+
+/// Decode a command's stdout into the value it represents.
+///
+/// Only the newline(s) that end the line are removed: a trailing
+/// `\r\n`/`\n` is the shell's line discipline, not part of the secret, but
+/// leading and trailing *spaces*, and any further lines, belong to the value
+/// and must survive. (Trimming everything silently corrupted values such as
+/// `"  padded  "`, and hid extra lines a `pull_command` printed by mistake.)
+fn decode_stdout(stdout: &[u8]) -> String {
+    let text = String::from_utf8_lossy(stdout);
+    let text = text.strip_suffix('\n').unwrap_or(&text);
+    let text = text.strip_suffix('\r').unwrap_or(text);
+    text.to_string()
 }
 
 /// Single-quote `s` as one complete `sh` word: `'<escaped>'`.
@@ -163,7 +220,10 @@ impl SecretProvider for ShellProvider {
     fn capabilities(&self) -> ProviderCapabilities {
         ProviderCapabilities {
             can_read_values: true,
-            can_list_keys: self.list_command.is_some(),
+            // `list_command` is required (see `new`): the orchestrator's
+            // merged views list keys before reading any value, so a shell
+            // provider that could not list would break every read command.
+            can_list_keys: true,
             can_delete: false,
             supports_scoping: false,
         }
@@ -173,7 +233,7 @@ impl SecretProvider for ShellProvider {
         let Some(cmd) = &self.check_command else {
             return Ok(());
         };
-        let rendered = Self::render(cmd, Some("__health__"), None);
+        let rendered = Self::render_complete("check", cmd, Some("__health__"), None)?;
         self.exec(&rendered, None)
             .await
             .map(|_| ())
@@ -181,18 +241,23 @@ impl SecretProvider for ShellProvider {
     }
 
     async fn get(&self, key: &str) -> Result<Option<SecretValue>, ProviderError> {
-        let rendered = Self::render(&self.pull_command, Some(key), None);
+        let rendered = Self::render_complete("pull", &self.pull_command, Some(key), None)?;
         match self.exec(&rendered, None).await {
             Ok(v) if !v.is_empty() => Ok(Some(SecretValue {
                 key: key.to_string(),
                 value: v,
                 metadata: HashMap::new(),
             })),
-            // Empty stdout or a failing pull_command both mean "not
-            // present" (issue #14). A hang is NOT a normal failure: it is
+            // Empty stdout (the command ran and printed nothing) or exit
+            // status 1 (the convention for "no such key", `grep`'s included)
+            // mean "not present". A hang is NOT a normal failure: it is
             // reported rather than answered with None.
             Ok(_) => Ok(None),
-            Err(ExecFailure::Exit { .. }) => Ok(None),
+            Err(ExecFailure::Exit { code: 1, .. }) => Ok(None),
+            // Any other status is the command being broken — a typo, a
+            // missing binary (127), a permission error, a dead backend (2+)
+            // — and must not read as "the secret is absent", which would
+            // silently skip the value's format checks and mask an outage.
             Err(e) => Err(Self::failure_to_error("pull", e, self.timeout)),
         }
     }
@@ -212,7 +277,7 @@ impl SecretProvider for ShellProvider {
         // WriteResult is decided by prior existence (the conformance
         // contract: first set Created, second Updated).
         let existed = self.exists(key).await?;
-        let rendered = Self::render(&self.push_command, Some(key), Some(value));
+        let rendered = Self::render_complete("push", &self.push_command, Some(key), Some(value))?;
         self.exec(&rendered, Some(value))
             .await
             .map_err(|e| Self::failure_to_error("push", e, self.timeout))?;
@@ -231,12 +296,18 @@ impl SecretProvider for ShellProvider {
 
     async fn exists(&self, key: &str) -> Result<bool, ProviderError> {
         if let Some(cmd) = &self.exists_command {
-            let rendered = Self::render(cmd, Some(key), None);
+            let rendered = Self::render_complete("exists", cmd, Some(key), None)?;
             match self.exec(&rendered, None).await {
-                Ok(out) => Ok(out == "true" || out == "1" || out == "yes"),
-                // A failing exists_command answers "absent" (proposal
-                // semantics); a hang is reported.
-                Err(ExecFailure::Exit { .. }) => Ok(false),
+                // Case- and whitespace-insensitive: `echo TRUE`, `echo " yes "`
+                // and a trailing `\r` all mean present. Anything else is absent.
+                Ok(out) => Ok(matches!(
+                    out.trim().to_ascii_lowercase().as_str(),
+                    "true" | "1" | "yes"
+                )),
+                // Exit status 1 is the member's "absent" answer (`grep -q`
+                // does this); any other status is the command being broken
+                // and is reported, not counted as "absent".
+                Err(ExecFailure::Exit { code: 1, .. }) => Ok(false),
                 Err(e) => Err(Self::failure_to_error("exists", e, self.timeout)),
             }
         } else {
@@ -245,12 +316,7 @@ impl SecretProvider for ShellProvider {
     }
 
     async fn list_keys(&self) -> Result<Vec<String>, ProviderError> {
-        let Some(cmd) = &self.list_command else {
-            return Err(ProviderError::Unsupported(
-                "no list_command configured".into(),
-            ));
-        };
-        let rendered = Self::render(cmd, None, None);
+        let rendered = Self::render_complete("list", &self.list_command, None, None)?;
         let out = self
             .exec(&rendered, None)
             .await
@@ -280,11 +346,10 @@ mod tests {
             ),
             format!("grep ^{{{{key}}}}= {f} | head -1 | cut -d= -f2-"),
             Some("true".into()),
-            Some(format!("cut -d= -f1 {f}")),
+            format!("cut -d= -f1 {f}"),
             Some(format!(
                 "grep -q ^{{{{key}}}}= {f} && echo true || echo false"
-            )),
-        )
+            )))
     }
 
     fn tmp_file() -> tempfile::TempDir {
@@ -327,7 +392,7 @@ mod tests {
             format!("echo {{{{key}}}}={{{{value}}}} >> {sf}"),
             format!("grep ^{{{{key}}}}= {sf} | head -1 | cut -d= -f2-"),
             None,
-            None,
+            "echo K".to_string(),
             None,
         );
 
@@ -352,7 +417,7 @@ mod tests {
             "sleep 5".into(),
             "sleep 5".into(),
             None,
-            None,
+            "echo K".to_string(),
             None,
         )
         .with_timeout(Duration::from_millis(100));
@@ -367,15 +432,35 @@ mod tests {
 
     #[tokio::test]
     async fn failing_pull_means_absent_and_failing_push_reports_exit_code() {
-        let p = ShellProvider::new(
-            "fails".into(),
+        // Exit 1 is the "no such key" convention (`grep`, `test`, `[`).
+        let absent = ShellProvider::new(
+            "absent".into(),
+            "exit 7".into(),
+            "exit 1".into(),
+            None,
+            "echo K".to_string(),
+            None,
+        );
+        assert!(absent.get("K").await.unwrap().is_none());
+        // Any other status is a broken command, not an absent secret.
+        let broken = ShellProvider::new(
+            "broken".into(),
             "exit 7".into(),
             "exit 3".into(),
             None,
-            None,
+            "echo K".to_string(),
             None,
         );
-        assert!(p.get("K").await.unwrap().is_none());
+        let err = broken.get("K").await.unwrap_err().to_string();
+        assert!(err.contains("exit code 3"), "{err}");
+        let p = ShellProvider::new(
+            "fails".into(),
+            "exit 7".into(),
+            "exit 1".into(),
+            None,
+            "echo K".to_string(),
+            Some("echo false".into()),
+        );
         let err = p.set("K", "v").await.unwrap_err().to_string();
         assert!(err.contains("exit code 7"), "{err}");
         // A failing check_command is an error reporting the exit code.
@@ -384,7 +469,7 @@ mod tests {
             "exit 7".into(),
             "exit 3".into(),
             Some("exit 9".into()),
-            None,
+            "echo K".to_string(),
             None,
         );
         let err = p2.health_check().await.unwrap_err().to_string();
@@ -397,10 +482,11 @@ mod tests {
             "leaky".into(),
             // The command itself echoes the value to stderr before failing.
             "echo '{{value}}' >&2; exit 7".into(),
-            "exit 3".into(),
+            "exit 1".into(),
             None,
-            None,
-            None,
+            "echo K".to_string(),
+            // `set` probes existence first; a broken pull must not be that probe.
+            Some("echo false".into()),
         );
         let err = p.set("K", "SUPER_SECRET").await.unwrap_err().to_string();
         assert!(err.contains("exit code 7"), "{err}");
@@ -422,7 +508,7 @@ mod tests {
                 format!("echo {{{{key}}}}={{{{value}}}} >> {sf}"),
                 format!("grep ^{{{{key}}}}= {sf} | head -1 | cut -d= -f2-"),
                 None,
-                None,
+                "echo K".to_string(),
                 Some(format!("echo {out}")),
             );
             assert_eq!(p.exists("K").await.unwrap(), expected, "echo {out}");
@@ -433,12 +519,153 @@ mod tests {
             format!("echo {{{{key}}}}={{{{value}}}} >> {sf}"),
             format!("grep ^{{{{key}}}}= {sf} | head -1 | cut -d= -f2-"),
             None,
-            None,
+            "echo K".to_string(),
             None,
         );
         assert!(!p.exists("MISSING").await.unwrap());
         p.set("PRESENT", "v").await.unwrap();
         assert!(p.exists("PRESENT").await.unwrap());
+    }
+
+    /// A key containing `{{value}}` must not be expanded into the secret
+    /// during a second substitution pass.
+    #[tokio::test]
+    async fn a_key_containing_a_placeholder_is_not_re_expanded() {
+        let dir = tmp_file();
+        let f = dir.path().join("store.txt").to_str().unwrap().to_string();
+        let p = ShellProvider::new(
+            "nested".into(),
+            format!("printf '%s\\n' {{{{key}}}} > {f}.key; printf '%s\\n' {{{{value}}}} > {f}.val"),
+            "echo x".into(),
+            None,
+            "true".into(),
+            None,
+        );
+        p.set("A{{value}}B", "THE_SECRET").await.unwrap();
+        let received_key = std::fs::read_to_string(format!("{f}.key")).unwrap();
+        assert_eq!(
+            received_key.trim_end(),
+            "A{{value}}B",
+            "key was re-expanded"
+        );
+        let received_value = std::fs::read_to_string(format!("{f}.val")).unwrap();
+        assert_eq!(received_value.trim_end(), "THE_SECRET");
+    }
+
+    /// Stdout decoding must keep the value's own leading/trailing spaces and
+    /// any extra line, removing only the command's line terminator.
+    #[tokio::test]
+    async fn stdout_keeps_the_values_own_whitespace_and_lines() {
+        let p = ShellProvider::new(
+            "pad".into(),
+            "true".into(),
+            "printf '  padded  \\n'".into(),
+            None,
+            "echo K".into(),
+            None,
+        );
+        assert_eq!(p.get("K").await.unwrap().unwrap().value, "  padded  ");
+
+        let multi = ShellProvider::new(
+            "multi".into(),
+            "true".into(),
+            "printf 'line1\\nline2\\n'".into(),
+            None,
+            "echo K".into(),
+            None,
+        );
+        assert_eq!(multi.get("K").await.unwrap().unwrap().value, "line1\nline2");
+
+        assert_eq!(decode_stdout(b"v\r\n"), "v");
+        assert_eq!(decode_stdout(b"v"), "v");
+        assert_eq!(decode_stdout(b""), "");
+    }
+
+    /// A command that could not even run (127) or failed hard (2+) is broken,
+    /// not evidence that the secret is absent — exit 1 is the "absent" answer.
+    #[tokio::test]
+    async fn a_broken_pull_command_is_an_error_not_an_absent_secret() {
+        let p = ShellProvider::new(
+            "typo".into(),
+            "true".into(),
+            "definitely-not-installed get {{key}}".into(),
+            None,
+            "echo K".into(),
+            None,
+        );
+        let err = p.get("K").await.unwrap_err().to_string();
+        assert!(err.contains("exit code 127"), "{err}");
+
+        let hard = ShellProvider::new(
+            "dead-backend".into(),
+            "true".into(),
+            "exit 2".into(),
+            None,
+            "echo K".into(),
+            None,
+        );
+        let err = hard.get("K").await.unwrap_err().to_string();
+        assert!(err.contains("exit code 2"), "{err}");
+
+        // The documented "not present" answer is still exit 1 / empty stdout.
+        let absent = ShellProvider::new(
+            "absent".into(),
+            "true".into(),
+            "exit 1".into(),
+            None,
+            "echo K".into(),
+            None,
+        );
+        assert!(absent.get("K").await.unwrap().is_none());
+    }
+
+    /// `exists_command` output is matched case-insensitively and without
+    /// surrounding whitespace.
+    #[tokio::test]
+    async fn exists_accepts_affirmative_output_variants() {
+        for out in ["true", "TRUE", "Yes", " yes ", "1"] {
+            let p = ShellProvider::new(
+                "ex".into(),
+                "true".into(),
+                "exit 1".into(),
+                None,
+                "echo K".into(),
+                Some(format!("printf '%s\\n' '{out}'")),
+            );
+            assert!(p.exists("K").await.unwrap(), "should be present: {out:?}");
+        }
+        for out in ["no", "false", "", "0", "yes please"] {
+            let p = ShellProvider::new(
+                "ex".into(),
+                "true".into(),
+                "exit 1".into(),
+                None,
+                "echo K".into(),
+                Some(format!("printf '%s\\n' '{out}'")),
+            );
+            assert!(!p.exists("K").await.unwrap(), "should be absent: {out:?}");
+        }
+    }
+
+    /// A template that cannot be fully substituted is a configuration error,
+    /// not a command that silently receives a literal `{{value}}`.
+    #[tokio::test]
+    async fn an_unsubstituted_placeholder_is_a_validation_error() {
+        let p = ShellProvider::new(
+            "bad".into(),
+            "true".into(),
+            "echo {{value}} {{key}}".into(),
+            None,
+            "echo {{value}}".into(),
+            Some("echo {{value}}".into()),
+        );
+        for err in [
+            p.get("K").await.unwrap_err().to_string(),
+            p.list_keys().await.unwrap_err().to_string(),
+            p.exists("K").await.unwrap_err().to_string(),
+        ] {
+            assert!(err.contains("{{value}}"), "{err}");
+        }
     }
 
     #[tokio::test]

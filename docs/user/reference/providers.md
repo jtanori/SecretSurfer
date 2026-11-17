@@ -150,7 +150,7 @@ SecretWeaver has no native provider for (#14, FR-PRV-1).
         push_command: "internal-secrets set {{key}} --value {{value}}"
         pull_command: "internal-secrets get {{key}}"
         check_command: "internal-secrets ping"   # optional
-        list_command: "internal-secrets keys"    # optional
+        list_command: "internal-secrets keys"    # required
         exists_command: "internal-secrets has {{key}}"  # optional
 ```
 
@@ -159,9 +159,14 @@ SecretWeaver has no native provider for (#14, FR-PRV-1).
 | `name` | no (default `shell`) | instance label shown by `info` and in warnings |
 | `push_command` | yes | runs on `set` |
 | `pull_command` | yes | runs on `get`; its stdout is the value |
+| `list_command` | **yes** | runs on `list_keys`; one key per stdout line (see below) |
 | `check_command` | no | runs on health check |
-| `list_command` | no | runs on `list_keys`; one key per stdout line |
-| `exists_command` | no | runs on `exists`; `true`/`1`/`yes` on stdout means present; without it, `exists` falls back to `get` |
+| `exists_command` | no | runs on `exists`; `true`/`1`/`yes` (case-insensitive) means present; without it, `exists` falls back to `get` |
+
+`list_command` is required because every read the CLI does (merged `list`,
+`diff`, `validate`, `pull`) lists keys before reading any value. A shell
+provider without it would fail those commands outright, so `check` rejects the
+configuration up front instead.
 
 **Placeholders.** `{{key}}` and `{{value}}` are each replaced by one
 complete, single-quoted shell word (embedded quotes escaped), so neither
@@ -174,18 +179,33 @@ push_command: "internal-secrets set {{key}} --value {{value}}"
 
 A simple value still works inside template single quotes (e.g.
 `echo '{{key}}={{value}}' >> f`), but a value containing quotes or shell
-metacharacters then misbehaves — keep placeholders bare.
+metacharacters then misbehaves — keep placeholders bare. Substitution is a
+single pass, so a key that itself contains `{{value}}` or `{{key}}` is
+inserted literally and never expanded again.
 
-**Exit codes and timeouts.** A failing `pull_command` means **not
-present**. A failing `push_command` or `check_command` is an **error** that
-reports the exit code. A command that hangs is killed after **30 seconds**
-and reported — including `pull_command`, where a hang is not an "absent"
-answer. Secret values are redacted from error output.
+**Exit codes and timeouts.** `pull_command` and `exists_command` answer
+"not present" in exactly two cases: **exit status 1** (the convention shared
+by `grep`, `test` and `[`) or, for `pull_command`, **empty stdout**. Any
+other non-zero status — 127 for a missing binary, 2+ for a failing backend —
+is an **error** that reports the command and exit code, because a typo or an
+outage must not read as "the secret is absent" (that would skip the secret's
+format checks and mask the failure). A failing `push_command` or
+`check_command` is always an error that reports the exit code. A command that
+hangs is killed after **30 seconds** and reported — including `pull_command`,
+where a hang is not an "absent" answer. Secret values are redacted from error
+output.
+
+**Values are taken verbatim.** `pull_command` stdout has only its final
+newline removed: leading and trailing spaces are part of the value, and so
+are further lines (use `printf`, not `echo`, when exact bytes matter).
+A placeholder the command has no value for — `{{value}}` in
+`pull_command`/`list_command`/`exists_command` — is a configuration error
+rather than a literal `{{value}}` reaching the shell.
 
 **Values** round-trip verbatim (whitespace, `#`, `=`, quotes), and the
 conformance suite runs against whatever the provider declares
 (capability contract, FR-PRV-9/ADR-0018): `can_read_values` yes,
-`can_list_keys` only with `list_command`, `can_delete` no (`delete`
+`can_list_keys` always (`list_command` is required), `can_delete` no (`delete`
 returns `Unsupported`), `supports_scoping` no.
 
 ## Design contract (all providers)
@@ -197,7 +217,7 @@ returns `Unsupported`), `supports_scoping` no.
   |---|---|---|---|---|
   | `env_file` | yes | yes | yes | no |
   | `github_actions` | no | yes | yes | yes |
-  | `shell` | yes | with `list_command` | no | no |
+  | `shell` | yes | yes (`list_command` required) | no | no |
 
 - `get`/`get_all` may return values only when `can_read_values` is set.
   GitHub Actions secrets are write-only; the provider exposes

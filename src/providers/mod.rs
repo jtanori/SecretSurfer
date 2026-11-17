@@ -221,7 +221,7 @@ mod tests {
             push_command: "echo push".to_string(),
             pull_command: "echo pull".to_string(),
             check_command: None,
-            list_command: Some("echo K".to_string()),
+            list_command: "echo K".to_string(),
             exists_command: None,
         };
         let provider = create_provider(&cfg, &IndexMap::new()).expect("shell should construct");

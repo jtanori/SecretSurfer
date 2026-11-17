@@ -91,9 +91,9 @@ stages:
 ```
 
 `secretweaver push`, `validate`, `list` and `pull` all work against it:
-a failing `pull_command` counts as "not present", a failing `push_command`
-fails the run with its exit code, and a hanging command is killed after
-30 seconds and reported. See
+`pull_command` exits 1 to mean "not present" (any other failure is an
+error), a failing `push_command` fails the run with its exit code, and a
+hanging command is killed after 30 seconds and reported. See
 [providers → `shell` details](../reference/providers.md#shell-details)
 for the full contract.
 

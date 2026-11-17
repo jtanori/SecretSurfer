@@ -224,9 +224,10 @@ them all.
 - GitHub Actions: supported since Phase 2 (write-only; presence semantics
   only). AWS/Vault/Vercel parse but are rejected at runtime. Shell is
   supported (#14): `sh -c` command templates with `{{key}}`/`{{value}}`
-  substituted as quoted shell words, a defined exit-code contract (failing
-  pull = not present; failing push/check = error with exit code), and a
-  30-second command timeout.
+  substituted as quoted shell words, a defined exit-code contract (pull/
+  exists: exit 1 = not present, anything else = error; push/check: any
+  failure = error with exit code), verbatim stdout values, a required
+  `list_command`, and a 30-second command timeout.
 - GitHub Actions `validate` needs network + token; presence-only, values
   are never read (they cannot be).
 - Stage inheritance is wired into `validate`, `list` and `diff` (base-first

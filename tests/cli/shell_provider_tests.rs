@@ -220,3 +220,102 @@ secrets: {}
         .failure()
         .stdout(predicate::str::contains("bogus_command"));
 }
+
+/// Regression (#95 review): `pull_command` stdout is the value, so the
+/// value's own leading/trailing spaces and extra lines must survive; a
+/// broken `pull_command` must fail the run instead of reporting MISSING.
+#[test]
+fn pull_preserves_whitespace_and_broken_pull_is_not_absent() {
+    let dir = TempDir::new().unwrap();
+    let schema_path = dir.path().join("secretweaver.yaml");
+
+    let schema = r#"version: "1"
+project:
+  name: "shell-pull"
+stages:
+  local:
+    providers:
+      - type: shell
+        name: "padded"
+        push_command: "true"
+        pull_command: "printf '  padded value  \n'"
+        list_command: "echo PADDED"
+secrets:
+  PADDED:
+    required: [local]
+    format: string
+"#;
+    fs::write(&schema_path, schema).unwrap();
+    let out = dir.path().join("out.env");
+    sw().args([
+        "pull",
+        "--stage",
+        "local",
+        "--output",
+        out.to_str().unwrap(),
+        "--config",
+        schema_path.to_str().unwrap(),
+    ])
+    .current_dir(dir.path())
+    .assert()
+    .success();
+    let pulled = fs::read_to_string(&out).unwrap();
+    assert!(
+        pulled.contains("PADDED=\"  padded value  \""),
+        "leading/trailing spaces must survive pull: {pulled:?}"
+    );
+
+    let broken = r#"version: "1"
+project:
+  name: "shell-broken"
+stages:
+  local:
+    providers:
+      - type: shell
+        name: "typo"
+        push_command: "true"
+        pull_command: "definitely-not-installed get {{key}}"
+        list_command: "echo MISSING_KEY"
+secrets:
+  MISSING_KEY:
+    required: [local]
+"#;
+    fs::write(&schema_path, broken).unwrap();
+    sw().args([
+        "validate",
+        "--stage",
+        "local",
+        "--config",
+        schema_path.to_str().unwrap(),
+    ])
+    .current_dir(dir.path())
+    .assert()
+    .failure()
+    .stderr(predicate::str::contains("exit code 127"));
+}
+
+/// `list_command` is required: the merged views list keys before reading any
+/// value, so a shell provider without one would break every read command.
+#[test]
+fn list_command_is_required() {
+    let dir = TempDir::new().unwrap();
+    let schema_path = dir.path().join("secretweaver.yaml");
+    fs::write(
+        &schema_path,
+        r#"version: "1"
+project:
+  name: "shell-no-list"
+stages:
+  local:
+    providers:
+      - type: shell
+        push_command: "true"
+        pull_command: "true"
+secrets: {}
+"#,
+    )
+    .unwrap();
+    sw().args(["check", "--config", schema_path.to_str().unwrap()])
+        .assert()
+        .failure();
+}

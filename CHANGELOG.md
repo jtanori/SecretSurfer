@@ -25,7 +25,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   escaped only the value; this replaces that). Exit-code contract: a
   failing `pull_command` means "not present"; a failing `push_command` or
   `check_command` errors reporting the exit code; a hanging command is
-  killed after 30 seconds and reported. Secret values are redacted from
+  killed after 30 seconds and reported. `pull_command`/`exists_command`
+  answer "not present" only on exit status 1 (or empty stdout for `pull`);
+  any other failure — a missing binary (127), a broken backend (2+) — is an
+  error rather than a silent absence. `pull_command` stdout keeps its own
+  leading/trailing whitespace and extra lines (only the final newline is
+  removed), `exists_command` matches its answer case-insensitively, a
+  placeholder with no value to fill it is a configuration error,
+  substitution is a single pass (a key containing `{{value}}` is never
+  re-expanded), and `list_command` is required because the merged read
+  commands list keys before reading values. Secret values are redacted from
   error output. `delete` is unsupported (`can_delete: false`).
 
 - **Multi-provider orchestration** (#15, FR-PRV-7): every stage command

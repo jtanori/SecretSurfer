@@ -95,8 +95,8 @@ pub enum ProviderConfig {
         pull_command: String,
         #[serde(default)]
         check_command: Option<String>,
-        #[serde(default)]
-        list_command: Option<String>,
+        /// Required: every read command lists keys before reading values.
+        list_command: String,
         #[serde(default)]
         exists_command: Option<String>,
     },
@@ -346,7 +346,7 @@ mod tests {
             push_command: "true".into(),
             pull_command: "echo".into(),
             check_command: None,
-            list_command: None,
+            list_command: "true".into(),
             exists_command: None,
         };
         assert_eq!(shell.display_name(), "shell (file-store)");

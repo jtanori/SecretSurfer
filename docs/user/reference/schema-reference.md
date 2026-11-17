@@ -66,12 +66,13 @@ the schema**, not the process working directory.
 
 #### `shell` command templates
 
-`push_command` and `pull_command` are required; `check_command`,
-`list_command` and `exists_command` are optional. `{{key}}` and
+`push_command`, `pull_command` and `list_command` are required;
+`check_command` and `exists_command` are optional. `{{key}}` and
 `{{value}}` are substituted as quoted shell words (use them bare in
-templates); a failing `pull_command` means "not present", a failing
-`push_command`/`check_command` errors with the exit code, and commands
-that hang are killed after 30 seconds and reported. Full contract:
+templates); `pull_command` exits 1 (or prints nothing) to mean "not
+present" and any other failure is an error, as is a failing
+`push_command`/`check_command`, while commands that hang are killed after
+30 seconds and reported. Full contract:
 [providers → `shell` details](providers.md#shell-details).
 
 ### Stage inheritance (Phase 2)
