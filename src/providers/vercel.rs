@@ -58,6 +58,10 @@ struct EnvRecord {
     value: Option<String>,
     env_type: Option<String>,
     target: Vec<String>,
+    /// Branch-scoped preview record (`gitBranch`). Out of scope for
+    /// v0.2.0 and never the managed record (F5): retargeting one would
+    /// push a branch secret to production targets.
+    git_branch: Option<String>,
 }
 
 /// How a key resolves to the managed record (the one-record-per-key rule).
@@ -145,12 +149,30 @@ impl VercelProvider {
         self
     }
 
-    /// `?teamId=…` when a team is configured.
+    /// `?teamId=…` when a team is configured (percent-encoded, F7).
     fn team_query(&self) -> String {
         match &self.team_id {
-            Some(t) => format!("?teamId={t}"),
+            Some(t) => format!("?teamId={}", Self::encode(t)),
             None => String::new(),
         }
+    }
+
+    /// Percent-encode a URL path segment or query value (unreserved
+    /// characters pass through). Ids come from the schema or from API
+    /// responses and must not be able to add parameters or path segments
+    /// (F7: `team_id: "team_1&target=production"` used to inject a second
+    /// query parameter on the wire).
+    fn encode(s: &str) -> String {
+        let mut out = String::with_capacity(s.len());
+        for b in s.bytes() {
+            match b {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                    out.push(b as char)
+                }
+                _ => out.push_str(&format!("%{b:02X}")),
+            }
+        }
+        out
     }
 
     fn team_clause(&self) -> String {
@@ -245,7 +267,11 @@ impl VercelProvider {
     /// List every env record in one call. Fails loud when Vercel flags the
     /// response as truncated (D10).
     async fn list_envs(&self) -> Result<Vec<EnvRecord>, ProviderError> {
-        let path = format!("/v10/projects/{}/env{}", self.project_id, self.team_query());
+        let path = format!(
+            "/v10/projects/{}/env{}",
+            Self::encode(&self.project_id),
+            self.team_query()
+        );
         let resp = self.send(reqwest::Method::GET, &path, None).await?;
         if !resp.status().is_success() {
             return Err(self.error_from_response(resp, "list env vars").await);
@@ -253,11 +279,17 @@ impl VercelProvider {
         let body: Value = resp.json().await.map_err(|e| {
             ProviderError::Other(format!("Vercel env list response unreadable: {e}"))
         })?;
+        // Vercel flags a partial page with a non-null `pagination.next`
+        // cursor; `has_next_page`/`hasNextPage` are accepted too (F6).
         let truncated = body
-            .get("has_next_page")
-            .or_else(|| body.get("hasNextPage"))
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
+            .pointer("/pagination/next")
+            .map(|v| !v.is_null())
+            .unwrap_or(false)
+            || body
+                .get("has_next_page")
+                .or_else(|| body.get("hasNextPage"))
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
         if truncated {
             return Err(ProviderError::Other(format!(
                 "Vercel returned a truncated environment list for project '{}'{}, so keys would \
@@ -294,6 +326,10 @@ impl VercelProvider {
                                 .collect()
                         })
                         .unwrap_or_default(),
+                    git_branch: e
+                        .get("gitBranch")
+                        .and_then(|v| v.as_str())
+                        .map(String::from),
                 })
             })
             .collect()
@@ -302,8 +338,12 @@ impl VercelProvider {
     /// The one-record-per-key rule (D3): exact target-set match wins; a
     /// lone record with the key is taken (and retargeted on write); several
     /// competitors with no exact match are an error naming the `env_id`s.
+    /// Branch-scoped records are never candidates (F5).
     fn resolve(records: &[EnvRecord], key: &str, target: &[String]) -> Resolved {
-        let candidates: Vec<&EnvRecord> = records.iter().filter(|r| r.key == key).collect();
+        let candidates: Vec<&EnvRecord> = records
+            .iter()
+            .filter(|r| r.key == key && r.git_branch.is_none())
+            .collect();
         if candidates.is_empty() {
             return Resolved::None;
         }
@@ -325,6 +365,7 @@ impl VercelProvider {
                 value: exact[0].value.clone(),
                 env_type: exact[0].env_type.clone(),
                 target: exact[0].target.clone(),
+                git_branch: exact[0].git_branch.clone(),
             });
         }
         if exact.is_empty() && candidates.len() == 1 {
@@ -334,6 +375,7 @@ impl VercelProvider {
                 value: candidates[0].value.clone(),
                 env_type: candidates[0].env_type.clone(),
                 target: candidates[0].target.clone(),
+                git_branch: candidates[0].git_branch.clone(),
             });
         }
         Resolved::Ambiguous(
@@ -365,10 +407,10 @@ impl VercelProvider {
         }
         let path = format!(
             "/v9/projects/{}/env/{}?decrypt=true{}",
-            self.project_id,
-            record.id,
+            Self::encode(&self.project_id),
+            Self::encode(&record.id),
             match &self.team_id {
-                Some(t) => format!("&teamId={t}"),
+                Some(t) => format!("&teamId={}", Self::encode(t)),
                 None => String::new(),
             }
         );
@@ -378,8 +420,22 @@ impl VercelProvider {
                 let body: Value = resp.json().await.unwrap_or(Value::Null);
                 Ok(body.get("value").and_then(|v| v.as_str()).map(String::from))
             }
-            // The record vanished between list and read: it is absent now.
-            404 => Ok(None),
+            // A 404 here is ambiguous (F2): the record may have vanished,
+            // or Vercel refuses to decrypt it. Re-listing decides — still
+            // listed means the value is withheld; gone means the record
+            // disappeared mid-read and the caller must see the race.
+            404 => {
+                let now = self.list_envs().await?;
+                if now.iter().any(|r| r.id == record.id) {
+                    Ok(None)
+                } else {
+                    Err(ProviderError::NotFound(format!(
+                        "the environment record for key '{}' (id {}) disappeared between the \
+                         list and the value read; retry the command.",
+                        record.key, record.id
+                    )))
+                }
+            }
             _ => Err(self.error_from_response(resp, "read env var").await),
         }
     }
@@ -426,7 +482,11 @@ impl SecretProvider for VercelProvider {
     }
 
     async fn health_check(&self) -> Result<(), ProviderError> {
-        let path = format!("/v9/projects/{}{}", self.project_id, self.team_query());
+        let path = format!(
+            "/v9/projects/{}{}",
+            Self::encode(&self.project_id),
+            self.team_query()
+        );
         let resp = self.send(reqwest::Method::GET, &path, None).await?;
         if resp.status().is_success() {
             Ok(())
@@ -448,6 +508,9 @@ impl SecretProvider for VercelProvider {
     }
 
     async fn get_all(&self) -> Result<Vec<SecretValue>, ProviderError> {
+        // TODO: one decrypting read per record (N+1). Correct per D1; a
+        // project with 100+ variables makes 100+ sequential requests.
+        // Batch/parallelize if that ever matters in practice.
         let records = self.list_envs().await?;
         let mut out = Vec::new();
         let mut seen: Vec<String> = Vec::new();
@@ -501,8 +564,8 @@ impl SecretProvider for VercelProvider {
             Resolved::One(record) => {
                 let path = format!(
                     "/v9/projects/{}/env/{}{}",
-                    self.project_id,
-                    record.id,
+                    Self::encode(&self.project_id),
+                    Self::encode(&record.id),
                     self.team_query()
                 );
                 // Preserve a stricter existing type: `sensitive`/`secret`
@@ -526,7 +589,11 @@ impl SecretProvider for VercelProvider {
                 }
             }
             Resolved::None => {
-                let path = format!("/v10/projects/{}/env{}", self.project_id, self.team_query());
+                let path = format!(
+                    "/v10/projects/{}/env{}",
+                    Self::encode(&self.project_id),
+                    self.team_query()
+                );
                 let body = json!({
                     "key": key,
                     "value": value,
@@ -551,8 +618,8 @@ impl SecretProvider for VercelProvider {
             Resolved::One(record) => {
                 let path = format!(
                     "/v9/projects/{}/env/{}{}",
-                    self.project_id,
-                    record.id,
+                    Self::encode(&self.project_id),
+                    Self::encode(&record.id),
                     self.team_query()
                 );
                 let resp = self.send(reqwest::Method::DELETE, &path, None).await?;
@@ -567,15 +634,24 @@ impl SecretProvider for VercelProvider {
 
     async fn exists(&self, key: &str) -> Result<bool, ProviderError> {
         let records = self.list_envs().await?;
-        Ok(!matches!(
-            Self::resolve(&records, key, &self.target),
-            Resolved::None
-        ))
+        match Self::resolve(&records, key, &self.target) {
+            Resolved::None => Ok(false),
+            // Never guess (F3): a contested key is an error here exactly as
+            // in get/set/delete.
+            Resolved::Ambiguous(pairs) => Err(Self::ambiguous_error(key, &pairs)),
+            Resolved::One(_) => Ok(true),
+        }
     }
 
     async fn list_keys(&self) -> Result<Vec<String>, ProviderError> {
         let records = self.list_envs().await?;
-        let mut keys: Vec<String> = records.into_iter().map(|r| r.key).collect();
+        // Branch-scoped records are out of scope and never managed (F5):
+        // skipping them keeps `list` consistent with `exists`/`validate`.
+        let mut keys: Vec<String> = records
+            .into_iter()
+            .filter(|r| r.git_branch.is_none())
+            .map(|r| r.key)
+            .collect();
         keys.sort();
         keys.dedup();
         Ok(keys)
@@ -1004,6 +1080,196 @@ mod tests {
         let err = p.list_keys().await.unwrap_err().to_string();
         assert!(err.contains("truncated"), "{err}");
         assert!(p.get_all().await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_pagination_cursor_counts_as_truncation() {
+        // F6: Vercel flags a partial page with a non-null `pagination.next`.
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v10/projects/prj_test/env"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "envs": [record("e1", "K", None, "encrypted", &["production"])],
+                "pagination": {"count": 30, "next": 1732148489672i64},
+            })))
+            .mount(&server)
+            .await;
+
+        let p = provider(&server);
+        let err = p.list_keys().await.unwrap_err().to_string();
+        assert!(err.contains("truncated"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn a_branch_scoped_record_is_never_retargeted() {
+        // F5: a `gitBranch`-scoped preview record is out of scope; `set`
+        // must create a project-wide record instead of retargeting it.
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v10/projects/prj_test/env"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(env_list(vec![json!({
+                    "id": "b1",
+                    "key": "FEATURE_FLAG",
+                    "value": null,
+                    "type": "encrypted",
+                    "target": ["preview"],
+                    "gitBranch": "feat/x",
+                })])),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/v10/projects/prj_test/env"))
+            .respond_with(ResponseTemplate::new(201).set_body_json(record(
+                "e1",
+                "FEATURE_FLAG",
+                Some("v"),
+                "encrypted",
+                &["production", "preview", "development"],
+            )))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("PATCH"))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(0)
+            .mount(&server)
+            .await;
+        Mock::given(method("DELETE"))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(0)
+            .mount(&server)
+            .await;
+
+        let p = provider(&server);
+        let result = p.set("FEATURE_FLAG", "v").await.unwrap();
+        assert!(matches!(result, WriteResult::Created), "{result:?}");
+        // Branch-scoped records are invisible to list_keys too.
+        assert!(p.list_keys().await.unwrap().is_empty());
+
+        let requests = server.received_requests().await.unwrap();
+        let post = requests
+            .iter()
+            .find(|r| r.method == "POST")
+            .expect("one POST");
+        let body: Value = serde_json::from_slice(&post.body).unwrap();
+        assert_eq!(
+            body["target"],
+            json!(["production", "preview", "development"])
+        );
+    }
+
+    #[tokio::test]
+    async fn exists_reports_ambiguity_instead_of_present() {
+        // F3: never guess — a contested key errors in `exists` exactly as
+        // in get/set/delete.
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v10/projects/prj_test/env"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(env_list(vec![
+                record("e1", "K", None, "encrypted", &["production"]),
+                record("e2", "K", None, "encrypted", &["preview"]),
+            ])))
+            .mount(&server)
+            .await;
+
+        let p = provider_with(&server, None, vec!["development"]);
+        let err = p.exists("K").await.unwrap_err().to_string();
+        assert!(err.contains("share the key 'K'"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn team_id_is_percent_encoded() {
+        // F7: a team_id with query syntax must not add parameters.
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v9/projects/prj_test"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .mount(&server)
+            .await;
+
+        let p = provider_with(&server, Some("team_1&target=production"), vec![]);
+        p.health_check().await.unwrap();
+        let requests = server.received_requests().await.unwrap();
+        let q = requests[0].url.query().unwrap_or_default();
+        assert_eq!(q, "teamId=team_1%26target%3Dproduction", "{q:?}");
+    }
+
+    /// List responder that returns one body on the first call and an empty
+    /// list afterwards (F2's race tests).
+    struct OnceThenEmpty {
+        first: Value,
+        calls: AtomicU64,
+    }
+    impl Respond for OnceThenEmpty {
+        fn respond(&self, _request: &Request) -> ResponseTemplate {
+            if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                ResponseTemplate::new(200).set_body_json(self.first.clone())
+            } else {
+                ResponseTemplate::new(200).set_body_json(env_list(vec![]))
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_still_listed_record_that_404s_on_read_is_masked() {
+        // F2: a 404 on the decrypting read is not "absent" — Vercel also
+        // 404s records it will not decrypt. Still listed ⇒ withheld.
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v10/projects/prj_test/env"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(env_list(vec![record(
+                    "e5",
+                    "S",
+                    None,
+                    "sensitive",
+                    &["production"],
+                )])),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/v9/projects/prj_test/env/e5"))
+            .respond_with(ResponseTemplate::new(404))
+            .mount(&server)
+            .await;
+
+        let p = provider(&server);
+        let sv = p.get("S").await.unwrap().unwrap();
+        assert_eq!(sv.value, MASKED);
+        assert_eq!(
+            sv.metadata.get("write_only").map(String::as_str),
+            Some("true")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_vanished_record_is_an_error_not_a_mask() {
+        // F2: the opposite race — the record is gone on re-list — must
+        // surface as the race it is, not a fabricated answer.
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v10/projects/prj_test/env"))
+            .respond_with(OnceThenEmpty {
+                first: env_list(vec![record("e6", "K", None, "encrypted", &["production"])]),
+                calls: AtomicU64::new(0),
+            })
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/v9/projects/prj_test/env/e6"))
+            .respond_with(ResponseTemplate::new(404))
+            .mount(&server)
+            .await;
+
+        let p = provider(&server);
+        let err = p.get("K").await.unwrap_err().to_string();
+        assert!(
+            err.contains("disappeared between the list and the value read"),
+            "{err}"
+        );
     }
 
     #[tokio::test]

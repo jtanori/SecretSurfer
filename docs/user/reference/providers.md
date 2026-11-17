@@ -265,10 +265,17 @@ the next write). When several compete with no exact match, `get`, `set`
 and `delete` fail with an error naming the record ids; batch views
 (`list`, `diff`) show such keys masked.
 
-**Out of scope (v0.2.0):** branch-scoped preview variables
-(`gitBranch`), team-shared env vars, and pagination — one list call; if
-Vercel flags the response as truncated the provider refuses to continue
-rather than let keys silently read as missing.
+**Branch-scoped records are never managed.** A record carrying
+`gitBranch` (a preview-only variable scoped to one git branch) is out of
+scope for v0.2.0: it is invisible to SecretWeaver — never read, never
+retargeted, never deleted, and skipped by `list`. Pushing a key that
+only exists as a branch-scoped record **creates** a new project-wide
+record rather than widening the branch one.
+
+**Out of scope (v0.2.0):** setting `gitBranch` on created variables,
+team-shared env vars, and pagination — one list call; if Vercel flags
+the response as truncated (`pagination.next` cursor) the provider
+refuses to continue rather than let keys silently read as missing.
 
 **Errors** carry Vercel's `x-vercel-id` request id and say what to fix
 for 401/403/404; they never echo the token or secret values.
