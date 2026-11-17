@@ -80,7 +80,9 @@ providers (base first, child last). Default source: the stage's configured
 Creates/updates keys, leaves others untouched. `--dry-run` prints the plan
 per provider and changes nothing; for `github_actions` providers the plan
 shows the effective scope and provider-facing key name (`scope · KEY`) and
-needs **no credentials** — provider construction is skipped entirely.
+needs **no credentials** — provider construction is skipped entirely. The
+plan therefore lists every *configured* provider — including one a real
+push will have to skip — so its provider count is not a guarantee.
 Prints `Done! N secrets pushed.`; a provider that fails is reported by
 name (`✗ KEY → provider [error]`) and the command exits 1 after every
 provider was attempted. A provider that cannot even be constructed
