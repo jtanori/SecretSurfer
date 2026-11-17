@@ -610,7 +610,7 @@ async fn cmd_push(config: &str, stage: &str, from: Option<String>, dry_run: bool
     let (secrets, placeholders): (Vec<_>, Vec<_>) = secrets
         .into_iter()
         .partition(|s| !providers::is_mask_placeholder(&s.value));
-    if !placeholders.is_empty() {
+    if !placeholders.is_empty() && !secrets.is_empty() {
         let names: Vec<&str> = placeholders.iter().map(|s| s.key.as_str()).collect();
         println!(
             "{} {} secret(s) skipped — the value is masked placeholder text, not a secret: {}",
@@ -621,6 +621,17 @@ async fn cmd_push(config: &str, stage: &str, from: Option<String>, dry_run: bool
     }
 
     if secrets.is_empty() {
+        if !placeholders.is_empty() {
+            // An all-placeholder source is a broken source, not an empty
+            // one (review 6941819310, H2): exiting 0 here would let CI go
+            // green having written nothing. Fail loudly instead.
+            let names: Vec<&str> = placeholders.iter().map(|s| s.key.as_str()).collect();
+            anyhow::bail!(
+                "every value in {} is masked placeholder text, not a secret: {}",
+                source_path,
+                names.join(", ")
+            );
+        }
         println!("No secrets found in {}", source_path);
         return Ok(0);
     }
@@ -815,19 +826,25 @@ async fn cmd_pull(config: &str, stage: &str, output: Option<String>) -> Result<i
     });
     let target = providers::env_file::EnvFileProvider::new(out_path.clone(), true);
 
-    // A withheld key must not survive in the output file from an earlier
-    // run (review 6940896610, G1): a stale `****` line would be pushed
-    // back over the real secret by the next `push`. Remove it first.
+    // A withheld key must not survive in the output file as a stale
+    // *placeholder* (review 6940896610, G1): a `****` line would be pushed
+    // back over the real secret by the next `push`. But the local file may
+    // hold a real value a human typed for a key the provider won't return
+    // — the normal workaround for a withheld key — and `pull` cannot
+    // replace it, so deleting it destroys a human-entered secret (review
+    // 6941819310, H1). Delete placeholder text only; leave anything else.
     for s in &withheld {
-        if target
-            .exists(&s.key)
+        if let Some(existing) = target
+            .get(&s.key)
             .await
             .map_err(|e| anyhow::anyhow!("{}", e))?
         {
-            target
-                .delete(&s.key)
-                .await
-                .map_err(|e| anyhow::anyhow!("{}", e))?;
+            if providers::is_mask_placeholder(&existing.value) {
+                target
+                    .delete(&s.key)
+                    .await
+                    .map_err(|e| anyhow::anyhow!("{}", e))?;
+            }
         }
     }
 
