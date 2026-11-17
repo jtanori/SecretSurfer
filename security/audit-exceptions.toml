@@ -72,3 +72,22 @@ migration lands or this record expires, whichever comes first. Removal work
 is not tracked by an issue yet; opening one is the renewal condition for this
 record.
 """
+
+[[exceptions]]
+id = "RUSTSEC-2021-0137"
+crate = "sodiumoxide"
+kind = "unmaintained"
+action = "acknowledge"
+owner = "@jtanori"
+added = "2026-11-16"
+expires = "2027-05-15"
+tracking = "https://github.com/jtanori/SecretSurfer/issues/74"
+rationale = """
+Unmaintained bindings around the bundled libsodium C library (informational
+advisory, no patched version); the github_actions sealed-box encryption
+depends on it. Kept for v0.2.0: porting crypto bindings before the release
+gate is the larger risk (decision D3 of plans/phase-2-completion.md, recorded
+as ADR-0019). Removal path: port sealed-box encryption to the maintained
+crypto_box crate in Phase 2.1 (tracked by the linked issue), then delete this
+record.
+"""

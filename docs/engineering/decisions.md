@@ -352,3 +352,24 @@ fixes the contract; FR-PRV-9 records it.
 capabilities up front (the trait method has no default to forget); the
 suite runs for write-only providers over the subset they declare; no
 command's behaviour changes.
+
+## ADR-0019 — `sodiumoxide` stays for v0.2.0; port sealed-box encryption to `crypto_box` in Phase 2.1
+
+**Status**: accepted · **Date**: 2026-11-16 · relates: ADR-0016, #74
+
+**Context.** RUSTSEC-2021-0137 (informational: `sodiumoxide` is unmaintained)
+affects the sealed-box encryption the `github_actions` provider uses. The
+advisory has no patched version; the underlying bundled libsodium C library is
+maintained. ADR-0016 requires the advisory to be acknowledged with an owner
+and expiry.
+
+**Decision.** Keep `sodiumoxide` 0.2.0 for the v0.2.0 release (decision D3 of
+[plans/phase-2-completion.md](../../plans/phase-2-completion.md), accepted at
+planning). Port the sealed-box encryption to the maintained `crypto_box` crate
+in Phase 2.1, tracked by issue #74 and the exception's `tracking` field.
+
+**Consequences.** cargo-audit keeps reporting the advisory (acknowledge, not
+ignore) — visible until the port lands. The sealed-box decrypt mock test pins
+current behavior and must stay green through the port; MSRV 1.89.0 must hold.
+The exception (`security/audit-exceptions.toml`) expires within 180 days and
+must be renewed deliberately or removed by the port (ADR-0016).
