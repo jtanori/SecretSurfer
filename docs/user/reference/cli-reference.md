@@ -71,7 +71,7 @@ Exit 0 = no errors (warnings OK), 1 = errors (or warnings with `--strict`).
 ### `push`
 
 ```bash
-secretweaver push --stage <STAGE> [--from <FILE>] [--dry-run]
+secretweaver push --stage <STAGE> [--from <FILE>] [--dry-run] [--allow-undeclared]
 ```
 
 Pushes every secret from a dotenv file into **all** of the stage's
@@ -89,6 +89,19 @@ provider was attempted. A provider that cannot even be constructed
 (missing credentials, unusable configuration) is skipped with a `⚠`
 warning and then also fails the command — it did not receive the secrets,
 so success would be misleading.
+
+**Undeclared source keys are refused by default, across providers.** If
+the source file carries keys that are not declared in `secretweaver.yaml`,
+the push fails before any write:
+
+```
+secret(s) not declared in the schema: A, B; declare them in secretweaver.yaml or pass --allow-undeclared
+```
+
+`--allow-undeclared` deliberately opts out of schema enforcement and
+pushes the extra keys too. **Compatibility note:** sources carrying extra
+keys used to push silently; they now fail until the keys are declared in
+the schema or `--allow-undeclared` is passed.
 
 For `github_actions` stages, authenticate with a PAT exposed via the
 `GITHUB_TOKEN` variable (or the provider's `token_env_var`) — the automatic

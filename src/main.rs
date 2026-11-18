@@ -86,6 +86,9 @@ enum Commands {
         /// Show what would be pushed without changing anything.
         #[arg(long)]
         dry_run: bool,
+        /// Push source keys that are not declared in the schema (default: refused)
+        #[arg(long)]
+        allow_undeclared: bool,
     },
     /// Pull secrets from the stage provider into a .env file.
     Pull {
@@ -163,7 +166,8 @@ async fn run(cli: Cli) -> Result<i32> {
             stage,
             from,
             dry_run,
-        } => cmd_push(&cli.config, &stage, from, dry_run).await,
+            allow_undeclared,
+        } => cmd_push(&cli.config, &stage, from, dry_run, allow_undeclared).await,
         Commands::Pull { stage, output } => cmd_pull(&cli.config, &stage, output).await,
         Commands::List { stage, show_values } => cmd_list(&cli.config, &stage, show_values).await,
         Commands::Generate { key, stdout } => cmd_generate(&cli.config, &key, stdout),
@@ -548,7 +552,13 @@ fn format_issue(issue: &ValidationIssue) -> String {
 
 // ─── push ────────────────────────────────────────────────────
 
-async fn cmd_push(config: &str, stage: &str, from: Option<String>, dry_run: bool) -> Result<i32> {
+async fn cmd_push(
+    config: &str,
+    stage: &str,
+    from: Option<String>,
+    dry_run: bool,
+    allow_undeclared: bool,
+) -> Result<i32> {
     let schema = load_schema(config)?;
     let schema_dir = schema_dir(config);
     // Dry-run never touches providers (FR-PRV-7): the plan is built from
@@ -600,6 +610,25 @@ async fn cmd_push(config: &str, stage: &str, from: Option<String>, dry_run: bool
         .get_all()
         .await
         .map_err(|e| anyhow::anyhow!("{}", e))?;
+
+    // SW-05 part 2 (#106): refuse-by-default across providers — source
+    // keys absent from the schema fail the push unless --allow-undeclared
+    // deliberately opts out of schema enforcement.
+    if !allow_undeclared {
+        let mut undeclared: Vec<String> = secrets
+            .iter()
+            .filter(|s| !schema.secrets.contains_key(&s.key))
+            .map(|s| s.key.clone())
+            .collect();
+        undeclared.sort();
+        undeclared.dedup();
+        if !undeclared.is_empty() {
+            return Err(anyhow::anyhow!(
+                "secret(s) not declared in the schema: {}; declare them in secretweaver.yaml or pass --allow-undeclared",
+                undeclared.join(", ")
+            ));
+        }
+    }
 
     // Never write a value that is not a real secret (the single predicate
     // behind reviews 5933483080/6940896610/6941819310/6945186505/6945786332):

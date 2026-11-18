@@ -27,11 +27,18 @@ pub trait SecretProvider: Send + Sync {
 | `aws_secrets_manager` | 🧩 typed + factory stub | Phase 2.1 |
 | `hashicorp_vault` | 🧩 typed + factory stub    | token/approle/kubernetes auth; Phase 2.1 |
 | `vercel`          | ✅ implemented             | project env variables, `encrypted` writes, production/preview/development targets (#13); Phase 2 |
-| `shell`           | ✅ implemented             | generic escape hatch via `{{key}}`/`{{value}}` command templates (#14); Phase 2 |
+| `shell`           | ✅ implemented             | generic escape hatch via `{{key}}` command templates with the value on stdin (#14); Phase 2 |
 
 Non-implemented providers parse successfully in `secretweaver.yaml` (so
 `check` can validate forward-looking schemas) but the provider factory in
 `src/providers/mod.rs` returns `ProviderError::Unsupported` for them.
+
+**Undeclared source keys are refused by default, across providers:** a
+`push` whose source file carries keys absent from the schema fails before
+any write, naming the keys; `--allow-undeclared` deliberately opts out of
+schema enforcement (see the
+[CLI reference](cli-reference.md#push)). Sources carrying extra keys now
+fail until the keys are declared or the flag is used.
 
 ## `env_file` details
 

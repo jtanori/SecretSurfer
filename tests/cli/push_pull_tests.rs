@@ -330,3 +330,75 @@ secrets:
     );
     assert!(!child_out.contains("parent-value"), "{child_out}");
 }
+
+// ─── SW-05 part 2: undeclared source keys are refused (#106) ──
+
+const SW05_SCHEMA: &str = r#"
+version: "1"
+project:
+  name: "test"
+stages:
+  local:
+    providers:
+      - type: env_file
+        path: ".env.local"
+secrets:
+  GOOD_KEY:
+    required: [local]
+"#;
+
+fn sw05_setup(env_content: &str) -> TempDir {
+    let dir = TempDir::new().unwrap();
+    fs::write(dir.path().join("secretweaver.yaml"), SW05_SCHEMA).unwrap();
+    fs::write(dir.path().join(".env.local"), env_content).unwrap();
+    dir
+}
+
+#[test]
+fn push_refuses_undeclared_source_keys_by_default() {
+    let dir = sw05_setup("GOOD_KEY=real-secret-value-42\nZEXTRA=another-secret\nAEXTRA=third-secret\n");
+    let out = sw()
+        .arg("push")
+        .arg("--stage")
+        .arg("local")
+        .arg("--dry-run")
+        .arg("-c")
+        .arg(dir.path().join("secretweaver.yaml"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "undeclared keys must fail the push");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains(
+            "secret(s) not declared in the schema: AEXTRA, ZEXTRA; declare them in secretweaver.yaml or pass --allow-undeclared"
+        ),
+        "frozen error text missing: {stderr}"
+    );
+}
+
+#[test]
+fn push_allow_undeclared_opts_in() {
+    let dir = sw05_setup("GOOD_KEY=real-secret-value-42\nZEXTRA=another-secret\n");
+    sw()
+        .arg("push")
+        .arg("--stage")
+        .arg("local")
+        .arg("--dry-run")
+        .arg("--allow-undeclared")
+        .arg("-c")
+        .arg(dir.path().join("secretweaver.yaml"))
+        .assert()
+        .success();
+}
+
+#[test]
+fn push_help_lists_allow_undeclared() {
+    sw()
+        .arg("push")
+        .arg("--help")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "Push source keys that are not declared in the schema (default: refused)",
+        ));
+}
