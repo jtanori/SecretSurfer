@@ -138,7 +138,11 @@ async fn main() {
     let code = match run(cli).await {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("{} {}", "Error:".red().bold(), sanitize_display(&e.to_string()));
+            eprintln!(
+                "{} {}",
+                "Error:".red().bold(),
+                sanitize_display(&e.to_string())
+            );
             1
         }
     };
@@ -352,6 +356,18 @@ fn cmd_check(config: &str, format: &OutputFormat) -> Result<i32> {
                     });
                     println!("{}", serde_json::to_string_pretty(&info)?);
                 }
+                OutputFormat::GithubActions => {
+                    // SW-11 bullet (implemented in PR-A): errors and
+                    // warnings become workflow annotations; a clean
+                    // schema emits nothing and the exit code (0) carries
+                    // the status. Exit-code semantics are unchanged.
+                    if let Err(e) = DependencyGraph::build(&schema) {
+                        println!(
+                            "::warning title=SecretWeaver::check: {}",
+                            escape_workflow_command(&sanitize_display(&e.to_string()))
+                        );
+                    }
+                }
                 _ => {
                     println!("{} Schema is valid", "✓".green().bold());
                     println!("  Project:  {}", schema.project.name);
@@ -370,7 +386,11 @@ fn cmd_check(config: &str, format: &OutputFormat) -> Result<i32> {
                             );
                         }
                         Err(e) => {
-                            println!("  Deps:     {} {}", "⚠".yellow(), sanitize_display(&e.to_string()));
+                            println!(
+                                "  Deps:     {} {}",
+                                "⚠".yellow(),
+                                sanitize_display(&e.to_string())
+                            );
                         }
                     }
                 }
@@ -382,6 +402,12 @@ fn cmd_check(config: &str, format: &OutputFormat) -> Result<i32> {
                 OutputFormat::Json => {
                     let info = serde_json::json!({ "valid": false, "error": e.to_string() });
                     println!("{}", serde_json::to_string_pretty(&info)?);
+                }
+                OutputFormat::GithubActions => {
+                    println!(
+                        "::error title=SecretWeaver::check: {}",
+                        escape_workflow_command(&sanitize_display(&e.to_string()))
+                    );
                 }
                 _ => {
                     println!("{} Schema validation failed", "✗".red().bold());
@@ -485,19 +511,19 @@ async fn cmd_validate(
                 match issue {
                     Some(i) if i.is_error() => {
                         println!(
-                        "  {} {:<25} {}",
-                        "✗".red(),
-                        sanitize_display(name),
-                        sanitize_display(&format_issue(i))
-                    );
+                            "  {} {:<25} {}",
+                            "✗".red(),
+                            sanitize_display(name),
+                            sanitize_display(&format_issue(i))
+                        );
                     }
                     Some(i) => {
                         println!(
-                        "  {} {:<25} {}",
-                        "○".yellow(),
-                        sanitize_display(name),
-                        sanitize_display(&format_issue(i))
-                    );
+                            "  {} {:<25} {}",
+                            "○".yellow(),
+                            sanitize_display(name),
+                            sanitize_display(&format_issue(i))
+                        );
                     }
                     None => {
                         let tag = if is_required {
@@ -508,11 +534,11 @@ async fn cmd_validate(
                             "conditional"
                         };
                         println!(
-                        "  {} {:<25} present ({})",
-                        "✓".green(),
-                        sanitize_display(name),
-                        tag
-                    );
+                            "  {} {:<25} present ({})",
+                            "✓".green(),
+                            sanitize_display(name),
+                            tag
+                        );
                     }
                 }
             }
@@ -589,7 +615,9 @@ fn sanitize_display(s: &str) -> String {
 
 /// Workflow-command **message** encoding: `%` first, then CR and LF.
 fn escape_workflow_command(s: &str) -> String {
-    s.replace('%', "%25").replace('\r', "%0D").replace('\n', "%0A")
+    s.replace('%', "%25")
+        .replace('\r', "%0D")
+        .replace('\n', "%0A")
 }
 
 /// Workflow **annotation-property** encoding (title): `%` first, then CR,
@@ -685,7 +713,11 @@ async fn cmd_push(config: &str, stage: &str, from: Option<String>, dry_run: bool
         .iter()
         .map(|s| {
             let reason = skip_reason(&s.value).unwrap_or("?");
-            format!("{} ({})", sanitize_display(&s.key), sanitize_display(reason))
+            format!(
+                "{} ({})",
+                sanitize_display(&s.key),
+                sanitize_display(reason)
+            )
         })
         .collect();
     if !skipped.is_empty() && !secrets.is_empty() {
@@ -771,7 +803,9 @@ async fn cmd_push(config: &str, stage: &str, from: Option<String>, dry_run: bool
                 let tail = match (multi, plan_target(cfg, &s.key)) {
                     (false, Some(target)) => format!("→ {}", sanitize_display(&target)),
                     (false, None) => String::new(),
-                    (true, Some(target)) => format!("→ {}: {}", cfg.type_name(), sanitize_display(&target)),
+                    (true, Some(target)) => {
+                        format!("→ {}: {}", cfg.type_name(), sanitize_display(&target))
+                    }
                     (true, None) => format!("→ {}", cfg.type_name()),
                 };
                 if tail.is_empty() {
@@ -817,12 +851,12 @@ async fn cmd_push(config: &str, stage: &str, from: Option<String>, dry_run: bool
                         println!("  {} {} [{}]", "✓".green(), sanitize_display(&s.key), tag);
                     } else {
                         println!(
-                        "  {} {} {} [{}]",
-                        "✓".green(),
-                        sanitize_display(&s.key),
-                        tail.dimmed(),
-                        tag
-                    );
+                            "  {} {} {} [{}]",
+                            "✓".green(),
+                            sanitize_display(&s.key),
+                            tail.dimmed(),
+                            tag
+                        );
                     }
                 }
                 Err(e) => {
@@ -1176,7 +1210,10 @@ fn cmd_info(config: &str) -> Result<i32> {
     println!();
     println!("  Project:     {}", sanitize_display(&schema.project.name));
     if !schema.project.description.is_empty() {
-        println!("  Description: {}", sanitize_display(&schema.project.description));
+        println!(
+            "  Description: {}",
+            sanitize_display(&schema.project.description)
+        );
     }
     println!();
 
