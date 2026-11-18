@@ -1,8 +1,9 @@
 # Audit fix plan — 2026-11 security audit (SW-01 … SW-11)
 
-- **Status:** planned; **revision 6** — round-5 review amendments applied
-  (2 release-gate P1 + 2 P2 + the clock note settled neutrally). Revision 5
-  applied the round-4 corrections, revision 4 the five round-3 corrections,
+- **Status:** planned; **revision 7** — round-6 review amendments applied
+  (1 P1 tag-bypass + 1 P2 named test/config + the date-ownership detail).
+  Revision 6 applied the round-5 corrections, revision 5 the round-4
+  corrections, revision 4 the five round-3 corrections,
   revision 3 the seven round-2 corrections, revision 2 the nine round-1
   amendments (comment 6989604867 /
   `reviews/pr-112-plan-review-round1.md`; review files are absent from the
@@ -381,8 +382,11 @@ existing draft and **undrafts it when all artifacts are uploaded** (config
 reference `create-release`; template comment: the draft "will be undrafted
 for you"). PR-D therefore ships **both** the generated `release.yml` and a
 recorded patch:
-- `dist-workspace.toml`: `create-release = false` (already the plan) —
-  the workflow never creates the release.
+- `dist-workspace.toml`: **PR-D adds `create-release = false` to `[dist]`**
+  (round-6: the current file has `cargo-dist-version`/`ci`/`targets` but
+  **no `create-release` key** — the default `true` would have the workflow
+  create the release; this is a config change to make, not an existing
+  setting) — the workflow never creates the release.
 - **`release-workflow-gate.patch`** (new PR-D deliverable), applied on top
   of a fresh `cargo dist generate-ci` output and committed with it.
   Regeneration = `cargo dist generate-ci && git apply
@@ -400,12 +404,29 @@ recorded patch:
   `cargo dist plan` stays green (it validates config/plan, not workflow
   text). PR-D's diff must show release.yml = generate-ci output + this
   patch exactly (regenerated and re-applied in the PR as evidence).
+- **Named automated acceptance test (round-6):**
+  `scripts/tests/release-workflow-gate-test.sh`, run as a PR-D CI step
+  (with `cargo dist plan`) and named in the §9 checklist. It (1) runs
+  `cargo dist generate-ci` into a scratch directory, (2) applies
+  `release-workflow-gate.patch` (failure to apply = test failure), (3)
+  asserts the result is **upload-only**: no `gh release create`, no
+  `gh release edit`, no `--draft=false`, no undraft command; `gh release
+  upload` present; **both** `isDraft` guards present (before and after
+  upload); and (4) asserts the committed `.github/workflows/release.yml`
+  is byte-identical to the patched scratch output. Red-first proof: on
+  the pre-patch tree the test fails (patch absent / guards missing /
+  undraft command present).
 - **Draft timing:** the maintainer pushes the signed annotated tag
-  (§7 step 4) and **immediately** creates the draft
-  (`gh release create v0.2.0 --draft --target v0.2.0 …`, §7 step 5); the
-  tag run needs minutes to reach the upload step and the fail-closed
-  guard covers the residual race. `gh release edit v0.2.0 --draft=false`
-  after verification remains the **sole** publication act.
+  (§7 step 4) and **immediately** creates the draft:
+  `gh release create v0.2.0 --draft --verify-tag --notes-file …` (round-6
+  correction: **`--verify-tag`, no `--target`** — `--target` is a
+  branch/commit selector, not an existence check, and `gh release create`
+  will silently create a replacement tag from the default branch when the
+  named tag is missing; `--verify-tag` makes the command fail instead, so
+  no unsigned tag can ever substitute for the signed one). The tag run
+  needs minutes to reach the upload step and the fail-closed guard covers
+  the residual race. `gh release edit v0.2.0 --draft=false` after
+  verification remains the **sole** publication act.
 
 **Artifact integrity (round-2 amendment).**
 - **Signed manifest — signed before publication (round-3 amendment):** the
@@ -570,14 +591,19 @@ and run `plans/release-73.md` §3 with these additions:
      and report pre-existing `GHA_LIVE_*` leftovers untouched. Both script
      changes land in PR-D (§6).
 4. Release commit + **signed annotated tag** (`git tag -s v0.2.0`; `git tag
-   -v` verified) — **hard prerequisite** (M2). If no signing key is
+   -v` verified) — **hard prerequisite** (M2). The dated changelog entry
+   (GO-2) carries the date from the **maintainer's clock** at the cut
+   (M7 owns this action). If no signing key is
    available the release is **postponed** (NO-GO stands) unless audit GO
    condition 2 is explicitly re-reviewed and amended before release.
    Push the tag (`git push origin v0.2.0`) — this triggers the tag
    workflow.
 5. **Immediately** create the draft:
-   `gh release create v0.2.0 --draft --target v0.2.0 --title … --notes-file
-   RELEASE_NOTES.md`. The tag run (round-5: patched per §6
+   `gh release create v0.2.0 --draft --verify-tag --notes-file
+   RELEASE_NOTES.md` (round-6: `--verify-tag`, **no `--target`** — without
+   it `gh` can create a replacement tag from the default branch, bypassing
+   the signed-tag prerequisite; `--verify-tag` fails instead). The tag run
+   (round-5: patched per §6
    `release-workflow-gate.patch`) **builds and uploads only** — matrix
    artifacts, `BUILD-INPUTS-{target}.txt` files and `SHA256SUMS` into the
    draft, failing closed if the draft is missing — and never publishes or
@@ -623,6 +649,10 @@ and run `plans/release-73.md` §3 with these additions:
   `serde_yaml`/RUSTSEC-2024-0449 remediation tracking issue (SW-11).
 - **M7 (release day).** Explicit go-ahead for each paused live run (§7
   step 3), and the Vercel scratch project/target confirmation first.
+  **Date selection (round-6):** the maintainer's clock supplies the date
+  for the release commit's dated changelog entry (GO-2 evidence) — the
+  owner of this action is M7; the entry is dated at the cut and recorded
+  on #73.
 
 ## 9. Evidence each PR body will carry
 
@@ -631,10 +661,14 @@ and run `plans/release-73.md` §3 with these additions:
 - `cargo test --locked` / `clippy -D warnings` / `fmt --check` results.
 - The issue AC checklist ticked against §3–§6 of this plan.
 - For PR-D: `cargo dist plan` output, the pin-lint fixture results, the
-  risk-acceptance date check, and the live-script safety regression
+  risk-acceptance date check, the live-script safety regression
   (`scripts/tests/live-script-safety-test.sh` — round-4: the checklist names
   the script-cleanup tests explicitly, including the pre-existing-record
-  preservation case).
+  preservation case), and the workflow-gate acceptance
+  (`scripts/tests/release-workflow-gate-test.sh` — round-6: regenerates
+  release.yml, applies `release-workflow-gate.patch`, asserts upload-only
+  + both `isDraft` guards + no create/publish/undraft command + committed
+  file byte-identical to patched output).
 - For the release: the §7 evidence recorded against the exact tag.
 
 No fix PR re-opens a design question decided here; deviations are labeled
@@ -666,4 +700,12 @@ all pin-able inputs (2); `BUILD-INPUTS-{target}.txt` files are per-target,
 listed in `SHA256SUMS` before signing (3); the stale §7 created-vs-updated
 wording is replaced by the §6 per-run/fail-closed rule (4); and the clock
 note now records both the sandbox and review dates without adjudicating
-(5).
+(5). Revision 7 closes the two round-6 items and the date-ownership
+detail: the draft command is `gh release create v0.2.0 --draft
+--verify-tag …` with no `--target`, so no unsigned replacement tag can
+ever bypass the signed-tag prerequisite (1); the workflow patch has a
+named automated acceptance (`scripts/tests/release-workflow-gate-test.sh`,
+upload-only + both `isDraft` guards + byte-identity) and `create-release =
+false` is an explicit PR-D config add, not an existing setting (2); and
+M7 owns the maintainer-clock date selection for the GO-2 dated changelog
+entry (3).
