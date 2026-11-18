@@ -254,11 +254,17 @@ existing type: `sensitive`/`secret` records keep the write-only
 protection their operator chose and are never downgraded to `encrypted`.
 The API never reports `unchanged` (existence decides `created`/`updated`).
 
-**Values are readable only when Vercel returns them decrypted.** `plain`
-values come back on the list; `encrypted` values are read back through
-the decrypting record read. Anything Vercel withholds (`sensitive`,
-`secret`, `system`) is shown masked (`****`), is **not** format-checked
-by `validate`, and is **not** written by `pull` — the same treatment
+**Values are readable only when Vercel returns them decrypted.** The
+list carries each record's *stored form*: the plaintext for a `plain`
+value, but Vercel's undecrypted base64 envelope (`{"v":…,"c":…,"k":[…]}`)
+for an `encrypted` one, and an empty string for a `sensitive` one whose
+real value never comes back (`system` always, `sensitive` even for
+write-access tokens — the decrypting read answers null). A stored form
+is **no value**: mask text is never a value anywhere, and an empty
+read-back or an undecrypted envelope is not a value where a value is
+being protected. Such keys are shown masked (`****`), are **not**
+format-checked
+by `validate`, and are **not** written by `pull` — the same treatment
 write-only providers' keys get. `pull` reports what it skipped, naming
 the provider: `⚠ N secret(s) not pulled — the provider will not return
 their values: KEY (vercel)`, and it **deletes** stale *placeholder* text
