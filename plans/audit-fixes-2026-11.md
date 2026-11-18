@@ -1,9 +1,11 @@
 # Audit fix plan — 2026-11 security audit (SW-01 … SW-11)
 
-- **Status:** planned; **revision 2 (2026-11-18)** — review round 1 amendments
-  applied (PR #112 comment 6989604867 / `reviews/pr-112-plan-review-round1.md`;
-  the review file is not present in the workspace, so each amendment is
-  implemented from the comment's concrete "Planned fix" spec).
+- **Status:** planned; **revision 3 (2026-11-18)** — round-2 review amendments
+  applied (PR #112 verdict, round 2: 3 P1 + 4 P2 corrections). Revision 2
+  applied the nine round-1 amendments (comment 6989604867 /
+  `reviews/pr-112-plan-review-round1.md`; review files are absent from the
+  workspace, so each amendment is implemented from the verdict's concrete
+  "Correction" spec).
 - **Inputs:** `docs/engineering/security-audit-2026-11-v0.2.0.md` (NO-GO,
   target `9f0edbe`), issues #102–#110, comments on #73 (SW-08) and #7 (SW-09).
 - **Purpose:** decision-complete fix specifications. Every choice the audit
@@ -23,8 +25,7 @@
   stands fully.
 - **The audit's NO-GO is preserved until every GO condition (audit §1, items
   1–5) has evidence recorded against it.** This plan produces that evidence;
-  it does not preempt it. Gate mapping below is closed only when its evidence
-  exists on the release candidate.
+  it does not preempt it.
 - The stray `.env` with a live-looking `VERCEL_TOKEN` in the auditor's working
   tree (§2.5) is an operator action: **rotate that token** (maintainer ask M4).
 
@@ -37,24 +38,20 @@
 | 11 SW-03 and SW-05 fixed or accepted | PR-A (SW-03), PR-B (SW-05) |
 | 12 SW-04 and SW-06 fixed or disclosed | PR-B |
 | 13 Version 0.2.0 + dated changelog | PR #101 (version) + release commit (cut) |
-| 14 Signed tag, artifacts, checksums | PR-D (workflow) + §3: **signed annotated tag is a hard prerequisite** (M2), independent clean rebuild with hash comparison, published `SHA256SUMS`, clean-machine verification — checksums alone are not an integrity signature |
+| 14 Signed tag, artifacts, checksums | PR-D (workflow) + §7: signed annotated tag (hard prerequisite, M2), **signed** `SHA256SUMS` manifest (detached signature, same identity), independent clean rebuild with artifact-by-artifact hash comparison against the published assets, clean-machine verification of sums + signature + tag — checksums alone are not an integrity signature |
 | 15 Required status checks enforced | maintainer (SW-09 dated acceptance in PR-D closes the "or") |
 | 16 Actions pinned to SHAs + lint | PR-D |
-| 17 Fuzzing evidence for the RC | §3 step (fuzz corpus replay) |
-| 18 Live provider conformance for the RC | §3 step (`live-push.sh`, `vercel-live-5a-5d.sh`) |
+| 17 Fuzzing evidence for the RC | §7 step (fuzz corpus replay) |
+| 18 Live provider conformance for the RC | §7 steps — **each is a paused step requiring explicit user approval before any live write** |
 | 19 Platform matrix build | PR-D release workflow (`cargo dist plan` + tag dry run) |
-
-GO conditions 3–4 accept dated maintainer acceptances for SW-03…SW-06 and
-SW-09; this plan **fixes** all of them instead, so the only acceptance needed
-is the branch-protection one (formal and dated in PR-D).
 
 ## 2. Batch strategy — four PRs, eleven findings
 
 | PR | Scope | Issues | Why together |
 |---|---|---|---|
-| **PR-A** `fix(output): values never reach output` | SW-01, SW-02, SW-03 + `check --format github-actions` (SW-11 part) | #102, #103, #104, (part of #110) | One code area: `ValidationIssue` display + `format_issue` + `list` + all output sinks. One review of one layer. |
-| **PR-B** `fix(providers): boundary validation and safe writes` | SW-04, SW-05 (+ undeclared-key refusal), SW-06 | #105, #106, #107 | Provider-boundary hardening; three independent commits in one review. |
-| **PR-C** `fix(providers): error text and env_file fidelity` | SW-07, SW-10 | #108, #109 | env_file rewrite semantics + error policy; both P2, no release gate. |
+| **PR-A** `fix(output): values never reach output` | SW-01, SW-02, SW-03 + `check --format github-actions` (SW-11 part) | #102, #103, #104, (part of #110) | One code area: `ValidationIssue` display + `format_issue` + `list` + all output sinks. |
+| **PR-B** `fix(providers): boundary validation and safe writes` | SW-04, SW-05 (+ undeclared-key refusal), SW-06 | #105, #106, #107 | Provider-boundary hardening; three independent commits. |
+| **PR-C** `fix(providers): error text and env_file fidelity` | SW-07, SW-10 | #108, #109 | env_file rewrite semantics + error policy. |
 | **PR-D** `chore(security): supply chain, release workflow, docs` | SW-08 (workflow part), SW-09, SW-11 (docs part) | #73, #7, #110 | Config/docs/supply-chain; no runtime code. |
 
 Then: refresh **PR #101** (release notes fold in the audit fixes and the gate
@@ -79,9 +76,8 @@ for anyone holding the log.
 - `InvalidFormat` → `invalid format: expected {expected} (value redacted: len={got_len})`
 - `InvalidEnum` → `invalid enum: value not in [{allowed}] (value redacted: len={got_len})`
 
-No other variant interpolates a value (verified). All three output formats
-flow through `format_issue` — human, JSON `issues[].detail` and
-`github-actions` are fixed by this one change.
+All three output formats flow through `format_issue` — human, JSON
+`issues[].detail` and `github-actions` are fixed by this one change.
 
 **Tests (red-first).**
 - `validate_never_echoes_a_rejected_value_in_human_output`
@@ -97,14 +93,12 @@ flow through `format_issue` — human, JSON `issues[].detail` and
 **Decision (frozen):** the default branch mirrors the value branch exactly
 (`src/main.rs:945-946`): a `sensitive: true` default displays `****` without
 `--show-values`, and `({default})` with it. Non-sensitive defaults keep
-showing `({default})` (non-sensitive values are displayed by design). The
-stricter alternative (`(default set)` for everything) is rejected: it would
-hide non-sensitive defaults `list` deliberately shows.
+showing `({default})` (non-sensitive values are displayed by design).
 
 **Spec.** In `cmd_list`, the `effective_default` branch: `def.sensitive &&
-!show_values` → `****`; otherwise `({default})` (unchanged). Docs (PR-D):
-`default:` is masked like a value for `sensitive: true`; `default:`/`example:`
-are placeholders, never real secrets. Rejecting format-failing defaults is a
+!show_values` → `****`; otherwise `({default})`. Docs (PR-D): `default:` is
+masked like a value for `sensitive: true`; `default:`/`example:` are
+placeholders, never real secrets. Rejecting format-failing defaults is a
 non-goal.
 
 **Tests (red-first).**
@@ -114,45 +108,52 @@ non-goal.
 
 ### SW-03 — unescaped output reaches workflow commands and the terminal (#104)
 
-**Decision (frozen):** two helpers in `src/main.rs` (private, next to
-`format_issue`):
+**Decision (frozen, revised by round-2 amendment):** the GitHub emitter's
+encoding is layered, and sanitization happens **before** encoding (an
+`escape_workflow_command` that only encodes `%`/CR/LF leaves ESC and other
+controls untouched):
 
-- `escape_workflow_command(s) -> String` — GitHub's encoding, `%` first:
-  `%` → `%25`, `\r` → `%0D`, `\n` → `%0A`. Applied to **both** the `title=`
-  property and the message of every `::error`/`::warning` line.
 - `sanitize_display(s) -> String` — every C0 control (U+0000–U+001F, incl.
-  ESC), DEL and C1 (U+0080–U+009F) replaced by `?`.
+  ESC), DEL and C1 (U+0080–U+009F) replaced by `?`. Runs first, on every
+  user-controlled string.
+- `escape_workflow_command(s) -> String` — **message** encoding, `%` first:
+  `%` → `%25`, `\r` → `%0D`, `\n` → `%0A`.
+- `escape_workflow_property(s) -> String` — **annotation-property** encoding
+  (title), `%` first: `%` → `%25`, `\r` → `%0D`, `\n` → `%0A`, `:` → `%3A`,
+  `,` → `%2C`. (Property values are parsed on `:` and `,`; without these a
+  hostile key can forge or split properties.)
 
-**Spec — one safe-display boundary (round-1 amendment).** `sanitize_display`
-is applied at **every** sink that renders user-controlled strings, not only
-`validate`/`list`: `cmd_validate` human arm and issue text, `cmd_list` name
-and value columns, `cmd_push` per-key result lines, `info`/`diff` name
-columns, `check` diagnostics, the top-level error handler
-(`main`'s `Err` display path), and — via `escape_workflow_command` — the
-`github-actions` emitter. Raw values remain internal where the code needs
-them; what is rendered is sanitized. The line shape
+**Spec — one safe-display boundary.** Applied at **every** sink that renders
+user-controlled strings: `cmd_validate` human arm and issue text, `cmd_list`
+name and value columns, `cmd_push` per-key result lines, `info`/`diff` name
+columns, `check` diagnostics, the top-level error handler, and the
+`github-actions` emitter — where the pipeline for a title is
+`escape_workflow_property(sanitize_display(s))` and for a message
+`escape_workflow_command(sanitize_display(s))`. The line shape
 `::{level} title=SecretWeaver::{name}: {detail}` is unchanged (tests pin it).
-JSON is machine output (serde escapes controls) — values there are redacted
-by SW-01/02 anyway.
+JSON is machine output (serde escapes controls); values there are redacted
+by SW-01/02.
 
-**Tests (red-first).** Integration cases use **hostile keys**, not hostile
-values: after SW-01 a hostile value can no longer reach output, so a
-value-based test would prove nothing (round-1 amendment — the key strings are
-attacker-influenceable and the schema parser does not validate them).
+**Tests (red-first).** Integration cases use **hostile keys** (values are
+redacted post-SW-01; a value-based test would be vacuous). Round-2 cases
+cover ESC, comma, colon, percent, CR and LF — asserting no control bytes and
+no forged annotation or property.
 - `escape_workflow_command_encodes_percent_cr_lf` (unit)
+- `escape_workflow_property_encodes_colon_and_comma` (unit)
 - `sanitize_display_strips_c0_c1_and_esc` (unit)
 - `gha_annotation_from_a_hostile_key_is_exactly_one_line` (key with embedded
-  `\n::warning::FORGED` in the schema; exactly one annotation, no forged `::`)
+  `\n::warning::FORGED`; exactly one annotation, no forged `::`)
+- `gha_annotation_properties_survive_a_hostile_key` (key with ESC, `:`, `,`,
+  `%`, CR, LF: one line, no control bytes, title parses as one property)
 - `human_output_contains_no_escape_bytes_for_a_hostile_key`
-- `push_sanitizes_a_control_character_key_in_output` (control-char key through
-  `push`; rendered result lines carry no ESC bytes)
+- `push_sanitizes_a_control_character_key_in_output`
 - `top_level_error_display_sanitizes_hostile_text`
 
 ### `check --format github-actions` (SW-11 bullet, implemented here)
 
 **Decision (frozen):** implement, reusing the emitter: check errors emit
-`::error title=SecretWeaver::check: {sanitized detail}`, warnings `::warning…`;
-exit-code semantics unchanged.
+`::error title=SecretWeaver::check: {sanitized detail}`, warnings
+`::warning…`; exit-code semantics unchanged.
 
 **Tests.** `check_github_actions_format_emits_annotations`.
 
@@ -160,40 +161,39 @@ exit-code semantics unchanged.
 
 ### SW-04 — `shell` provider argv exposure (#105)
 
-**Decision (frozen, revised by round-1 amendment):** inline `{{value}}`
-substitution is **removed**. No expansion of the secret into the command
-string can keep it out of a forked external command's argv — a template like
-`external-store put {{key}} {{value}}` puts the value in `external-store`'s
-argv no matter how the placeholder is rendered. The release-fix path is a
-genuinely stdin-based consumer contract:
+**Decision (frozen):** inline `{{value}}` substitution is **removed**. No
+expansion of the secret into the command string can keep it out of a forked
+external command's argv. The release-fix path is a stdin-based consumer
+contract:
 
 - `src/providers/shell.rs` `render_inner`: `{{value}}` in any template is a
   **configuration error**, verbatim:
   `{{value}} is no longer substituted inline: the secret is delivered on standard input — read it in the command (for example with cat, or a program that accepts stdin); see the shell provider reference`
-- `exec` writes the raw value bytes to the child's stdin whenever a value is
-  supplied (`push_command`, `check_command`). `{{key}}` interpolation is
-  unchanged (not a secret). `pull_command`/`list_command`/`exists_command`
-  unchanged.
-- The provider's guarantee, stated exactly this way in the docs: **the secret
-  is never placed in any process's argv or environment by SecretWeaver.** A
-  user template that explicitly reads stdin and passes it onward as an
-  argument (`"$(cat)"`) re-exposes it in that command's argv — the user's own
-  deliberate choice, disclosed in the provider reference with the argv warning.
-- Docs (providers.md, PR-D): stdin contract, the migration from `{{value}}`
-  (read stdin; e.g. `external-store put {{key}} --value-stdin` or
-  `… < /dev/stdin`), and the argv exposure of the explicit `"$(cat)"` pattern.
+- **Stdin lifecycle (round-2 amendment):** `exec` writes the raw value bytes
+  to the child's stdin and then **closes stdin** so the consumer sees EOF;
+  stdout and stderr are drained **concurrently** while the child runs (no
+  pipe-buffer deadlock under the 30 s timeout); on timeout the process group
+  is killed as today and the pipes dropped. `{{key}}` interpolation is
+  unchanged; `pull_command`/`list_command`/`exists_command` unchanged.
+- Guarantee, stated exactly this way in the docs: **the secret is never
+  placed in any process's argv or environment by SecretWeaver.** A user
+  template that explicitly reads stdin and passes it onward as an argument
+  (`"$(cat)"`) re-exposes it in that command's argv — the user's deliberate
+  choice, disclosed in the provider reference with the argv warning.
 
 **Tests (red-first).**
-- `template_with_inline_value_is_a_configuration_error` (the negative case:
-  fails if `{{value}}` is ever interpolated again)
-- `external_probe_sees_no_sentinel_in_argv_or_environ` (unix; the push_command
-  is a real nested external probe that records its **full argv**
-  (`ps -p $$ -o args=`, fallback `/proc/$$/cmdline`) and its **full
-  environment** (`env`) to files and consumes the secret from stdin to a third
-  file; assert the sentinel is in neither argv nor environ and the value file
-  holds the exact bytes)
-- `value_survives_the_stdin_transport_byte_for_byte` (spaces, quotes, trailing
-  newline)
+- `template_with_inline_value_is_a_configuration_error` (negative case)
+- `probe_executable_sees_no_sentinel_in_argv_or_environ` (round-2 amendment:
+  the push_command runs a **small external probe executable** — a ~20-line C
+  program compiled by the test with `cc` (the repo's build already requires a
+  C toolchain), `#[cfg(unix)]`, skipped when `cc` is absent — whose `main`
+  records its **own argv** (from `argc`/`argv`) and **its own environment**
+  (`environ`) to files and reads stdin to EOF into a third file. Assert the
+  sentinel is in neither argv nor env and the stdin file holds the exact
+  value bytes. A `ps -p $$`-style shell probe is explicitly not used: it can
+  inspect the template shell instead of the consumer process.)
+- `value_survives_the_stdin_transport_byte_for_byte` (spaces, quotes, and a
+  trailing newline — EOF arrives from the closed pipe)
 - the existing injection test (`marker not created`) **stays green unchanged**.
 
 ### SW-05 — `github_actions` runtime key names (#106)
@@ -206,19 +206,19 @@ HTTP request. Frozen error (`ProviderError::Validation`):
 
 `secret key '{key}' is not a valid GitHub Actions secret name: {reason}`
 
-(rendered through `sanitize_display` — round-1 amendment's hostile-key
-requirement). The second half — **undeclared keys** — is the agreed
-refuse-by-default, its own commit: `cmd_push` (all providers) refuses source
-keys absent from the schema unless `--allow-undeclared`. Frozen error:
+(rendered through `sanitize_display`). The second half — **undeclared
+keys** — is the agreed refuse-by-default, its own commit: `cmd_push` (all
+providers) refuses source keys absent from the schema unless
+`--allow-undeclared`. Frozen error:
 
 `secret(s) not declared in the schema: {keys}; declare them in secretweaver.yaml or pass --allow-undeclared`
 
-**Docs (round-1 amendment).** Clap help for the new flag, verbatim:
-`--allow-undeclared` → `Push source keys that are not declared in the schema (default: refused)`.
+**Docs.** Clap help for the new flag, verbatim: `--allow-undeclared` →
+`Push source keys that are not declared in the schema (default: refused)`.
 `cli-reference.md` + `providers.md` document that undeclared source keys are
-refused by default **across providers** and that the flag deliberately opts
-out of schema enforcement, with the compatibility note: existing sources
-carrying extra keys now fail until the keys are declared or the flag is used.
+refused by default **across providers**, that the flag deliberately opts out
+of schema enforcement, and the compatibility note: sources carrying extra
+keys now fail until the keys are declared or the flag is used.
 
 **Tests (red-first).**
 - `gha_rejects_path_traversal_key_before_any_request`
@@ -228,42 +228,55 @@ carrying extra keys now fail until the keys are declared or the flag is used.
 - `gha_valid_names_still_round_trip` (existing tests stay green)
 - `push_refuses_undeclared_source_keys_by_default`
 - `push_allow_undeclared_opts_in`
-- `push_help_lists_allow_undeclared` (discoverability, round-1 amendment)
+- `push_help_lists_allow_undeclared`
 
 ### SW-06 — `env_file` write safety (#107)
 
-**Decision (frozen, revised by round-1 amendment):** the no-follow policy
-covers **every path component**, not just the leaf. One writer,
-`write_atomic(path, content)` (new, `src/providers/env_file.rs`), used by
-`write_entries`, `cmd_pull`'s output write and `cmd_init`:
+**Decision (frozen, revised by round-2 amendment):** the no-follow policy is
+a **directory-fd walk from a trusted root** — not a check-then-write
+component walk. A check walk detects symlinks only when it happens to look;
+`O_NOFOLLOW` on one open protects only that open's final component. The
+spec:
 
-1. **Component walk:** `symlink_metadata` on every component of the target
-   path (each ancestor directory and the leaf). If **any** component is a
-   symlink — including a parent directory — refuse:
+1. **Fd walk (`open_dir_chain(path) -> (parent_fd, leaf_name)`, Unix, via
+   `libc` as a unix-only dependency):** iterate `std::path::Component`s.
+   Absolute paths start from a fd on `/`; relative paths from a fd on `.`
+   (pinning the cwd). `CurDir` is skipped; each `Normal(name)` opens
+   **relative to the preceding fd** with `openat(fd, name,
+   O_RDONLY|O_DIRECTORY|O_NOFOLLOW)` — an ancestor that is a symlink fails
+   here, and a component swapped after its open cannot redirect later steps
+   (the fd pins the directory); `ParentDir` opens `".."` via `openat`
+   (kernel-resolved, never symlink-following). The final `Normal` component
+   is the leaf name — a path ending in `RootDir`/`ParentDir`/`.` is refused
+   (`refusing to write {path}: no file name`).
+2. **Leaf operations relative to the verified parent fd:** `fstatat` leaf
+   with `AT_SYMLINK_NOFOLLOW` (a symlink leaf is refused, as below); temp
+   `.{filename}.swtmp-{pid}-{random}` created with `openat(O_CREAT|O_EXCL|
+   O_NOFOLLOW|O_WRONLY, 0600)`; write + `fsync`; restore the replaced
+   target's permission bits; `renameat` within the pinned directory (rename
+   replaces a swapped-in symlink rather than following it); `fsync` the
+   parent fd. Any error removes the temp; the target is untouched.
+3. **Symlink leaf refusal (all platforms):**
    `refusing to write {path}: path component {component} is a symbolic link -> {target}; pass the real path`
-2. **Handle-relative write (Unix):** add `libc` as a unix-only dependency; the
-   parent directory is opened `O_DIRECTORY|O_NOFOLLOW`, the temp file created
-   in it with `O_CREAT|O_EXCL|O_NOFOLLOW` mode `0600`, named
-   `.{filename}.swtmp-{pid}-{random}`; write + `fsync`; restore the existing
-   target's permission bits when replacing; `renameat` within the opened
-   directory; `fsync` the directory. Any error removes the temp and leaves
-   the target untouched.
-3. **Residual model (documented):** on non-Unix the component walk is
-   check-then-write with a documented TOCTOU race (a local attacker swapping
-   components mid-operation); on Unix the directory-handle-relative
-   operations close the leaf/parent race, with the walk as the refusal
-   message's source. The trust model (local same-user attacker out of scope
-   beyond these controls) is stated in the provider reference.
-
-New files end `0600` on Unix; non-Unix keeps platform defaults (documented).
+4. **Guarantee, stated exactly:** on Unix, writes are **component-swap
+   resistant**: a symlink planted anywhere in the path, before or during the
+   write, cannot redirect the write outside the directories pinned by the fd
+   walk. On non-Unix the walk degrades to check-then-write with a documented
+   TOCTOU residual (local same-user attacker out of scope beyond these
+   controls) — the guarantee is narrowed there and documented in the
+   provider reference.
 
 **Tests (red-first, `#[cfg(unix)]` where noted).**
 - `new_env_files_are_0600` (unix)
 - `overwrite_preserves_the_existing_mode` (unix, 0640 pinned)
 - `pull_refuses_a_symlink_output_and_the_target_is_unchanged` (unix, leaf)
 - `pull_refuses_a_symlinked_parent_directory` (unix; parent dir -> victim
-  temp dir; victim unchanged **and no temp file created inside it**) —
-  the round-1 regression for the arbitrary-file-overwrite vector
+  dir; victim unchanged **and no temp file created inside it**)
+- `write_atomic_is_component_swap_resistant` (unix, round-2 amendment —
+  race-oriented: a background thread swaps a mid-path directory with a
+  symlink to a victim dir and back while the foreground writes repeatedly;
+  the victim never receives content and no write lands outside the pinned
+  tree)
 - `failed_write_leaves_the_previous_file_intact` (read-only directory)
 - `no_temp_files_are_left_behind`
 
@@ -272,8 +285,7 @@ New files end `0600` on Unix; non-Unix keeps platform defaults (documented).
 ### SW-07 — comments, order, duplicates (#108)
 
 **Decision (frozen):**
-- **Duplicates rejected at parse time** ("normalise"/"update all" leave the
-  ambiguity in place). `parse_entries` errors, verbatim:
+- **Duplicates rejected at parse time.** `parse_entries` errors, verbatim:
   `duplicate key '{key}' in {path} (lines {a} and {b}); remove the stale line`
 - **Rewrites become in-place merges.** `write_entries` reads the existing file
   when present and: keeps every user comment, blank line and their order;
@@ -290,24 +302,31 @@ New files end `0600` on Unix; non-Unix keeps platform defaults (documented).
 
 ### SW-10 — provider error bodies (#109)
 
-**Decision (frozen, revised by round-1 amendment):** default errors display
-**no remote free text at all** — not even the structured `message` field. The
-provider trust boundary is "trusted for availability, not secrecy", and a
-`message` field can reflect the submitted secret; truncation and control
-sanitization do not redact it. Frozen shape (with the existing local
-401/403/404 guidance as the hint):
+**Decision (frozen, revised by round-2 amendment):** default errors display
+**no remote free text** — not the raw body, not the structured `message`
+field. What remains remote-derived is the request id, and it is **bounded and
+filtered** (a request id is response-controlled data like any other):
+
+**Frozen shape** (with the existing local 401/403/404 guidance as the hint):
 
 `{provider} {op} failed: HTTP {status} (request id {id}){hint_suffix}`
 
-where `hint_suffix` is one of the existing local hints (e.g. `: check the
-token's scopes (401/403)`) or empty. `--verbose` remains rejected (flag
-sprawl; the request id is the support handle). Applies to
-`github_actions.rs:383-405` and the `vercel.rs` error path alike.
+- `{id}` rule: keep only characters `[A-Za-z0-9:_-]` (anything else → `?`),
+  cap at 64 chars, and **redact** any occurrence of the configured token or
+  the just-submitted value before rendering. If nothing valid remains, the
+  ` (request id …)` clause is omitted entirely.
+- `{hint_suffix}` is one of the existing local hints (e.g. `: check the
+  token's scopes (401/403)`) or empty. No `--verbose` flag (the request id
+  is the support handle).
 
 **Tests (red-first).**
 - `provider_error_never_displays_remote_message_text` (mock 4xx whose
   `message` field contains a sentinel; sentinel absent from stdout **and**
   stderr; status, request id and hint remain)
+- `provider_error_sanitizes_and_bounds_the_request_id` (round-2 amendment:
+  mock whose request-id header contains a secret sentinel, control bytes and
+  300 garbage chars; output shows at most 64 `[A-Za-z0-9:_-]` chars, no
+  sentinel, no control bytes; a fully-invalid id omits the clause)
 - `provider_error_reports_status_request_id_and_hint`
 
 ## 6. PR-D — supply chain and docs (SW-08, SW-09, SW-11)
@@ -317,53 +336,61 @@ sprawl; the request id is the support handle). Applies to
 **Spec.** `dist-workspace.toml` (cargo-dist 0.22.0, `ci = "github"`, five
 targets) has **no generated workflow**. PR-D adds the cargo-dist-generated
 `.github/workflows/release.yml` (tag-triggered matrix build, checksums,
-upload to the GitHub Release) and the `dist plan` PR check — the
-"not exercised by CI" note becomes exercised-by-CI. Generation:
+upload to the GitHub Release) and the `dist plan` PR check. Generation:
 `cargo dist init` (maintainer machine if the sandbox lacks cargo-dist —
 M5); the PR body pastes the `cargo dist plan` output.
 
-**Artifact integrity (round-1 amendment).** The release sequence (§7) now
-requires: a **signed annotated tag as a hard prerequisite** (no unsigned
-fallback — M2), an **independent clean rebuild** of the exact tagged source
-whose artifact hashes are **compared with the published assets**, published
-`SHA256SUMS`, and verification of the sums **and the tag signature** from a
-clean machine — results recorded against the exact tag on #73. Checksums
-alone are explicitly **not** characterized as an integrity signature.
+**Artifact integrity (round-2 amendment).**
+- **Signed manifest:** the release publishes `SHA256SUMS` **plus a detached
+  signature `SHA256SUMS.sig`**, made with the **same signing identity as the
+  annotated tag** (M2: GPG → `gpg --detach-sign --armor`; SSH →
+  `ssh-keygen -Y sign`). The exact verification command for a clean machine
+  (`gpg --verify …` or `ssh-keygen -Y verify -f allowed_signers …`) is
+  recorded verbatim in `RELEASE_NOTES.md` and on #73 and **executed** there.
+  A signed source tag alone does not authenticate the manifest; both are
+  required, and checksums alone are explicitly not an integrity signature.
+- **Reproducible rebuild, pinned inputs:** rebuild from the tagged source at
+  its exact SHA, with `cargo dist` 0.22.0 (pinned in `dist-workspace.toml`)
+  and the Rust toolchain version recorded in the release workflow's build
+  log. **Every artifact listed in `SHA256SUMS`** — all five target archives
+  and any installer files listed — is rebuilt and compared hash-by-hash. The
+  comparison table (artifact · published hash · rebuilt hash · match) is
+  recorded on #73 against the exact tag. Any mismatch is a release incident.
 
 ### SW-09 — action pinning and merge controls (#7)
 
 **Spec.** Every external `uses:` in `.github/workflows/*.yml` is pinned to a
-full 40-hex commit SHA with the version kept as a trailing comment
-(`uses: actions/checkout@<40-hex> # v7.1.0`). Local `uses: ./…` references
-are allowed (they cannot be SHA-pinned) under an explicit rule in the lint.
-New `scripts/check-action-pins.sh` parses each `uses:` reference and
+full 40-hex commit SHA with the version kept as a trailing comment. Local
+`uses: ./…` references are allowed (cannot be SHA-pinned) under an explicit
+rule in the lint. `scripts/check-action-pins.sh` parses each `uses:` and
 validates the ref **after the final `@`**: exactly `[0-9a-f]{40}` for
-external actions/reusable workflows; version tags, branches, short hashes and
-unpinned refs fail. (The round-1 rule `@v?[0-9]` is withdrawn — it falsely
-rejected valid SHAs starting with a digit.) Lint fixtures: a valid SHA
-beginning with a digit and one beginning with a letter **pass**; `@v4`,
-`@main`, a short hash and an unpinned external ref **fail**; `./…` passes.
-Wired as a CI step and runnable locally.
+external actions/reusable workflows; tags, branches, short hashes and
+unpinned refs fail. Fixtures: a valid SHA beginning with a digit and one
+beginning with a letter **pass**; `@v4`, `@main`, a short hash and an
+unpinned external ref **fail**; `./…` passes. Wired as a CI step and
+runnable locally.
 
 The platform-side required checks stay deferred to the 1.0 production
 declaration (ADR-0011, Reading A); PR-D converts that into the formal dated
-risk acceptance GO condition 4 requires. **Dates (round-1 amendment):** the
+risk acceptance GO condition 4 requires. **Dates (round-2 amendment):** the
 acceptance is dated the day the maintainer confirms it (recorded at PR-D
-merge, not earlier than 2026-11-18); the review date must postdate the
-acceptance date — frozen as `2027-06-01` or the 1.0 release decision,
-whichever comes first. Exact text:
+merge). The **review date is selected at merge** to a date at least three
+months in the future and must postdate the acceptance date — the PR-D
+checklist states both rules; if the template's example date has passed at
+merge time, the merge is a **no-go** until a future date is chosen and the
+postdate check re-run. Text template (placeholders filled and checked at
+merge):
 
-> **Risk acceptance (dated at merge; review 2027-06-01).** Server-side
-> branch protection and required status checks are not enforced on `main`.
-> Accepted by @jtanori for the v0.2.x line; the branch-protection payload
-> (`scripts/branch-protection.json`) will be applied before the first
-> production (1.0) release per ADR-0011. Review date: 2027-06-01 or the 1.0
-> release decision, whichever comes first. Compensating controls: local
-> pre-push hook, `main-guard` CI tripwire, SHA-pinned actions, required
-> review on all PRs by policy.
+> **Risk acceptance (accepted {{ACCEPTANCE_DATE}}; review {{REVIEW_DATE}}).**
+> Server-side branch protection and required status checks are not enforced
+> on `main`. Accepted by @jtanori for the v0.2.x line; the branch-protection
+> payload (`scripts/branch-protection.json`) will be applied before the first
+> production (1.0) release per ADR-0011. Review date: {{REVIEW_DATE}} — at
+> least three months after acceptance, or the 1.0 release decision, whichever
+> comes first. Compensating controls: local pre-push hook, `main-guard` CI
+> tripwire, SHA-pinned actions, required review on all PRs by policy.
 
-(Maintainer ask M1 confirms or amends before merge; a check that the review
-date postdates the acceptance date is part of the PR-D checklist.)
+(Maintainer ask M1 confirms or amends before merge.)
 
 ### SW-11 — docs and contract drift (#110), the remaining bullets
 
@@ -373,14 +400,12 @@ date postdates the acceptance date is part of the PR-D checklist.)
   `ci-cd.md`.
 - `SECURITY.md`: "two informational advisories (RUSTSEC-2021-0137,
   RUSTSEC-2024-0449)".
-- **Advisory tracking (round-1 amendment):** the exception registry's
-  `tracking` field must reference a **remediation issue/PR for the
-  `serde_yaml` replacement** — the advisory URL is withdrawn as a fallback
-  (it documents the warning; it does not track removal work). PR-D's author
-  supplies the `gh issue create` command (issue creation is a maintainer-
-  machine action) and the registry records the issue URL; if removal work is
-  not yet approved, the field stays **absent** and the registry says
-  `removal work not yet scheduled` explicitly.
+- **Advisory tracking:** the exception registry's `tracking` field must
+  reference a **remediation issue/PR for the `serde_yaml` replacement** —
+  the advisory URL is not acceptable. PR-D supplies the `gh issue create`
+  command (maintainer-machine action) and the registry records the issue
+  URL; if removal work is not yet approved, the field stays **absent** and
+  the registry says `removal work not yet scheduled` explicitly.
 - `README.md:47`: replace "A `Cargo.lock` is not checked in yet" with
   "A `Cargo.lock` is committed; releases build `--locked`."
 - `frd.md` FR-SEC-1 and `why-schema-is-safe.md`: `default:`/`example:` are
@@ -388,8 +413,8 @@ date postdates the acceptance date is part of the PR-D checklist.)
   hold placeholders, never real secrets.
 
 **Tests.** `check_github_actions_format_emits_annotations` (PR-A);
-`action_pin_lint_passes_on_this_repository` (runs the script);
-`push_help_lists_allow_undeclared` (PR-B); doc edits are reviewed by read.
+`action_pin_lint_passes_on_this_repository`; `push_help_lists_allow_undeclared`
+(PR-B); doc edits are reviewed by read.
 
 ## 7. Release sequence (updates `plans/release-73.md` §3)
 
@@ -401,26 +426,38 @@ and run `plans/release-73.md` §3 with these additions:
 
 1. `bash scripts/check-action-pins.sh` green before the release commit.
 2. Replay the fuzz corpus (`fuzz.yml` blocking replay) at the RC (gate 17).
-3. Re-run `scripts/live-push.sh` and `scripts/vercel-live-5a-5d.sh` at the RC
-   (gate 18) — 5a–5d must read `5a–5d all green`.
+3. **Live provider re-runs (gate 18) — PAUSED STEPS (round-2 amendment).**
+   Each requires the maintainer's **explicit go-ahead before any live
+   write**; nothing is created or deleted before approval:
+   - `scripts/live-push.sh` (GitHub): paused; runs only on explicit approval,
+     against the throwaway repo.
+   - `scripts/vercel-live-5a-5d.sh` (Vercel): paused; the scratch project
+     and targets are identified and confirmed **first** (default: `ssv-live`
+     with production/preview/development); no Vercel record is created,
+     updated or deleted before the maintainer's explicit approval, including
+     the cleanup deletions.
 4. Release commit + **signed annotated tag** (`git tag -s v0.2.0`; `git tag
    -v` verified) — **hard prerequisite** (M2). If no signing key is
    available the release is **postponed** (NO-GO stands) unless audit GO
    condition 2 is explicitly re-reviewed and amended before release.
 5. `gh release create v0.2.0 --notes-file RELEASE_NOTES.md` — the release
-   workflow attaches the platform matrix and `SHA256SUMS` (gate 14/19).
-6. **Independent clean rebuild:** rebuild the exact tagged source in a clean,
-   independent environment; compare the artifact hashes with the published
-   assets; verify `SHA256SUMS` and the tag signature from a clean machine;
-   record all results **against the exact tag** on #73 (gate 14).
+   workflow attaches the platform matrix and `SHA256SUMS`; the maintainer
+   signs `SHA256SUMS` with the tag identity and attaches `SHA256SUMS.sig`.
+6. **Independent clean rebuild** (pinned inputs per §6): rebuild every
+   artifact listed in `SHA256SUMS` from the tagged source in a clean,
+   independent environment; compare hash-by-hash with the published assets;
+   verify `SHA256SUMS`, its signature and the tag signature from a clean
+   machine (exact commands recorded in `RELEASE_NOTES.md`); record the
+   comparison table and verification outputs **against the exact tag** on
+   #73 (gate 14).
 7. Fresh-clone smoke against `examples/` (procedure step 6).
 
 ## 8. Maintainer asks (one list, nothing else will be asked)
 
-- **M1.** Confirm or amend the dated risk-acceptance text (§6). The review
-  date (2027-06-01) postdates any acceptance date from here on.
-- **M2.** Tag signing is a **hard prerequisite** (round-1 amendment): a GPG
-  or SSH signing key must be set up for `git tag -s v0.2.0`. There is no
+- **M1.** Confirm or amend the risk-acceptance text (§6). The review date is
+  chosen at PR-D merge (≥ 3 months out, postdating the acceptance date).
+- **M2.** Tag signing is a **hard prerequisite**: a GPG or SSH signing key
+  must be set up; the same identity signs `SHA256SUMS.sig`. There is no
   unsigned-v0.2.0 fallback; without a key the release is postponed unless
   audit GO condition 2 is explicitly re-reviewed and amended first.
 - **M3.** Merge order sign-off: PR-A first (blocker), then B/C/D in any
@@ -432,6 +469,8 @@ and run `plans/release-73.md` §3 with these additions:
   the 0.22.0 template.
 - **M6.** Run the `gh issue create` command PR-D supplies for the
   `serde_yaml`/RUSTSEC-2024-0449 remediation tracking issue (SW-11).
+- **M7 (release day).** Explicit go-ahead for each paused live run (§7
+  step 3), and the Vercel scratch project/target confirmation first.
 
 ## 9. Evidence each PR body will carry
 
@@ -445,8 +484,9 @@ and run `plans/release-73.md` §3 with these additions:
 
 No fix PR re-opens a design question decided here; deviations are labeled
 "deviation from plans/audit-fixes-2026-11.md §X" in the PR body with the
-reason. Revision 2 closes all nine review-round-1 findings: unsigned-fallback
-removal + rebuild/hash gate (1), symlinked-parent policy (2), stdin-only
-shell contract + real argv probe (3), hostile-key tests + full sink coverage
-(4), no remote free text in errors (5), future review date (6), corrected
-pin lint (7), real tracking issue (8), `--allow-undeclared` documentation (9).
+reason. Revision 3 closes the seven round-2 findings: fd-walk no-follow with
+the component-swap guarantee (and race test) (1), signed `SHA256SUMS` +
+pinned reproducible-rebuild comparison (2), approval-gated live runs (3),
+sanitize-before-encode with property encoding (4), external probe executable
++ stdin lifecycle (5), bounded/filtered request id (6), merge-time review
+date with the postdate no-go rule (7).
