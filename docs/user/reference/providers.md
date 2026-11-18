@@ -152,7 +152,7 @@ SecretWeaver has no native provider for (#14, FR-PRV-1).
 ```yaml
       - type: shell
         name: "internal-store"          # display name (default "shell")
-        push_command: "internal-secrets set {{key}} --value {{value}}"
+        push_command: "internal-secrets set {{key}}"   # value arrives on stdin
         pull_command: "internal-secrets get {{key}}"
         check_command: "internal-secrets ping"   # optional
         list_command: "internal-secrets keys"    # required
@@ -173,16 +173,31 @@ SecretWeaver has no native provider for (#14, FR-PRV-1).
 provider without it would fail those commands outright, so `check` rejects the
 configuration up front instead.
 
-**Placeholders.** `{{key}}` and `{{value}}` are each replaced by one
-complete, single-quoted shell word (embedded quotes escaped), so neither
-can inject shell syntax — write templates with the placeholders **bare**
-and let the tool do the quoting. Only those two names are placeholders:
-any other `{{…}}` belongs to whatever the command pipes into (for example
-`docker ps --format '{{.Names}}'`) and is passed through unchanged:
+**Placeholders and the stdin contract.** `{{key}}` is replaced by one
+complete, single-quoted shell word (embedded quotes escaped), so it cannot
+inject shell syntax — write templates with the placeholder **bare** and
+let the tool do the quoting. Any other `{{…}}` belongs to whatever the
+command pipes into (for example `docker ps --format '{{.Names}}'`) and is
+passed through unchanged.
+
+`{{value}}` is **no longer substituted inline** — it is a configuration
+error. No expansion of the secret into the command string can keep it out
+of a forked external command's argv. Instead the secret is delivered on
+the command's **standard input** (raw bytes, EOF after), so a `push_command`
+must read it there:
 
 ```yaml
-push_command: "internal-secrets set {{key}} --value {{value}}"
+push_command: "internal-secrets set-stdin {{key}}"   # reads the value from stdin
+push_command: "sh -c 'read -r v; internal-secrets set {{key}} --value \"$v\"'"  # works, but see the warning
 ```
+
+**The secret is never placed in any process's argv or environment by
+SecretWeaver.** One deliberate exception is yours to make: a template that
+explicitly reads stdin and passes the value onward as an argument (for
+example `"$(cat)"` or `--value "$v"`) re-exposes it in *that* command's
+argv, where `ps` and process accounting can see it. That is the user's
+deliberate choice, and it is the reason the substitution itself was
+removed rather than merely quoted.
 
 A simple value still works inside template single quotes (e.g.
 `echo '{{key}}={{value}}' >> f`), but a value containing quotes or shell

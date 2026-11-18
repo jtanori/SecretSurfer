@@ -1,5 +1,5 @@
 //! Shell provider (#14, FR-PRV-1/FR-PRV-5): user-defined commands run
-//! through `sh -c` with `{{key}}` and `{{value}}` placeholders.
+//! through `sh -c` with `{{key}}` placeholders and the value on stdin.
 //!
 //! # Substitution safety
 //!
@@ -7,7 +7,7 @@
 //! (embedded quotes escaped as `'\''`), so neither the key nor the value can
 //! inject shell syntax — this replaces the proposal's partial escape (it
 //! escaped the value only, and only for quote-free values). Templates
-//! should use the placeholders bare (e.g. `echo {{key}}={{value}} >> f`),
+//! should use the placeholders bare (e.g. `printf '%s=' {{key}}; cat >> f`),
 //! without adding their own quotes; a simple value still works inside
 //! template single quotes.
 //!
@@ -71,22 +71,32 @@ impl ShellProvider {
         self
     }
 
-    /// Render a template: `{{key}}` and `{{value}}` are each replaced by a
-    /// complete single-quoted shell word, so substitution cannot inject
-    /// shell syntax through either of them, and reports whether every
-    /// occurrence of a placeholder the caller had a value for was replaced. Substitution is a single pass over
-    /// the template: text that came from a substituted key or value is never
-    /// scanned again, so a key containing `{{value}}` cannot be expanded into
-    /// the secret.
-    fn render_inner(template: &str, key: Option<&str>, value: Option<&str>) -> (String, bool) {
+    /// Render a template: `{{key}}` is replaced by a complete single-quoted
+    /// shell word, so substitution cannot inject shell syntax through it,
+    /// and reports whether every `{{key}}` the caller had a key for was
+    /// replaced. Substitution is a single pass over the template: text that
+    /// came from a substituted key is never scanned again, so a key
+    /// containing `{{key}}` is not re-expanded.
+    ///
+    /// `{{value}}` in any template is a configuration error (SW-04, #105):
+    /// no expansion of the secret into the command string can keep it out
+    /// of a forked external command's argv. The value is delivered on the
+    /// child's standard input instead (see `exec`).
+    fn render_inner(template: &str, key: Option<&str>) -> Result<(String, bool), ProviderError> {
+        if template.contains("{{value}}") {
+            return Err(ProviderError::Validation(
+                "{{value}} is no longer substituted inline: the secret is delivered on standard input \u{2014} read it in the command (for example with cat, or a program that accepts stdin); see the shell provider reference"
+                    .to_string(),
+            ));
+        }
         let mut out = String::with_capacity(template.len());
         let mut complete = true;
         let mut rest = template;
         while let Some(start) = rest.find("{{") {
             out.push_str(&rest[..start]);
             let tail = &rest[start..];
-            // Only `{{key}}` and `{{value}}` are SecretWeaver placeholders.
-            // Any other `{{...}}` belongs to another template engine (docker
+            // Only `{{key}}` is a SecretWeaver placeholder. Any other
+            // `{{...}}` belongs to another template engine (docker
             // `--format '{{.Names}}'`, Helm, kubectl) and is copied through
             // untouched, so such commands keep working without escaping.
             let (replacement, consumed) = if tail.starts_with("{{key}}") {
@@ -95,14 +105,6 @@ impl ShellProvider {
                     None => {
                         complete = false;
                         (None, 7)
-                    }
-                }
-            } else if tail.starts_with("{{value}}") {
-                match value {
-                    Some(v) => (Some(sh_quote(v)), 9),
-                    None => {
-                        complete = false;
-                        (None, 9)
                     }
                 }
             } else {
@@ -115,30 +117,25 @@ impl ShellProvider {
             rest = &tail[if consumed == 0 { 2 } else { consumed }.min(tail.len())..];
         }
         out.push_str(rest);
-        (out, complete)
+        Ok((out, complete))
     }
 
     /// Render a command that must be fully substituted for the operation it
-    /// belongs to. A `{{value}}` in `pull_command`/`list_command` (no value
-    /// is available there) would otherwise reach the shell literally and
-    /// act as a path/argument, which fails in a confusing way much later.
+    /// belongs to. A `{{key}}` in a command that has no key would otherwise
+    /// reach the shell literally and act as a path/argument, which fails in
+    /// a confusing way much later. (`{{value}}` is rejected by
+    /// `render_inner` before this check.)
     fn render_complete(
         op: &str,
         template: &str,
         key: Option<&str>,
-        value: Option<&str>,
     ) -> Result<String, ProviderError> {
-        let (rendered, complete) = Self::render_inner(template, key, value);
+        let (rendered, complete) = Self::render_inner(template, key)?;
         if complete {
             return Ok(rendered);
         }
-        let unsubstituted = if value.is_none() && template.contains("{{value}}") {
-            "{{value}} (no value is available for this command)"
-        } else {
-            "a placeholder this command did not fill"
-        };
         Err(ProviderError::Validation(format!(
-            "{op} command left {unsubstituted} in its template: {template}"
+            "{op} command left a placeholder this command did not fill in its template: {template}"
         )))
     }
 
@@ -175,16 +172,37 @@ impl ShellProvider {
         cmd.kill_on_drop(true);
         cmd.stdout(std::process::Stdio::piped());
         cmd.stderr(std::process::Stdio::piped());
+        // SW-04 (#105): the secret is delivered on the child's standard
+        // input and never in the command string/argv. Piped when a value
+        // exists (written and closed below so the consumer sees EOF),
+        // null otherwise.
+        if secret.is_some() {
+            cmd.stdin(std::process::Stdio::piped());
+        } else {
+            cmd.stdin(std::process::Stdio::null());
+        }
 
         let mut child = cmd.spawn().map_err(|e| ExecFailure::Spawn(e.to_string()))?;
         let pid = child.id();
 
-        // Read both pipes concurrently with the wait: a command that writes
-        // more than a pipe buffer to stderr would otherwise deadlock.
+        // Write stdin and read both pipes concurrently with the wait: a
+        // command that writes more than a pipe buffer to stderr would
+        // otherwise deadlock, and a consumer that writes before reading
+        // stdin would deadlock against a synchronous stdin write.
+        let mut stdin = child.stdin.take();
         let mut stdout = child.stdout.take().expect("stdout piped");
         let mut stderr = child.stderr.take().expect("stderr piped");
         let collected = async {
-            let (out, err, status) = tokio::join!(
+            let ((), out, err, status) = tokio::join!(
+                async {
+                    if let Some(mut si) = stdin.take() {
+                        if let Some(v) = secret {
+                            use tokio::io::AsyncWriteExt;
+                            let _ = si.write_all(v.as_bytes()).await;
+                        }
+                        drop(si); // close: the consumer sees EOF
+                    }
+                },
                 async {
                     let mut buf = Vec::new();
                     use tokio::io::AsyncReadExt;
@@ -335,7 +353,7 @@ impl SecretProvider for ShellProvider {
         let Some(cmd) = &self.check_command else {
             return Ok(());
         };
-        let rendered = Self::render_complete("check", cmd, Some("__health__"), None)?;
+        let rendered = Self::render_complete("check", cmd, Some("__health__"))?;
         self.exec(&rendered, None)
             .await
             .map(|_| ())
@@ -343,7 +361,7 @@ impl SecretProvider for ShellProvider {
     }
 
     async fn get(&self, key: &str) -> Result<Option<SecretValue>, ProviderError> {
-        let rendered = Self::render_complete("pull", &self.pull_command, Some(key), None)?;
+        let rendered = Self::render_complete("pull", &self.pull_command, Some(key))?;
         match self.exec(&rendered, None).await {
             Ok(v) if !v.is_empty() => Ok(Some(SecretValue {
                 key: key.to_string(),
@@ -379,7 +397,7 @@ impl SecretProvider for ShellProvider {
         // WriteResult is decided by prior existence (the conformance
         // contract: first set Created, second Updated).
         let existed = self.exists(key).await?;
-        let rendered = Self::render_complete("push", &self.push_command, Some(key), Some(value))?;
+        let rendered = Self::render_complete("push", &self.push_command, Some(key))?;
         self.exec(&rendered, Some(value))
             .await
             .map_err(|e| Self::failure_to_error("push", e, self.timeout))?;
@@ -398,7 +416,7 @@ impl SecretProvider for ShellProvider {
 
     async fn exists(&self, key: &str) -> Result<bool, ProviderError> {
         if let Some(cmd) = &self.exists_command {
-            let rendered = Self::render_complete("exists", cmd, Some(key), None)?;
+            let rendered = Self::render_complete("exists", cmd, Some(key))?;
             match self.exec(&rendered, None).await {
                 // Case- and whitespace-insensitive: `echo TRUE`, `echo " yes "`
                 // and a trailing `\r` all mean present. Anything else is absent.
@@ -418,7 +436,7 @@ impl SecretProvider for ShellProvider {
     }
 
     async fn list_keys(&self) -> Result<Vec<String>, ProviderError> {
-        let rendered = Self::render_complete("list", &self.list_command, None, None)?;
+        let rendered = Self::render_complete("list", &self.list_command, None)?;
         let out = self
             .exec(&rendered, None)
             .await
@@ -444,7 +462,7 @@ mod tests {
         ShellProvider::new(
             "file-store".into(),
             format!(
-                "grep -v ^{{{{key}}}}= {f} > {f}.tmp; echo {{{{key}}}}={{{{value}}}} >> {f}.tmp; mv {f}.tmp {f}"
+                "grep -v ^{{{{key}}}}= {f} > {f}.tmp; {{ printf '%s=' {{{{key}}}}; cat; printf '\\n'; }} >> {f}.tmp; mv {f}.tmp {f}"
             ),
             format!("grep ^{{{{key}}}}= {f} | head -1 | cut -d= -f2-"),
             Some("true".into()),
@@ -491,7 +509,7 @@ mod tests {
         // complete quoted shell word.
         let p = ShellProvider::new(
             "inj".into(),
-            format!("echo {{{{key}}}}={{{{value}}}} >> {sf}"),
+            format!("{{ printf '%s=' {{{{key}}}}; cat; printf '\\n'; }} >> {sf}"),
             format!("grep ^{{{{key}}}}= {sf} | head -1 | cut -d= -f2-"),
             None,
             "echo K".to_string(),
@@ -583,7 +601,7 @@ mod tests {
         let p = ShellProvider::new(
             "leaky".into(),
             // The command itself echoes the value to stderr before failing.
-            "echo '{{value}}' >&2; exit 7".into(),
+            "cat >&2; exit 7".into(),
             "exit 1".into(),
             None,
             "echo K".to_string(),
@@ -607,7 +625,7 @@ mod tests {
         for (out, expected) in [("true", true), ("1", true), ("yes", true), ("no", false)] {
             let p = ShellProvider::new(
                 "ex".into(),
-                format!("echo {{{{key}}}}={{{{value}}}} >> {sf}"),
+                format!("{{ printf '%s=' {{{{key}}}}; cat; printf '\\n'; }} >> {sf}"),
                 format!("grep ^{{{{key}}}}= {sf} | head -1 | cut -d= -f2-"),
                 None,
                 "echo K".to_string(),
@@ -618,7 +636,7 @@ mod tests {
         // Without exists_command, existence falls back to get.
         let p = ShellProvider::new(
             "ex-fallback".into(),
-            format!("echo {{{{key}}}}={{{{value}}}} >> {sf}"),
+            format!("{{ printf '%s=' {{{{key}}}}; cat; printf '\\n'; }} >> {sf}"),
             format!("grep ^{{{{key}}}}= {sf} | head -1 | cut -d= -f2-"),
             None,
             "echo K".to_string(),
@@ -637,7 +655,7 @@ mod tests {
         let f = dir.path().join("store.txt").to_str().unwrap().to_string();
         let p = ShellProvider::new(
             "nested".into(),
-            format!("printf '%s\\n' {{{{key}}}} > {f}.key; printf '%s\\n' {{{{value}}}} > {f}.val"),
+            format!("printf '%s\\n' {{{{key}}}} > {f}.key; cat > {f}.val"),
             "echo x".into(),
             None,
             "true".into(),
@@ -843,5 +861,115 @@ mod tests {
         let p = file_store(&dir.path().join("store.txt"));
         let failures = run_suite(&p).await;
         assert!(failures.is_empty(), "{failures:#?}");
+    }
+}
+
+#[cfg(test)]
+mod sw04_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn template_with_inline_value_is_a_configuration_error() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let f = dir.path().join("store.txt");
+        let p = ShellProvider::new(
+            "bad".into(),
+            format!("echo K={{{{value}}}} > {}", f.to_str().unwrap()),
+            "true".into(),
+            None,
+            "echo K".into(),
+            None,
+        );
+        let err = p.set("K", "SECRET").await.unwrap_err().to_string();
+        assert!(
+            err.contains("{{value}} is no longer substituted inline"),
+            "wrong error: {err}"
+        );
+    }
+
+    /// The push_command runs a small external probe executable (compiled
+    /// with `cc`) that records its own argv and environ and reads stdin to
+    /// EOF. The sentinel must be in neither argv nor env; stdin must hold
+    /// the exact value bytes. A `ps`-style shell probe is deliberately not
+    /// used: it could inspect the template shell instead of the consumer.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn probe_executable_sees_no_sentinel_in_argv_or_environ() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let probe_c = dir.path().join("probe.c");
+        let probe_bin = dir.path().join("probe");
+        std::fs::write(
+            &probe_c,
+            r#"#include <stdio.h>
+extern char **environ;
+int main(int argc, char **argv) {
+    FILE *f; int i;
+    if (argc >= 2) { f = fopen(argv[1], "w"); for (i = 0; environ[i]; i++) fprintf(f, "%s\n", environ[i]); fclose(f); }
+    if (argc >= 3) { f = fopen(argv[2], "w"); for (i = 0; i < argc; i++) fprintf(f, "%s\n", argv[i]); fclose(f); }
+    if (argc >= 4) { f = fopen(argv[3], "w"); int c; while ((c = getchar()) != EOF) fputc(c, f); fclose(f); }
+    return 0;
+}
+"#,
+        )
+        .unwrap();
+        let compiled = std::process::Command::new("cc")
+            .arg("-o")
+            .arg(&probe_bin)
+            .arg(&probe_c)
+            .status();
+        match compiled {
+            Ok(s) if s.success() => {}
+            _ => {
+                eprintln!("skipping probe test: no working cc");
+                return;
+            }
+        }
+        let env_file = dir.path().join("env.txt");
+        let argv_file = dir.path().join("argv.txt");
+        let stdin_file = dir.path().join("stdin.txt");
+        let sentinel = "SENTINEL_PROBE_VALUE_9x";
+        let p = ShellProvider::new(
+            "probe".into(),
+            format!(
+                "{} {} {} {}",
+                probe_bin.to_str().unwrap(),
+                env_file.to_str().unwrap(),
+                argv_file.to_str().unwrap(),
+                stdin_file.to_str().unwrap()
+            ),
+            "true".into(),
+            None,
+            "echo K".into(),
+            None,
+        );
+        p.set("K", sentinel).await.unwrap();
+        let envs = std::fs::read_to_string(&env_file).unwrap();
+        let argv = std::fs::read_to_string(&argv_file).unwrap();
+        let stdin = std::fs::read(&stdin_file).unwrap();
+        assert!(!envs.contains(sentinel), "sentinel in environ: {envs}");
+        assert!(!argv.contains(sentinel), "sentinel in argv: {argv}");
+        assert_eq!(stdin, sentinel.as_bytes(), "stdin bytes differ");
+    }
+
+    #[tokio::test]
+    async fn value_survives_the_stdin_transport_byte_for_byte() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let out = dir.path().join("value.bin");
+        let p = ShellProvider::new(
+            "stdin".into(),
+            format!("cat > {}", out.to_str().unwrap()),
+            "true".into(),
+            None,
+            "echo K".into(),
+            None,
+        );
+        let value = "sp aced 'quo\"te' \\back\ntrailing\n";
+        p.set("K", value).await.unwrap();
+        let got = std::fs::read(&out).unwrap();
+        assert_eq!(
+            got,
+            value.as_bytes(),
+            "value must survive the stdin transport byte for byte (EOF from the closed pipe)"
+        );
     }
 }

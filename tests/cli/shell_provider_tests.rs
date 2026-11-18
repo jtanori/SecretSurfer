@@ -31,7 +31,7 @@ stages:
     providers:
       - type: shell
         name: "file-store"
-        push_command: "echo '{{{{key}}}}={{{{value}}}}' >> {file}"
+        push_command: "{{ printf '%s=' '{{{{key}}}}'; cat; echo; }} >> {file}"
         pull_command: "grep '^{{{{key}}}}=' {file} | head -1 | cut -d= -f2-"
         list_command: "cut -d= -f1 {file}"
         exists_command: "grep -q '^{{{{key}}}}=' {file} && echo true || echo false"
@@ -95,7 +95,7 @@ stages:
     providers:
       - type: shell
         name: "file-store"
-        push_command: "echo '{{{{key}}}}={{{{value}}}}' >> {file}"
+        push_command: "{{ printf '%s=' '{{{{key}}}}'; cat; echo; }} >> {file}"
         pull_command: "grep '^{{{{key}}}}=' {file} | head -1 | cut -d= -f2-"
         list_command: "cut -d= -f1 {file}"
 secrets:
@@ -142,7 +142,7 @@ stages:
     providers:
       - type: shell
         name: "file-store"
-        push_command: "echo '{{{{key}}}}={{{{value}}}}' >> {file}"
+        push_command: "{{ printf '%s=' '{{{{key}}}}'; cat; echo; }} >> {file}"
         pull_command: "grep '^{{{{key}}}}=' {file} | head -1 | cut -d= -f2-"
         list_command: "cut -d= -f1 {file}"
 secrets:
