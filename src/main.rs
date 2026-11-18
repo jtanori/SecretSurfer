@@ -954,7 +954,14 @@ async fn cmd_list(config: &str, stage: &str, show_values: bool) -> Result<i32> {
             };
             ("✓ set".green().to_string(), shown)
         } else if let Some(default) = effective_default(def, &chain) {
-            ("○ default".dimmed().to_string(), format!("({})", default))
+            // SW-02 (#103): the default branch mirrors the value branch —
+            // a sensitive default is masked unless --show-values.
+            let shown = if def.sensitive && !show_values {
+                "****".to_string()
+            } else {
+                format!("({})", default)
+            };
+            ("○ default".dimmed().to_string(), shown)
         } else {
             ("○ unset".dimmed().to_string(), "—".to_string())
         };
