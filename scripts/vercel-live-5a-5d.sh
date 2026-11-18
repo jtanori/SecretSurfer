@@ -22,16 +22,22 @@ set -euo pipefail
 
 : "${VERCEL_TOKEN:?set VERCEL_TOKEN to a token with access to the project}"
 : "${VERCEL_PROJECT_ID:?set VERCEL_PROJECT_ID to the target project id}"
-SW="${SW:-./target/release/secretweaver}"
-if [ ! -x "$SW" ]; then
-  echo "Building secretweaver (release)..."
-  cargo build --release --locked
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [ -z "${SW:-}" ]; then
+  SW="$REPO_ROOT/target/release/secretweaver"
+  if [ ! -x "$SW" ]; then
+    echo "Building secretweaver (release)..."
+    (cd "$REPO_ROOT" && cargo build --release --locked)
+  fi
 fi
+[ -x "$SW" ] || { echo "secretweaver binary not found at $SW" >&2; exit 2; }
+SW="$(cd "$(dirname "$SW")" && pwd)/$(basename "$SW")"  # absolute — the script cd's into $WORK
 command -v curl >/dev/null || { echo "curl is required" >&2; exit 2; }
 command -v jq   >/dev/null || { echo "jq is required"   >&2; exit 2; }
 
 API="https://api.vercel.com"
-TEAM_Q="${VERCEL_TEAM_ID:+&teamId=$VERCEL_TEAM_ID}"
+TEAM_Q="${VERCEL_TEAM_ID:+&teamId=$VERCEL_TEAM_ID}"  # appended after an existing ?query
+TEAM_P="${VERCEL_TEAM_ID:+?teamId=$VERCEL_TEAM_ID}"  # first query parameter
 WORK="$(mktemp -d)"
 PASS=0; FAIL=0
 
@@ -49,11 +55,15 @@ hasnt() {
 vreq() {
   local m="$1" p="$2" body="${3:-}"
   local out="$WORK/resp.json"
+  : > "$out"
   if [ -n "$body" ]; then
     CODE=$(curl -sS -o "$out" -w '%{http_code}' -X "$m" -H "Authorization: Bearer $VERCEL_TOKEN" \
       -H 'Content-Type: application/json' -d "$body" "$API$p")
   else
     CODE=$(curl -sS -o "$out" -w '%{http_code}' -X "$m" -H "Authorization: Bearer $VERCEL_TOKEN" "$API$p")
+  fi
+  if [ "$CODE" -ge 400 ] 2>/dev/null; then
+    say "  (HTTP $CODE: $(jq -r '.error.message // .message // tostring' "$out" 2>/dev/null | head -c 300))"
   fi
   cat "$out"
 }
@@ -67,9 +77,10 @@ rec_field(){ list_envs | jq -r --arg id "$1" --arg f "$2" \
 
 create_env() { # create_env <key> <value> <type> <target-json> [gitBranch]
   local body
+  say "  seeding $1 (type $3, target $4${5:+, gitBranch $5})"
   body=$(jq -n --arg k "$1" --arg v "$2" --arg t "$3" --argjson tg "$4" --arg g "${5:-}" \
     '{key:$k, value:$v, type:$t, target:$tg} + (if $g=="" then {} else {gitBranch:$g} end)')
-  vreq POST "/v9/projects/$VERCEL_PROJECT_ID/env$TEAM_Q" "$body" >/dev/null
+  vreq POST "/v10/projects/$VERCEL_PROJECT_ID/env$TEAM_P" "$body" >/dev/null
   [ "$CODE" = 200 ] || [ "$CODE" = 201 ] || bad "create $1 (HTTP $CODE)"
 }
 
@@ -77,7 +88,7 @@ cleanup() {
   say ""
   say "── cleanup: deleting every SWLIVE_ record ──"
   list_envs | jq -r '.envs[] | select(.key|startswith("SWLIVE_")) | .id' | while read -r id; do
-    vreq DELETE "/v9/projects/$VERCEL_PROJECT_ID/env/$id$TEAM_Q" >/dev/null || true
+    vreq DELETE "/v9/projects/$VERCEL_PROJECT_ID/env/$id$TEAM_P" >/dev/null || true
     say "  deleted record $id"
   done
   rm -rf "$WORK"
@@ -133,7 +144,11 @@ create_env SWLIVE_KEY "seed-5a-old" sensitive '["production","preview","developm
 create_env SWLIVE_KEY "seed-branch" encrypted '["preview"]' "feat/sw-live"
 SENS_ID=$(rec_id SWLIVE_KEY "")
 BR_ID=$(rec_id SWLIVE_KEY "feat/sw-live")
-[ -n "$SENS_ID" ] && [ -n "$BR_ID" ] || bad "5a seed records created"
+if [ -z "$SENS_ID" ] || [ -z "$BR_ID" ]; then
+  bad "5a seed records created (see the HTTP reason above)"
+  SKIP5AB=1
+fi
+if [ -z "${SKIP5AB:-}" ]; then
 BEFORE_UPD=$(rec_field "$SENS_ID" updatedAt)
 BR_BEFORE=$(list_envs | jq -c --arg id "$BR_ID" '[.envs[]|select(.id==$id)][0] | {value,type,target,gitBranch}')
 
@@ -174,6 +189,10 @@ has out5b.txt "Pulled 1 secrets"    "5b exactly one readable secret pulled"
 hasnt out5b.env "SWLIVE_G1"             "5b/G1 the stale **** line was deleted"
 has out5b.env "SWLIVE_H1=real-local-value-keep" "5b/G3/H1 real local value survived"
 has out5b.env "SWLIVE_R=readable-5b"    "5b readable secret written"
+
+else
+  say "5a/5b skipped — seed creation failed (HTTP reason above); 5c/5d continue."
+fi
 
 # ══ 5c — I1/J1/J2 stubs never written, each skip names its reason; H2 exit 1 ══
 say ""

@@ -25,11 +25,16 @@ set -euo pipefail
 
 LIVE_REPO="${LIVE_REPO:-secretweaver-gha-live-test}"
 OWNER="$(gh api user --jq .login)"
-SW="${SW:-./target/release/secretweaver}"
-if [ ! -x "$SW" ]; then
-  echo "Building secretweaver (release)..."
-  cargo build --release --locked
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [ -z "${SW:-}" ]; then
+  SW="$REPO_ROOT/target/release/secretweaver"
+  if [ ! -x "$SW" ]; then
+    echo "Building secretweaver (release)..."
+    (cd "$REPO_ROOT" && cargo build --release --locked)
+  fi
 fi
+[ -x "$SW" ] || { echo "secretweaver binary not found at $SW" >&2; exit 2; }
+SW="$(cd "$(dirname "$SW")" && pwd)/$(basename "$SW")"
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
