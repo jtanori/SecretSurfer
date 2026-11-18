@@ -17,12 +17,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **Mask text returned by a provider is never treated as a value** (#8 live
-  findings): Vercel answers with `****` in `value` for values it withholds
-  (`sensitive` records, and anything under its value-masking). SecretWeaver
-  now classifies such entries as write-only instead of readable, so `pull`
-  can no longer write `****` over a real local value and `validate` no
-  longer format-checks mask text.
+- **A stored form returned by a provider is never treated as a value** (#8
+  live findings): Vercel serves each record's *stored form* — `****` mask
+  text under value-masking, an empty string for `sensitive` values it will
+  never return, and the undecrypted base64 envelope for `encrypted` values
+  a token cannot decrypt. SecretWeaver now classifies all of these as
+  write-only instead of readable: `pull` can no longer write `****`, an
+  empty string, or a stored envelope over a real local value, and
+  `validate` no longer format-checks them. Only a `plain` value (whose
+  stored form *is* its value) or a genuinely decrypted read is a value.
 
 ### Added
 

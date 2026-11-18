@@ -178,14 +178,15 @@ A_TYPE=$(rec_field "$SENS_ID" type)
 [ "$A_TYPE" = "sensitive" ] && ok "5a/F4 record type preserved as sensitive" \
   || bad "5a/F4 record type is '$A_TYPE', expected sensitive"
 A_UPD=$(rec_field "$SENS_ID" updatedAt)
-A_VAL=$(decrypt_val "$SENS_ID")
-if [ "$A_VAL" = "****" ] || [ "$A_VAL" = "***" ]; then
-  say "  probe: per-record decrypt returned mask text (Vercel value-masking)"
-elif [ -n "$A_VAL" ]; then
-  say "  probe: per-record decrypt returned a real value (len ${#A_VAL})"
-else
-  say "  probe: per-record decrypt returned no value"
-fi
+A_RAW=""; vreq GET "/v9/projects/$VERCEL_PROJECT_ID/env/$SENS_ID?decrypt=true$TEAM_P" >/dev/null || true
+A_RAW=$(cat "$WORK/resp.json" 2>/dev/null || echo '{}')
+A_SHAPE=$(printf '%s' "$A_RAW" | jq -r 'if (.value|type)=="null" then "no value (null)"
+  elif .value=="" then "empty string (the stored form — the list carries this)"
+  elif (.value=="****" or .value=="***") then "mask text"
+  elif (.value|tostring|test("^eyJ2")) then "undecrypted envelope (the stored form, len \(.value|tostring|length))"
+  else "real value (len \(.value|tostring|length))" end' 2>/dev/null || echo "unreadable response")
+say "  probe: per-record decrypt returned $A_SHAPE"
+A_VAL=$(printf '%s' "$A_RAW" | jq -r '.value // empty' 2>/dev/null)
 if [ "$A_VAL" = "live-test-value-5a" ]; then
   ok "5a value landed (per-record decrypt reveals the sensitive value to this token)"
 elif [ "$A_UPD" != "$BEFORE_UPD" ]; then
@@ -201,8 +202,9 @@ BR_AFTER=$(list_envs | jq -c --arg id "$BR_ID" '[.envs[]|select(.id==$id)][0] | 
 say ""
 say "── 5b: pull into a seeded output file ──"
 # Vercel's create API accepts only system/encrypted/plain/sensitive —
-# `sensitive` is the withheld one (its value comes back masked even to
-# write-access tokens); `secret` does not exist in the API's enum.
+# `sensitive` is the withheld one (its value never comes back decrypted:
+# the list carries `""`, the decrypting read answers null); `secret` does
+# not exist in the API's enum.
 create_env SWLIVE_G1 "withheld-g1" sensitive '["production","preview","development"]'
 create_env SWLIVE_H1 "withheld-h1" sensitive '["production","preview","development"]'
 create_env SWLIVE_R  "readable-5b" encrypted '["production","preview","development"]'
@@ -216,6 +218,8 @@ if [ -z "${SKIP5B:-}" ]; then
 say "  observed out5b.env (values redacted to shape):"
 awk -F= '{ v=substr($0, index($0,"=")+1); gsub(/^"|"$/, "", v);
   if (v=="****" || v=="***") print "    " $1 "=<MASK>";
+  else if (v=="") print "    " $1 "=<value len 0 (empty)>";
+  else if (substr(v,1,4)=="eyJ2") print "    " $1 "=<undecrypted envelope (len " length(v) ")>";
   else print "    " $1 "=<value len " length(v) ">" }' out5b.env
 has out5b.txt "not pulled"          "5b pull warns about withheld keys"
 has out5b.txt "SWLIVE_G1 (vercel)"  "5b warning names SWLIVE_G1 (vercel)"
@@ -228,12 +232,15 @@ if grep -qE '=(\*\*\*\*|\*\*\*)"?[[:space:]]*$' out5b.env; then
 else
   ok "5b frozen invariant: no mask text written as a value"
 fi
-# R is either readable (the API returned it) or withheld (value-masking):
-# both are correct — what must never happen is mask text as a value.
+# R is either readable (the API decrypted it for this token) or withheld
+# (stored form / no decrypt scope): both are correct — what must never
+# happen is a stored form written as a value.
 if grep -qF "readable-5b" out5b.env; then
   ok "5b/R readable value written (the API returned it)"
 elif grep -qF "SWLIVE_R (vercel)" out5b.txt; then
-  ok "5b/R withheld by the API's value-masking — reported, never written"
+  ok "5b/R withheld by the API — reported, never written"
+elif grep -qE '^SWLIVE_R=' out5b.env; then
+  bad "5b/R value written but did not round-trip (expected readable-5b) — see the shape dump above"
 else
   bad "5b/R neither written nor reported"
 fi

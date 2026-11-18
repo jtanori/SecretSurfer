@@ -15,14 +15,16 @@
 //!   variable PATCHes its record; the provider never deletes-then-creates
 //!   (issue AC: "Updating a variable never leaves it deleted").
 //! - **A value is readable only when the API returned it decrypted.**
-//!   `plain` values come back on the list; `encrypted` values are fetched
-//!   per record through the decrypting read; what the API withholds
-//!   (`system` always, `sensitive` even for write-access tokens — the
-//!   answer is `****` in `value`) is never a value: mask text becomes a
-//!   masked placeholder with
-//!   `write_only=true` metadata, so `validate` does not format-check it and
-//!   `pull` never writes it (the checker and orchestrator already honor
-//!   that metadata).
+//!   The list carries each record's *stored form*: the plaintext for a
+//!   `plain` value, Vercel's base64 `{"v":…,"c":…,"k":[…]}` envelope for
+//!   an `encrypted` one, `""` for `sensitive` (whose decrypting read
+//!   answers null). Stored forms are never values: mask text is never a
+//!   value anywhere; an empty read-back or an undecrypted envelope is not
+//!   a value where a value is being protected. A withheld record becomes
+//!   a masked placeholder with
+//!   `write_only=true` metadata, so `validate` does not format-check it
+//!   and `pull` never writes it over a real local value (the checker and
+//!   orchestrator already honor that metadata).
 //! - **One managed record per key.** Vercel allows several records sharing
 //!   a key (different targets/branches). The provider manages exactly one:
 //!   the record whose `target` set equals the configured targets, else the
@@ -404,7 +406,12 @@ impl VercelProvider {
     /// Fetch the value of one record: what the list already carried, else
     /// one decrypting read. `None` means the API withheld the value.
     async fn decrypt_value(&self, record: &EnvRecord) -> Result<Option<String>, ProviderError> {
-        if record.value.is_some() {
+        // The list carries each record's STORED form: the plaintext for a
+        // `plain` value, but Vercel's undecrypted envelope for `encrypted`
+        // and an empty string for `sensitive`. Only a `plain` value is a
+        // value as carried — any other record must come from the
+        // decrypting read, or it is not a value.
+        if record.env_type.as_deref() == Some("plain") {
             return Ok(record.value.clone());
         }
         let path = format!(
@@ -449,11 +456,21 @@ impl VercelProvider {
             metadata.insert("type".to_string(), t.clone());
         }
         metadata.insert("target".to_string(), record.target.join(","));
-        // Mask text is never a value anywhere (the frozen invariant): if
-        // the API answered with its own masked placeholder (Vercel's
-        // value-masking returns `****` in `value`), that is a withheld
-        // value, not a readable one.
-        let value = value.filter(|v| !super::is_mask_placeholder(v));
+        // The frozen invariant at the read boundary: mask text is never a
+        // value anywhere; an empty read-back is not a value where a value is
+        // being protected (anything but `plain` — an empty plaintext value
+        // is legitimately empty, the L2 symmetry); and an undecrypted
+        // envelope is not a value — it is the stored form, not what it
+        // stores (LIVE run 5 wrote a 996-char envelope over a real value).
+        let value = value.filter(|v| {
+            if super::is_mask_placeholder(v) {
+                false
+            } else if v.trim().is_empty() {
+                record.env_type.as_deref() == Some("plain")
+            } else {
+                !(record.env_type.as_deref() == Some("encrypted") && is_undecrypted_envelope(v))
+            }
+        });
         match value {
             Some(v) => SecretValue {
                 key: record.key.clone(),
@@ -471,6 +488,21 @@ impl VercelProvider {
             }
         }
     }
+}
+
+/// Vercel's stored form for an `encrypted` value is a base64 JSON envelope
+/// (`{"v":…,"c":…,"k":[…]}`). A decrypting read is supposed to unwrap it;
+/// when one hands the envelope back (a token without decrypt scope, or the
+/// list's carried form), the value was not returned decrypted — and the
+/// stored form is not a value: it is not what it stores.
+fn is_undecrypted_envelope(value: &str) -> bool {
+    use base64::Engine as _;
+    let Ok(decoded) = base64::engine::general_purpose::STANDARD.decode(value.trim()) else {
+        return false;
+    };
+    serde_json::from_slice::<Value>(&decoded).is_ok_and(|json| {
+        json.get("v").is_some() && json.get("c").is_some() && json.get("k").is_some()
+    })
 }
 
 #[async_trait]
@@ -783,6 +815,166 @@ mod tests {
             all[0].metadata.get("write_only").map(String::as_str),
             Some("true"),
             "mask text treated as a value"
+        );
+    }
+
+    /// Vercel's stored form for an `encrypted` value: a base64 JSON envelope.
+    fn stored_envelope() -> String {
+        use base64::Engine as _;
+        base64::engine::general_purpose::STANDARD
+            .encode(r#"{"v":"v2","c":"Y2lwaGVydGV4dA","k":[184,1,2,3]}"#)
+    }
+
+    #[tokio::test]
+    async fn an_empty_read_back_on_a_protected_record_is_withheld_not_a_value() {
+        // LIVE finding (2026-11-18, probe experiment): the list carries `""`
+        // as the stored form of a `sensitive` value and the decrypting read
+        // answers null. An empty read-back is not a value where a value is
+        // being protected — writing it would erase a real local value.
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v10/projects/prj_test/env"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(env_list(vec![record(
+                    "e1",
+                    "SWLIVE_S",
+                    Some(""),
+                    "sensitive",
+                    &["production"],
+                )])),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/v9/projects/prj_test/env/e1"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(record(
+                "e1",
+                "SWLIVE_S",
+                None,
+                "sensitive",
+                &["production"],
+            )))
+            .mount(&server)
+            .await;
+        let p = provider(&server);
+        let s = p.get("SWLIVE_S").await.unwrap().unwrap();
+        assert_eq!(s.value, MASKED);
+        assert_eq!(
+            s.metadata.get("write_only").map(String::as_str),
+            Some("true"),
+            "empty read-back treated as a value"
+        );
+        let all = p.get_all().await.unwrap();
+        assert_eq!(all[0].value, MASKED);
+    }
+
+    #[tokio::test]
+    async fn an_empty_plain_value_is_still_a_value() {
+        // The other half of the frozen invariant (L2 symmetry): nothing is
+        // protected for a `plain` record, so an empty plaintext value stays
+        // a real value.
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v10/projects/prj_test/env"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(env_list(vec![record(
+                    "e1",
+                    "SWLIVE_P",
+                    Some(""),
+                    "plain",
+                    &["production"],
+                )])),
+            )
+            .mount(&server)
+            .await;
+        let p = provider(&server);
+        let s = p.get("SWLIVE_P").await.unwrap().unwrap();
+        assert_eq!(s.value, "");
+        assert!(!s.metadata.contains_key("write_only"));
+    }
+
+    #[tokio::test]
+    async fn an_undecrypted_envelope_is_withheld_not_a_value() {
+        // LIVE finding (2026-11-18, probe experiment): the list carries
+        // Vercel's stored envelope (`{"v":…,"c":…,"k":[…]}`, base64) for an
+        // `encrypted` value, and a read that cannot decrypt hands the
+        // envelope back. The stored form is not a value — it is not what it
+        // stores (run 5 wrote a 996-char envelope over a real local value).
+        let server = MockServer::start().await;
+        let envelope = stored_envelope();
+        Mock::given(method("GET"))
+            .and(path("/v10/projects/prj_test/env"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(env_list(vec![record(
+                    "e1",
+                    "SWLIVE_R",
+                    Some(&envelope),
+                    "encrypted",
+                    &["production"],
+                )])),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/v9/projects/prj_test/env/e1"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(record(
+                "e1",
+                "SWLIVE_R",
+                Some(&envelope),
+                "encrypted",
+                &["production"],
+            )))
+            .mount(&server)
+            .await;
+        let p = provider(&server);
+        let s = p.get("SWLIVE_R").await.unwrap().unwrap();
+        assert_eq!(s.value, MASKED);
+        assert_eq!(
+            s.metadata.get("write_only").map(String::as_str),
+            Some("true"),
+            "undecrypted envelope treated as a value"
+        );
+        let all = p.get_all().await.unwrap();
+        assert_eq!(all[0].value, MASKED);
+    }
+
+    #[tokio::test]
+    async fn a_decrypting_read_recovers_the_encrypted_value() {
+        // The stored form carried by the list must not shadow the decrypting
+        // read: when the read returns the decrypted value, that value — not
+        // the list's envelope — is the secret.
+        let server = MockServer::start().await;
+        let envelope = stored_envelope();
+        Mock::given(method("GET"))
+            .and(path("/v10/projects/prj_test/env"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(env_list(vec![record(
+                    "e1",
+                    "SWLIVE_R",
+                    Some(&envelope),
+                    "encrypted",
+                    &["production"],
+                )])),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/v9/projects/prj_test/env/e1"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(record(
+                "e1",
+                "SWLIVE_R",
+                Some("readable-5b"),
+                "encrypted",
+                &["production"],
+            )))
+            .mount(&server)
+            .await;
+        let p = provider(&server);
+        let s = p.get("SWLIVE_R").await.unwrap().unwrap();
+        assert_eq!(s.value, "readable-5b");
+        assert!(
+            !s.metadata.contains_key("write_only"),
+            "decrypted value withheld"
         );
     }
 
