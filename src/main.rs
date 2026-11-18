@@ -138,7 +138,7 @@ async fn main() {
     let code = match run(cli).await {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("{} {}", "Error:".red().bold(), e);
+            eprintln!("{} {}", "Error:".red().bold(), sanitize_display(&e.to_string()));
             1
         }
     };
@@ -370,7 +370,7 @@ fn cmd_check(config: &str, format: &OutputFormat) -> Result<i32> {
                             );
                         }
                         Err(e) => {
-                            println!("  Deps:     {} {}", "⚠".yellow(), e);
+                            println!("  Deps:     {} {}", "⚠".yellow(), sanitize_display(&e.to_string()));
                         }
                     }
                 }
@@ -385,7 +385,7 @@ fn cmd_check(config: &str, format: &OutputFormat) -> Result<i32> {
                 }
                 _ => {
                     println!("{} Schema validation failed", "✗".red().bold());
-                    println!("  {}", e);
+                    println!("  {}", sanitize_display(&e.to_string()));
                 }
             }
             Ok(1)
@@ -454,8 +454,8 @@ async fn cmd_validate(
                 println!(
                     "::{} title=SecretWeaver::{}: {}",
                     level,
-                    issue.secret_name(),
-                    format_issue(issue)
+                    escape_workflow_property(&sanitize_display(issue.secret_name())),
+                    escape_workflow_command(&sanitize_display(&format_issue(issue)))
                 );
             }
         }
@@ -484,10 +484,20 @@ async fn cmd_validate(
                 }
                 match issue {
                     Some(i) if i.is_error() => {
-                        println!("  {} {:<25} {}", "✗".red(), name, format_issue(i));
+                        println!(
+                        "  {} {:<25} {}",
+                        "✗".red(),
+                        sanitize_display(name),
+                        sanitize_display(&format_issue(i))
+                    );
                     }
                     Some(i) => {
-                        println!("  {} {:<25} {}", "○".yellow(), name, format_issue(i));
+                        println!(
+                        "  {} {:<25} {}",
+                        "○".yellow(),
+                        sanitize_display(name),
+                        sanitize_display(&format_issue(i))
+                    );
                     }
                     None => {
                         let tag = if is_required {
@@ -497,7 +507,12 @@ async fn cmd_validate(
                         } else {
                             "conditional"
                         };
-                        println!("  {} {:<25} present ({})", "✓".green(), name, tag);
+                        println!(
+                        "  {} {:<25} present ({})",
+                        "✓".green(),
+                        sanitize_display(name),
+                        tag
+                    );
                     }
                 }
             }
@@ -555,6 +570,37 @@ fn format_issue(issue: &ValidationIssue) -> String {
             )
         }
     }
+}
+
+// ─── output safety (SW-03, #104) ─────────────────────────────
+//
+// One safe-display boundary: every sink that renders user-controlled
+// strings passes them through `sanitize_display`, and the GitHub
+// workflow emitter layers command/property encoding on top (encoding
+// alone leaves ESC and other controls untouched).
+
+/// Replace every C0 control (U+0000–U+001F, incl. ESC), DEL and C1
+/// (U+0080–U+009F) with `?`. Runs first, on every user-controlled string.
+fn sanitize_display(s: &str) -> String {
+    s.chars()
+        .map(|c| if c.is_control() { '?' } else { c })
+        .collect()
+}
+
+/// Workflow-command **message** encoding: `%` first, then CR and LF.
+fn escape_workflow_command(s: &str) -> String {
+    s.replace('%', "%25").replace('\r', "%0D").replace('\n', "%0A")
+}
+
+/// Workflow **annotation-property** encoding (title): `%` first, then CR,
+/// LF, `:` and `,` (property lists parse on `:` and `,`; without these a
+/// hostile key can forge or split properties).
+fn escape_workflow_property(s: &str) -> String {
+    s.replace('%', "%25")
+        .replace('\r', "%0D")
+        .replace('\n', "%0A")
+        .replace(':', "%3A")
+        .replace(',', "%2C")
 }
 
 // ─── push ────────────────────────────────────────────────────
@@ -639,7 +685,7 @@ async fn cmd_push(config: &str, stage: &str, from: Option<String>, dry_run: bool
         .iter()
         .map(|s| {
             let reason = skip_reason(&s.value).unwrap_or("?");
-            format!("{} ({})", s.key, reason)
+            format!("{} ({})", sanitize_display(&s.key), sanitize_display(reason))
         })
         .collect();
     if !skipped.is_empty() && !secrets.is_empty() {
@@ -723,18 +769,23 @@ async fn cmd_push(config: &str, stage: &str, from: Option<String>, dry_run: bool
         if dry_run {
             for cfg in &plan_cfgs {
                 let tail = match (multi, plan_target(cfg, &s.key)) {
-                    (false, Some(target)) => format!("→ {target}"),
+                    (false, Some(target)) => format!("→ {}", sanitize_display(&target)),
                     (false, None) => String::new(),
-                    (true, Some(target)) => format!("→ {}: {target}", cfg.type_name()),
+                    (true, Some(target)) => format!("→ {}: {}", cfg.type_name(), sanitize_display(&target)),
                     (true, None) => format!("→ {}", cfg.type_name()),
                 };
                 if tail.is_empty() {
-                    println!("  {} {} [{}]", "→".cyan(), s.key, "dry run".dimmed());
+                    println!(
+                        "  {} {} [{}]",
+                        "→".cyan(),
+                        sanitize_display(&s.key),
+                        "dry run".dimmed()
+                    );
                 } else {
                     println!(
                         "  {} {} {} [{}]",
                         "→".cyan(),
-                        s.key,
+                        sanitize_display(&s.key),
                         tail.dimmed(),
                         "dry run".dimmed()
                     );
@@ -750,9 +801,9 @@ async fn cmd_push(config: &str, stage: &str, from: Option<String>, dry_run: bool
             .enumerate()
         {
             let tail = match (multi, plan_target(&usable_cfgs[i], &s.key)) {
-                (false, Some(target)) => format!("→ {target}"),
+                (false, Some(target)) => format!("→ {}", sanitize_display(&target)),
                 (false, None) => String::new(),
-                (true, Some(target)) => format!("→ {pname}: {target}"),
+                (true, Some(target)) => format!("→ {}: {}", pname, sanitize_display(&target)),
                 (true, None) => format!("→ {pname}"),
             };
             match result {
@@ -763,9 +814,15 @@ async fn cmd_push(config: &str, stage: &str, from: Option<String>, dry_run: bool
                         providers::traits::WriteResult::Unchanged => "unchanged".dimmed(),
                     };
                     if tail.is_empty() {
-                        println!("  {} {} [{}]", "✓".green(), s.key, tag);
+                        println!("  {} {} [{}]", "✓".green(), sanitize_display(&s.key), tag);
                     } else {
-                        println!("  {} {} {} [{}]", "✓".green(), s.key, tail.dimmed(), tag);
+                        println!(
+                        "  {} {} {} [{}]",
+                        "✓".green(),
+                        sanitize_display(&s.key),
+                        tail.dimmed(),
+                        tag
+                    );
                     }
                 }
                 Err(e) => {
@@ -972,7 +1029,13 @@ async fn cmd_list(config: &str, stage: &str, show_values: bool) -> Result<i32> {
             "no".to_string()
         };
 
-        println!("{:<25} {:<18} {:<12} {}", name, status, sens, display_val);
+        println!(
+            "{:<25} {:<18} {:<12} {}",
+            sanitize_display(name),
+            status,
+            sens,
+            sanitize_display(&display_val)
+        );
     }
 
     Ok(0)
@@ -1067,12 +1130,16 @@ async fn cmd_diff(config: &str, stage: &str) -> Result<i32> {
         } else {
             "optional"
         };
-        missing.push(format!("  + {} [MISSING ({})]", name, tag));
+        missing.push(format!(
+            "  + {} [MISSING ({})]",
+            sanitize_display(name),
+            sanitize_display(tag)
+        ));
     }
 
     for key in &keys {
         if !schema.secrets.contains_key(key) {
-            extras.push(format!("  - {} [NOT IN SCHEMA]", key));
+            extras.push(format!("  - {} [NOT IN SCHEMA]", sanitize_display(key)));
         }
     }
 
@@ -1107,9 +1174,9 @@ fn cmd_info(config: &str) -> Result<i32> {
 
     println!("{}", "SecretWeaver Schema Info".bold().underline());
     println!();
-    println!("  Project:     {}", schema.project.name);
+    println!("  Project:     {}", sanitize_display(&schema.project.name));
     if !schema.project.description.is_empty() {
-        println!("  Description: {}", schema.project.description);
+        println!("  Description: {}", sanitize_display(&schema.project.description));
     }
     println!();
 
@@ -1129,20 +1196,20 @@ fn cmd_info(config: &str) -> Result<i32> {
         let inherited = cfg
             .inherits_from
             .as_deref()
-            .map(|p| format!(" ← {p}"))
+            .map(|p| format!(" ← {}", sanitize_display(p)))
             .unwrap_or_default();
         let desc = if cfg.description.is_empty() {
             String::new()
         } else {
-            format!(" — {}", cfg.description)
+            format!(" — {}", sanitize_display(&cfg.description))
         };
         println!(
             "    {} {} [{}]{}{}",
             "•".cyan(),
-            name,
-            provider_names.join(", "),
+            sanitize_display(name),
+            sanitize_display(&provider_names.join(", ")),
             inherited.dimmed(),
-            desc
+            sanitize_display(&desc)
         );
     }
     println!();
@@ -1163,9 +1230,9 @@ fn cmd_info(config: &str) -> Result<i32> {
         println!(
             "    {} {:<25} {} [{}]{}",
             "•".cyan(),
-            name,
+            sanitize_display(name),
             def.format,
-            stages.join(", "),
+            sanitize_display(&stages.join(", ")),
             sens
         );
         let mut provider_opts: Vec<_> = def.provider_options.iter().collect();
@@ -1173,10 +1240,10 @@ fn cmd_info(config: &str) -> Result<i32> {
         for (provider, opts) in provider_opts {
             let mut subopts: Vec<String> = Vec::new();
             if let Some(key_name) = &opts.key_name {
-                subopts.push(format!("key={}", key_name));
+                subopts.push(format!("key={}", sanitize_display(key_name)));
             }
             if let Some(scope) = &opts.scope {
-                subopts.push(format!("scope={}", scope));
+                subopts.push(format!("scope={}", sanitize_display(scope)));
             }
             if !subopts.is_empty() {
                 println!(
@@ -1230,4 +1297,34 @@ fn cmd_completions(shell: Shell) -> Result<i32> {
     let mut out = io::stdout().lock();
     clap_complete::generate(shell, &mut cmd, bin_name, &mut out);
     Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn escape_workflow_command_encodes_percent_cr_lf() {
+        assert_eq!(escape_workflow_command("a%b\r\nc"), "a%25b%0D%0Ac");
+    }
+
+    #[test]
+    fn escape_workflow_property_encodes_colon_and_comma() {
+        assert_eq!(
+            escape_workflow_property("a:b,c%d\r\ne"),
+            "a%3Ab%2Cc%25d%0D%0Ae"
+        );
+    }
+
+    #[test]
+    fn sanitize_display_strips_c0_c1_and_esc() {
+        assert_eq!(
+            sanitize_display("A\u{1b}B\u{7f}C\u{80}D\u{9f}E\nF"),
+            "A?B?C?D?E?F"
+        );
+        assert_eq!(
+            sanitize_display("plain text \u{2713}"),
+            "plain text \u{2713}"
+        );
+    }
 }

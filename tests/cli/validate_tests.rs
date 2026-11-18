@@ -393,3 +393,43 @@ fn enum_rejection_names_allowed_values_but_not_the_value() {
         "issue class lost: {stdout}"
     );
 }
+
+#[test]
+fn human_output_contains_no_escape_bytes_for_a_hostile_key() {
+    let schema = "
+version: \"1\"
+project:
+  name: \"test\"
+stages:
+  local:
+    providers:
+      - type: env_file
+        path: \".env.local\"
+secrets:
+  \"A\\u001bB:C,D%E\\r\\nF\":
+    required: [local]
+";
+    let dir = setup(schema, ".env.local", "");
+    let out = sw()
+        .arg("validate")
+        .arg("--stage")
+        .arg("local")
+        .arg("-c")
+        .arg(dir.path().join("secretweaver.yaml"))
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let all: String = (stdout.to_string() + &stderr)
+        .chars()
+        .filter(|c| *c != '\n')
+        .collect();
+    assert!(
+        !all.chars().any(|c| c.is_control()),
+        "control bytes in human output: {all:?}"
+    );
+    assert!(
+        all.contains("A?B"),
+        "hostile name not displayed in sanitized form: {all:?}"
+    );
+}

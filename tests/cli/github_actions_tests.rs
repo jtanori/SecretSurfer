@@ -108,3 +108,106 @@ fn pull_from_gha_stage_is_rejected_with_guidance() {
         .failure()
         .stderr(predicate::str::contains("write-only"));
 }
+
+// ─── SW-03: hostile keys must not escape the output boundary (#104) ──
+// Red-first: keys (not values — values are redacted post-SW-01) carry
+// control characters and annotation syntax.
+
+#[test]
+fn gha_annotation_from_a_hostile_key_is_exactly_one_line() {
+    let schema = r#"
+version: "1"
+project:
+  name: "test"
+stages:
+  local:
+    providers:
+      - type: env_file
+        path: ".env.local"
+secrets:
+  "A\n::warning::FORGED":
+    required: [local]
+"#;
+    let dir = TempDir::new().unwrap();
+    fs::write(dir.path().join("secretweaver.yaml"), schema).unwrap();
+    fs::write(dir.path().join(".env.local"), "").unwrap();
+
+    let out = sw()
+        .arg("validate")
+        .arg("--stage")
+        .arg("local")
+        .arg("--format")
+        .arg("github-actions")
+        .arg("-c")
+        .arg(dir.path().join("secretweaver.yaml"))
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let annotation_lines: Vec<&str> = stdout.lines().filter(|l| l.starts_with("::")).collect();
+    assert_eq!(
+        annotation_lines.len(),
+        1,
+        "want exactly one annotation line, got {annotation_lines:?}"
+    );
+    assert!(
+        !stdout.lines().any(|l| l.starts_with("::warning")),
+        "forged ::warning annotation appeared: {stdout}"
+    );
+}
+
+#[test]
+fn gha_annotation_properties_survive_a_hostile_key() {
+    let schema = "
+version: \"1\"
+project:
+  name: \"test\"
+stages:
+  local:
+    providers:
+      - type: env_file
+        path: \".env.local\"
+secrets:
+  \"A\\u001bB:C,D%E\\r\\nF\":
+    required: [local]
+";
+    let dir = TempDir::new().unwrap();
+    fs::write(dir.path().join("secretweaver.yaml"), schema).unwrap();
+    fs::write(dir.path().join(".env.local"), "").unwrap();
+
+    let out = sw()
+        .arg("validate")
+        .arg("--stage")
+        .arg("local")
+        .arg("--format")
+        .arg("github-actions")
+        .arg("-c")
+        .arg(dir.path().join("secretweaver.yaml"))
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stripped: String = stdout.chars().filter(|c| *c != '\n').collect();
+    assert!(
+        !stripped.chars().any(|c| c.is_control()),
+        "control bytes in gha output: {stripped:?}"
+    );
+    let annotation_lines: Vec<&str> = stdout.lines().filter(|l| l.starts_with("::")).collect();
+    assert_eq!(annotation_lines.len(), 1, "want one annotation: {annotation_lines:?}");
+    let line = annotation_lines[0];
+    assert!(
+        line.starts_with("::error ") || line.starts_with("::warning "),
+        "annotation level not intact: {line}"
+    );
+    let props = line
+        .strip_prefix("::error ")
+        .or_else(|| line.strip_prefix("::warning "))
+        .and_then(|rest| rest.split("::").next())
+        .unwrap();
+    assert!(
+        !props.contains(','),
+        "hostile key split the property list: props={props:?} line={line}"
+    );
+    assert!(
+        line.contains("A?B"),
+        "hostile name not displayed in sanitized form: {line}"
+    );
+}
