@@ -79,13 +79,21 @@ decrypt_val() { # per-record decrypting read — what the PROVIDER sees (the lis
   jq -r '.value // empty' "$WORK/resp.json" 2>/dev/null
 }
 
-create_env() { # create_env <key> <value> <type> <target-json> [gitBranch]
+create_env() { # create_env <key> <value> <type> <target-json> [gitBranch] [soft]
   local body
   say "  seeding $1 (type $3, target $4${5:+, gitBranch $5})"
   body=$(jq -n --arg k "$1" --arg v "$2" --arg t "$3" --argjson tg "$4" --arg g "${5:-}" \
     '{key:$k, value:$v, type:$t, target:$tg} + (if $g=="" then {} else {gitBranch:$g} end)')
   vreq POST "/v10/projects/$VERCEL_PROJECT_ID/env$TEAM_P" "$body" >/dev/null
-  [ "$CODE" = 200 ] || [ "$CODE" = 201 ] || bad "create $1 (HTTP $CODE)"
+  if [ "$CODE" = 200 ] || [ "$CODE" = 201 ]; then
+    :
+  elif [ "${6:-}" = "soft" ]; then
+    # A rejection the runbook EXPECTS (e.g. a gitBranch record needs a
+    # connected Git repository) informs the fallback — it is not a failure.
+    say "  create $1 not accepted (HTTP $CODE) — expected in some projects"
+  else
+    bad "create $1 (HTTP $CODE)"
+  fi
 }
 
 cleanup() {
@@ -148,7 +156,7 @@ say ""
 say "── 5a: push over a sensitive record + a gitBranch twin ──"
 create_env SWLIVE_KEY "seed-5a-old" sensitive '["production"]'
 BRANCH_MODE="gitBranch"
-create_env SWLIVE_KEY "seed-branch" encrypted '["preview"]' "sw-live-test"
+create_env SWLIVE_KEY "seed-branch" encrypted '["preview"]' "sw-live-test" soft
 if [ -z "$(rec_id SWLIVE_KEY sw-live-test)" ]; then
   say "  gitBranch twin rejected (reason above; likely no Git repository connected)"
   say "  falling back to a different-target twin — the branch-specific F5 rule stays unit-pinned"
@@ -216,7 +224,8 @@ fi
 if [ -z "${SKIP5B:-}" ]; then
 "$SW" -c secretweaver.yaml pull --stage production --output out5b.env | tee out5b.txt
 say "  observed out5b.env (values redacted to shape):"
-awk -F= '{ v=substr($0, index($0,"=")+1); gsub(/^"|"$/, "", v);
+awk -F= 'index($0,"=")==0 { next }
+  { v=substr($0, index($0,"=")+1); gsub(/^"|"$/, "", v);
   if (v=="****" || v=="***") print "    " $1 "=<MASK>";
   else if (v=="") print "    " $1 "=<value len 0 (empty)>";
   else if (substr(v,1,4)=="eyJ2") print "    " $1 "=<undecrypted envelope (len " length(v) ")>";
