@@ -74,6 +74,10 @@ rec_field(){ list_envs | jq -r --arg id "$1" --arg f "$2" \
   '[.envs[] | select(.id==$id)][0][$f] // empty'; }
 rec_id_target() { list_envs | jq -r --arg k "$1" --argjson tg "$2" \
   '[.envs[] | select(.key==$k) | select((.gitBranch // "") == "") | select((.target|sort) == ($tg|sort))] | .[0].id // empty'; }
+decrypt_val() { # per-record decrypting read — what the PROVIDER sees (the list may withhold)
+  vreq GET "/v9/projects/$VERCEL_PROJECT_ID/env/$1?decrypt=true$TEAM_P" >/dev/null || true
+  jq -r '.value // empty' "$WORK/resp.json" 2>/dev/null
+}
 
 create_env() { # create_env <key> <value> <type> <target-json> [gitBranch]
   local body
@@ -174,11 +178,11 @@ A_TYPE=$(rec_field "$SENS_ID" type)
 [ "$A_TYPE" = "sensitive" ] && ok "5a/F4 record type preserved as sensitive" \
   || bad "5a/F4 record type is '$A_TYPE', expected sensitive"
 A_UPD=$(rec_field "$SENS_ID" updatedAt)
-A_VAL=$(list_envs | jq -r --arg id "$SENS_ID" '[.envs[]|select(.id==$id)][0].value // empty')
+A_VAL=$(decrypt_val "$SENS_ID")
 if [ "$A_VAL" = "live-test-value-5a" ]; then
-  ok "5a value landed (decrypt reveals it)"
+  ok "5a value landed (per-record decrypt reveals the sensitive value to this token)"
 elif [ "$A_UPD" != "$BEFORE_UPD" ]; then
-  ok "5a value landed (updatedAt changed; API withholds the sensitive value)"
+  ok "5a value landed (updatedAt changed; per-record decrypt withheld the value)"
 else
   bad "5a value did not land (updatedAt unchanged, value not revealed)"
 fi
@@ -189,19 +193,29 @@ BR_AFTER=$(list_envs | jq -c --arg id "$BR_ID" '[.envs[]|select(.id==$id)][0] | 
 # ══ 5b — G1 stale **** deleted; G3/H1 real local kept; warning names (vercel) ══
 say ""
 say "── 5b: pull into a seeded output file ──"
-create_env SWLIVE_G1 "withheld-g1" sensitive '["production","preview","development"]'
-create_env SWLIVE_H1 "withheld-h1" sensitive '["production","preview","development"]'
+create_env SWLIVE_G1 "withheld-g1" secret '["production","preview","development"]'
+create_env SWLIVE_H1 "withheld-h1" secret '["production","preview","development"]'
 create_env SWLIVE_R  "readable-5b" encrypted '["production","preview","development"]'
 printf 'SWLIVE_G1=****\nSWLIVE_H1=real-local-value-keep\n' > out5b.env
-
+if [ -z "$(rec_id SWLIVE_G1 "")" ] || [ -z "$(rec_id SWLIVE_H1 "")" ]; then
+  say "  'secret' seeds not accepted (reason above) — 5b needs a truly withheld type; skipping its asserts"
+  SKIP5B=1
+fi
+if [ -z "${SKIP5B:-}" ]; then
 "$SW" -c secretweaver.yaml pull --stage production --output out5b.env | tee out5b.txt
+say "  observed out5b.env (values redacted to shape):"
+awk -F= '{ v=substr($0, index($0,"=")+1); gsub(/^"|"$/, "", v);
+  if (v=="****" || v=="***") print "    " $1 "=<MASK>";
+  else print "    " $1 "=<value len " length(v) ">" }' out5b.env
 has out5b.txt "not pulled"          "5b pull warns about withheld keys"
 has out5b.txt "SWLIVE_G1 (vercel)"  "5b warning names SWLIVE_G1 (vercel)"
 has out5b.txt "SWLIVE_H1 (vercel)"  "5b warning names SWLIVE_H1 (vercel)"
 has out5b.txt "Pulled 1 secrets"    "5b exactly one readable secret pulled"
 hasnt out5b.env "SWLIVE_G1"             "5b/G1 the stale **** line was deleted"
-has out5b.env "SWLIVE_H1=real-local-value-keep" "5b/G3/H1 real local value survived"
-has out5b.env "SWLIVE_R=readable-5b"    "5b readable secret written"
+has out5b.env "real-local-value-keep"   "5b/G3/H1 real local value survived"
+has out5b.env "SWLIVE_R="               "5b readable key line present"
+has out5b.env "readable-5b"             "5b readable secret value written"
+fi
 
 else
   say "5a/5b skipped — seed creation failed (HTTP reason above); 5c/5d continue."

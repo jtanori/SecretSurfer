@@ -256,8 +256,10 @@ The API never reports `unchanged` (existence decides `created`/`updated`).
 
 **Values are readable only when Vercel returns them decrypted.** `plain`
 values come back on the list; `encrypted` values are read back through
-the decrypting record read. Anything Vercel withholds (`sensitive`,
-`secret`, `system`) is shown masked (`****`), is **not** format-checked
+the decrypting record read. Anything Vercel withholds — typically
+`secret`/`system`, or `sensitive` from tokens without write access
+(a `sensitive` value IS returned to a write-access token) — is shown
+masked (`****`), is **not** format-checked
 by `validate`, and is **not** written by `pull` — the same treatment
 write-only providers' keys get. `pull` reports what it skipped, naming
 the provider: `⚠ N secret(s) not pulled — the provider will not return

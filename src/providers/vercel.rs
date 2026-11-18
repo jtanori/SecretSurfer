@@ -17,7 +17,9 @@
 //! - **A value is readable only when the API returned it decrypted.**
 //!   `plain` values come back on the list; `encrypted` values are fetched
 //!   per record through the decrypting read; anything the API withholds
-//!   (`sensitive`, `secret`, `system`) is a masked placeholder with
+//!   (typically `secret`/`system`, or `sensitive` from tokens without
+//!   write access — a `sensitive` value IS returned to a write-access
+//!   token) is a masked placeholder with
 //!   `write_only=true` metadata, so `validate` does not format-check it and
 //!   `pull` never writes it (the checker and orchestrator already honor
 //!   that metadata).
