@@ -49,7 +49,7 @@ pub enum ValidationIssue {
     InvalidFormat {
         secret: String,
         expected: String,
-        got: String,
+        got_len: usize,
     },
     PatternMismatch {
         secret: String,
@@ -68,7 +68,7 @@ pub enum ValidationIssue {
     InvalidEnum {
         secret: String,
         allowed: Vec<String>,
-        got: String,
+        got_len: usize,
     },
 }
 

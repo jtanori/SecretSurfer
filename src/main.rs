@@ -528,8 +528,13 @@ fn format_issue(issue: &ValidationIssue) -> String {
         ValidationIssue::SkippedDueToDependency { missing_dep, .. } => {
             format!("skipped ({} not set)", missing_dep)
         }
-        ValidationIssue::InvalidFormat { expected, got, .. } => {
-            format!("invalid format: expected {}, got '{}'", expected, got)
+        ValidationIssue::InvalidFormat {
+            expected, got_len, ..
+        } => {
+            format!(
+                "invalid format: expected {} (value redacted: len={})",
+                expected, got_len
+            )
         }
         ValidationIssue::PatternMismatch { pattern, .. } => {
             format!("pattern mismatch: {}", pattern)
@@ -540,8 +545,14 @@ fn format_issue(issue: &ValidationIssue) -> String {
         ValidationIssue::TooLong { max, actual, .. } => {
             format!("too long: {} > {}", actual, max)
         }
-        ValidationIssue::InvalidEnum { allowed, got, .. } => {
-            format!("invalid enum: '{}' not in [{}]", got, allowed.join(", "))
+        ValidationIssue::InvalidEnum {
+            allowed, got_len, ..
+        } => {
+            format!(
+                "invalid enum: value not in [{}] (value redacted: len={})",
+                allowed.join(", "),
+                got_len
+            )
         }
     }
 }

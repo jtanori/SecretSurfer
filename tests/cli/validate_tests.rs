@@ -251,3 +251,145 @@ secrets:
         .failure()
         .code(1);
 }
+
+// ─── SW-01: rejected values must never be echoed (#102) ─────
+// Red-first: each asserts the sentinel value is absent from stdout AND
+// stderr while the secret name and issue class survive.
+
+const SW01_SCHEMA: &str = r#"
+version: "1"
+project:
+  name: "test"
+stages:
+  local:
+    providers:
+      - type: env_file
+        path: ".env.local"
+secrets:
+  BAD_URL:
+    required: [local]
+    format: url
+    sensitive: true
+  LOG_LEVEL:
+    required: [local]
+    format: enum
+    enum_values: [debug, info, warn, error]
+    sensitive: true
+"#;
+
+fn sw01_run(env_content: &str, format_arg: Option<&str>) -> (String, String) {
+    let dir = setup(SW01_SCHEMA, ".env.local", env_content);
+    let mut cmd = sw();
+    cmd.arg("validate")
+        .arg("--stage")
+        .arg("local")
+        .arg("-c")
+        .arg(dir.path().join("secretweaver.yaml"));
+    if let Some(f) = format_arg {
+        cmd.arg("--format").arg(f);
+    }
+    let out = cmd.output().unwrap();
+    (
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+#[test]
+fn validate_never_echoes_a_rejected_value_in_human_output() {
+    const SENTINEL: &str = "SENTINEL_REJECTED_VALUE_9x";
+    let (stdout, stderr) = sw01_run(&format!("BAD_URL={SENTINEL}\nLOG_LEVEL=debug\n"), None);
+    assert!(
+        !stdout.contains(SENTINEL),
+        "human stdout echoed the rejected value: {stdout}"
+    );
+    assert!(
+        !stderr.contains(SENTINEL),
+        "human stderr echoed the rejected value: {stderr}"
+    );
+    assert!(stdout.contains("BAD_URL"), "secret name lost: {stdout}");
+    assert!(
+        stdout.contains("invalid format"),
+        "issue class lost: {stdout}"
+    );
+}
+
+#[test]
+fn validate_never_echoes_a_rejected_value_in_json_output() {
+    const SENTINEL: &str = "SENTINEL_REJECTED_VALUE_9x";
+    let (stdout, stderr) = sw01_run(
+        &format!("BAD_URL={SENTINEL}\nLOG_LEVEL=debug\n"),
+        Some("json"),
+    );
+    assert!(
+        !stdout.contains(SENTINEL),
+        "json stdout echoed the rejected value: {stdout}"
+    );
+    assert!(
+        !stderr.contains(SENTINEL),
+        "json stderr echoed the rejected value: {stderr}"
+    );
+    assert!(stdout.contains("BAD_URL"), "secret name lost: {stdout}");
+    assert!(
+        stdout.contains("invalid format"),
+        "issue class lost: {stdout}"
+    );
+}
+
+#[test]
+fn validate_never_echoes_a_rejected_value_in_github_actions_output() {
+    const SENTINEL: &str = "SENTINEL_REJECTED_VALUE_9x";
+    let (stdout, stderr) = sw01_run(
+        &format!("BAD_URL={SENTINEL}\nLOG_LEVEL=debug\n"),
+        Some("github-actions"),
+    );
+    assert!(
+        !stdout.contains(SENTINEL),
+        "gha stdout echoed the rejected value: {stdout}"
+    );
+    assert!(
+        !stderr.contains(SENTINEL),
+        "gha stderr echoed the rejected value: {stderr}"
+    );
+    assert!(stdout.contains("BAD_URL"), "secret name lost: {stdout}");
+    assert!(
+        stdout.contains("invalid format"),
+        "issue class lost: {stdout}"
+    );
+}
+
+#[test]
+fn validate_reports_the_value_length_for_a_rejected_value() {
+    const SENTINEL: &str = "SENTINEL_REJECTED_VALUE_9x";
+    let (stdout, _stderr) = sw01_run(&format!("BAD_URL={SENTINEL}\nLOG_LEVEL=debug\n"), None);
+    assert!(
+        stdout.contains(&format!("len={}", SENTINEL.len())),
+        "length descriptor missing (want len={}): {stdout}",
+        SENTINEL.len()
+    );
+}
+
+#[test]
+fn enum_rejection_names_allowed_values_but_not_the_value() {
+    const SENTINEL: &str = "SENTINEL_BAD_ENUM_42";
+    let (stdout, stderr) = sw01_run(&format!("BAD_URL=https://ok.example\nLOG_LEVEL={SENTINEL}\n"), None);
+    assert!(
+        !stdout.contains(SENTINEL),
+        "stdout echoed the rejected enum value: {stdout}"
+    );
+    assert!(
+        !stderr.contains(SENTINEL),
+        "stderr echoed the rejected enum value: {stderr}"
+    );
+    for allowed in ["debug", "info", "warn", "error"] {
+        assert!(
+            stdout.contains(allowed),
+            "allowed value {allowed} not named: {stdout}"
+        );
+    }
+    assert!(stdout.contains("LOG_LEVEL"), "secret name lost: {stdout}");
+    assert!(
+        stdout.contains("invalid enum"),
+        "issue class lost: {stdout}"
+    );
+}
