@@ -29,6 +29,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Independent v0.2.0 security and release-readiness audit**:
+  `docs/engineering/security-audit-2026-11-v0.2.0.md` records a NO-GO decision
+  at `9f0edbe`, eleven findings (SW-01…SW-11) with fixes and acceptance
+  criteria, the coverage matrix and the release gate. Findings are tracked as
+  #102…#110, #73 and #7.
+
 - **Vercel provider** (#13, FR-PRV-5, FR-PRV-1): project env variables
   through the Vercel REST API. `push` creates/updates variables as type
   `encrypted` for the configured targets (default production, preview,
