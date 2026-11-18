@@ -28,10 +28,8 @@ OWNER="$(gh api user --jq .login)"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 if [ -z "${SW:-}" ]; then
   SW="$REPO_ROOT/target/release/secretweaver"
-  if [ ! -x "$SW" ]; then
-    echo "Building secretweaver (release)..."
-    (cd "$REPO_ROOT" && cargo build --release --locked)
-  fi
+  echo "Building secretweaver (release)..."   # always: a stale binary is worse than a slow build
+  (cd "$REPO_ROOT" && cargo build --release --locked)
 fi
 [ -x "$SW" ] || { echo "secretweaver binary not found at $SW" >&2; exit 2; }
 SW="$(cd "$(dirname "$SW")" && pwd)/$(basename "$SW")"

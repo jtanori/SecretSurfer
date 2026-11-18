@@ -25,10 +25,8 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 if [ -z "${SW:-}" ]; then
   SW="$REPO_ROOT/target/release/secretweaver"
-  if [ ! -x "$SW" ]; then
-    echo "Building secretweaver (release)..."
-    (cd "$REPO_ROOT" && cargo build --release --locked)
-  fi
+  echo "Building secretweaver (release)..."   # always: a stale binary is worse than a slow build
+  (cd "$REPO_ROOT" && cargo build --release --locked)
 fi
 [ -x "$SW" ] || { echo "secretweaver binary not found at $SW" >&2; exit 2; }
 SW="$(cd "$(dirname "$SW")" && pwd)/$(basename "$SW")"  # absolute — the script cd's into $WORK
@@ -63,7 +61,7 @@ vreq() {
     CODE=$(curl -sS -o "$out" -w '%{http_code}' -X "$m" -H "Authorization: Bearer $VERCEL_TOKEN" "$API$p")
   fi
   if [ "$CODE" -ge 400 ] 2>/dev/null; then
-    say "  (HTTP $CODE: $(jq -r '.error.message // .message // tostring' "$out" 2>/dev/null | head -c 300))"
+    say "  (HTTP $CODE: $(jq -r '.error.message // .message // tostring' "$out" 2>/dev/null | head -c 300))" >&2
   fi
   cat "$out"
 }
@@ -74,6 +72,8 @@ rec_id()   { list_envs | jq -r --arg k "$1" --arg g "${2:-}" \
   '[.envs[] | select(.key==$k) | select((.gitBranch // "") == $g)] | .[0].id // empty'; }
 rec_field(){ list_envs | jq -r --arg id "$1" --arg f "$2" \
   '[.envs[] | select(.id==$id)][0][$f] // empty'; }
+rec_id_target() { list_envs | jq -r --arg k "$1" --argjson tg "$2" \
+  '[.envs[] | select(.key==$k) | select((.gitBranch // "") == "") | select((.target|sort) == ($tg|sort))] | .[0].id // empty'; }
 
 create_env() { # create_env <key> <value> <type> <target-json> [gitBranch]
   local body
@@ -108,6 +108,7 @@ stages:
       - type: vercel
         project_id: "$VERCEL_PROJECT_ID"
 $TEAM_LINE
+        target: ["production"]
         token_env_var: "VERCEL_TOKEN"
   envonly:
     providers:
@@ -120,6 +121,7 @@ $TEAM_LINE
       - type: vercel
         project_id: "$VERCEL_PROJECT_ID"
 $TEAM_LINE
+        target: ["production"]
         token_env_var: "VERCEL_TOKEN"
 secrets:
   SWLIVE_KEY:      { required: [] }
@@ -140,10 +142,21 @@ say "── secretweaver Vercel live checks 5a–5d (project $VERCEL_PROJECT_ID)
 # ══ 5a — F4 type preserved on update; F5 gitBranch record never retargeted ══
 say ""
 say "── 5a: push over a sensitive record + a gitBranch twin ──"
-create_env SWLIVE_KEY "seed-5a-old" sensitive '["production","preview","development"]'
-create_env SWLIVE_KEY "seed-branch" encrypted '["preview"]' "feat/sw-live"
-SENS_ID=$(rec_id SWLIVE_KEY "")
-BR_ID=$(rec_id SWLIVE_KEY "feat/sw-live")
+create_env SWLIVE_KEY "seed-5a-old" sensitive '["production"]'
+BRANCH_MODE="gitBranch"
+create_env SWLIVE_KEY "seed-branch" encrypted '["preview"]' "sw-live-test"
+if [ -z "$(rec_id SWLIVE_KEY sw-live-test)" ]; then
+  say "  gitBranch twin rejected (reason above; likely no Git repository connected)"
+  say "  falling back to a different-target twin — the branch-specific F5 rule stays unit-pinned"
+  BRANCH_MODE="target"
+  create_env SWLIVE_KEY "seed-twin" encrypted '["preview"]'
+fi
+SENS_ID=$(rec_id_target SWLIVE_KEY '["production"]')
+if [ "$BRANCH_MODE" = "gitBranch" ]; then
+  BR_ID=$(rec_id SWLIVE_KEY "sw-live-test")
+else
+  BR_ID=$(rec_id_target SWLIVE_KEY '["preview"]')
+fi
 if [ -z "$SENS_ID" ] || [ -z "$BR_ID" ]; then
   bad "5a seed records created (see the HTTP reason above)"
   SKIP5AB=1
@@ -170,8 +183,8 @@ else
   bad "5a value did not land (updatedAt unchanged, value not revealed)"
 fi
 BR_AFTER=$(list_envs | jq -c --arg id "$BR_ID" '[.envs[]|select(.id==$id)][0] | {value,type,target,gitBranch}')
-[ "$BR_BEFORE" = "$BR_AFTER" ] && ok "5a/F5 gitBranch record untouched (never retargeted)" \
-  || bad "5a/F5 gitBranch record changed: $BR_BEFORE -> $BR_AFTER"
+[ "$BR_BEFORE" = "$BR_AFTER" ] && ok "5a/F5 twin record ($BRANCH_MODE) untouched (never retargeted)" \
+  || bad "5a/F5 twin record ($BRANCH_MODE) changed: $BR_BEFORE -> $BR_AFTER"
 
 # ══ 5b — G1 stale **** deleted; G3/H1 real local kept; warning names (vercel) ══
 say ""
