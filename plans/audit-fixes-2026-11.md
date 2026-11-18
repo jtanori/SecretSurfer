@@ -27,7 +27,10 @@
   1–5) has evidence recorded against it.** This plan produces that evidence;
   it does not preempt it.
 - The stray `.env` with a live-looking `VERCEL_TOKEN` in the auditor's working
-  tree (§2.5) is an operator action: **rotate that token** (maintainer ask M4).
+  tree (§2.5) is **closed (maintainer, 2026-11-18): the token was never
+  exposed** — the audit's rotation action is conditional on the file having
+  left the machine, which it did not. No rotation required; ask M4 is
+  retracted.
 
 ## 1. Release-gate mapping
 
@@ -515,8 +518,9 @@ and run `plans/release-73.md` §3 with these additions:
   audit GO condition 2 is explicitly re-reviewed and amended first.
 - **M3.** Merge order sign-off: PR-A first (blocker), then B/C/D in any
   order, then the #101 refresh, then §7.
-- **M4.** Rotate the `VERCEL_TOKEN` that lived in the auditor's untracked
-  `.env` (audit §2.5).
+- **M4.** ~~Rotate the `VERCEL_TOKEN`~~ — **closed 2026-11-18 (maintainer):
+  the token was never exposed**; the audit's rotation action is conditional
+  ("if the file may have left the machine") and the condition did not occur.
 - **M5.** If the sandbox cannot run `cargo dist init`, run it once locally
   and commit the generated workflow (one command); PR-D verifies it against
   the 0.22.0 template.
