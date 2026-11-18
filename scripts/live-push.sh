@@ -71,11 +71,11 @@ export GITHUB_TOKEN="$(gh auth token)"
 "$SW" -c "$WORK/secretweaver.yaml" push --stage production --from "$WORK/live.env"
 
 echo "── 4. verify: each scope reached exactly once (names only) ──"
-gh api "repos/$OWNER/$LIVE_REPO/secrets/GHA_LIVE_REPO_TEST" --jq .name
+gh api "repos/$OWNER/$LIVE_REPO/actions/secrets/GHA_LIVE_REPO_TEST" --jq .name
 gh api "repos/$OWNER/$LIVE_REPO/environments/sw-live-test/secrets/GHA_LIVE_ENV_TEST" --jq .name
 
 echo "── 5. cleanup: delete the two test secrets (repo kept as evidence) ──"
-gh api -X DELETE "repos/$OWNER/$LIVE_REPO/secrets/GHA_LIVE_REPO_TEST"
+gh api -X DELETE "repos/$OWNER/$LIVE_REPO/actions/secrets/GHA_LIVE_REPO_TEST"
 gh api -X DELETE "repos/$OWNER/$LIVE_REPO/environments/sw-live-test/secrets/GHA_LIVE_ENV_TEST"
 
 echo ""
