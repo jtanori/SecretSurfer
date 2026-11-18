@@ -1,11 +1,11 @@
 # Audit fix plan — 2026-11 security audit (SW-01 … SW-11)
 
-- **Status:** planned; **revision 3 (2026-11-18)** — round-2 review amendments
-  applied (PR #112 verdict, round 2: 3 P1 + 4 P2 corrections). Revision 2
-  applied the nine round-1 amendments (comment 6989604867 /
-  `reviews/pr-112-plan-review-round1.md`; review files are absent from the
-  workspace, so each amendment is implemented from the verdict's concrete
-  "Correction" spec).
+- **Status:** planned; **revision 4 (2026-11-18)** — round-3 review amendments
+  applied (PR #112 verdict, round 3: 2 P1 + 3 P2 corrections). Revision 3
+  applied the seven round-2 corrections; revision 2 the nine round-1
+  amendments (comment 6989604867 / `reviews/pr-112-plan-review-round1.md`;
+  review files are absent from the workspace, so each amendment is
+  implemented from the verdict's concrete "Correction" spec).
 - **Inputs:** `docs/engineering/security-audit-2026-11-v0.2.0.md` (NO-GO,
   target `9f0edbe`), issues #102–#110, comments on #73 (SW-08) and #7 (SW-09).
 - **Purpose:** decision-complete fix specifications. Every choice the audit
@@ -52,7 +52,7 @@
 | **PR-A** `fix(output): values never reach output` | SW-01, SW-02, SW-03 + `check --format github-actions` (SW-11 part) | #102, #103, #104, (part of #110) | One code area: `ValidationIssue` display + `format_issue` + `list` + all output sinks. |
 | **PR-B** `fix(providers): boundary validation and safe writes` | SW-04, SW-05 (+ undeclared-key refusal), SW-06 | #105, #106, #107 | Provider-boundary hardening; three independent commits. |
 | **PR-C** `fix(providers): error text and env_file fidelity` | SW-07, SW-10 | #108, #109 | env_file rewrite semantics + error policy. |
-| **PR-D** `chore(security): supply chain, release workflow, docs` | SW-08 (workflow part), SW-09, SW-11 (docs part) | #73, #7, #110 | Config/docs/supply-chain; no runtime code. |
+| **PR-D** `chore(security): supply chain, release workflow, docs` | SW-08 (workflow + live-script run-safety), SW-09, SW-11 (docs part) | #73, #7, #110 | Config/docs/supply-chain plus release-gate tooling; no runtime crate code. |
 
 Then: refresh **PR #101** (release notes fold in the audit fixes and the gate
 outcome), merge it, and run the §7 release sequence. PR-A lands first
@@ -255,7 +255,12 @@ spec:
    O_NOFOLLOW|O_WRONLY, 0600)`; write + `fsync`; restore the replaced
    target's permission bits; `renameat` within the pinned directory (rename
    replaces a swapped-in symlink rather than following it); `fsync` the
-   parent fd. Any error removes the temp; the target is untouched.
+   parent fd. **The successful `renameat` is the commit point (round-3
+   amendment):** any failure *before* it removes the temp and leaves the
+   target untouched; a failure *after* it — the parent-directory `fsync` —
+   is reported as a durability error, verbatim
+   `write of {path} committed but durability is unconfirmed (fsync failed: {os_error})`,
+   and never claims the target was unchanged.
 3. **Symlink leaf refusal (all platforms):**
    `refusing to write {path}: path component {component} is a symbolic link -> {target}; pass the real path`
 4. **Guarantee, stated exactly:** on Unix, writes are **component-swap
@@ -277,7 +282,12 @@ spec:
   symlink to a victim dir and back while the foreground writes repeatedly;
   the victim never receives content and no write lands outside the pinned
   tree)
-- `failed_write_leaves_the_previous_file_intact` (read-only directory)
+- `failure_before_rename_leaves_the_previous_file_intact` (read-only
+  directory; round-3 rename — the guarantee is scoped to pre-commit
+  failures)
+- `post_rename_fsync_failure_reports_durability_uncertain` (unit, via a
+  test-only fsync fault hook: the error is the frozen durability message,
+  and no "unchanged" claim is made)
 - `no_temp_files_are_left_behind`
 
 ## 5. PR-C — fidelity and error text (SW-07, SW-10)
@@ -311,9 +321,13 @@ filtered** (a request id is response-controlled data like any other):
 
 `{provider} {op} failed: HTTP {status} (request id {id}){hint_suffix}`
 
-- `{id}` rule: keep only characters `[A-Za-z0-9:_-]` (anything else → `?`),
-  cap at 64 chars, and **redact** any occurrence of the configured token or
-  the just-submitted value before rendering. If nothing valid remains, the
+- `{id}` rule — **order matters (round-3 amendment): redact first, then
+  filter, then truncate.** On the original response bytes: (1) replace any
+  occurrence of the configured token or the just-submitted value with
+  `REDACTED`; (2) keep only `[A-Za-z0-9:_-]` (anything else → `?`);
+  (3) cap at 64 chars. Filtering or truncating first could mangle a
+  reflected credential so the full secret no longer matches (e.g. one
+  crossing the 64-char boundary). If nothing valid remains, the
   ` (request id …)` clause is omitted entirely.
 - `{hint_suffix}` is one of the existing local hints (e.g. `: check the
   token's scopes (401/403)`) or empty. No `--verbose` flag (the request id
@@ -327,6 +341,10 @@ filtered** (a request id is response-controlled data like any other):
   mock whose request-id header contains a secret sentinel, control bytes and
   300 garbage chars; output shows at most 64 `[A-Za-z0-9:_-]` chars, no
   sentinel, no control bytes; a fully-invalid id omits the clause)
+- `request_id_secret_across_the_truncation_boundary_is_redacted` (round-3:
+  the sentinel straddles the 64-char cap; redaction-first still removes it)
+- `request_id_redaction_precedes_filtering` (round-3: sentinel carrying
+  base64 `+/=` characters the charset filter would otherwise alter)
 - `provider_error_reports_status_request_id_and_hint`
 
 ## 6. PR-D — supply chain and docs (SW-08, SW-09, SW-11)
@@ -341,21 +359,46 @@ upload to the GitHub Release) and the `dist plan` PR check. Generation:
 M5); the PR body pastes the `cargo dist plan` output.
 
 **Artifact integrity (round-2 amendment).**
-- **Signed manifest:** the release publishes `SHA256SUMS` **plus a detached
-  signature `SHA256SUMS.sig`**, made with the **same signing identity as the
-  annotated tag** (M2: GPG → `gpg --detach-sign --armor`; SSH →
-  `ssh-keygen -Y sign`). The exact verification command for a clean machine
+- **Signed manifest — signed before publication (round-3 amendment):** the
+  release is created as a **draft**; `SHA256SUMS` plus a detached signature
+  `SHA256SUMS.sig`, made with the **same signing identity as the annotated
+  tag** (M2: GPG → `gpg --detach-sign --armor`; SSH → `ssh-keygen -Y sign`),
+  are attached before the release becomes public. Signing inside the
+  workflow is rejected deliberately: it would place the release signing key
+  in CI secrets — a new attack surface — and the identity is the
+  maintainer's. The exact clean-machine verification command
   (`gpg --verify …` or `ssh-keygen -Y verify -f allowed_signers …`) is
   recorded verbatim in `RELEASE_NOTES.md` and on #73 and **executed** there.
-  A signed source tag alone does not authenticate the manifest; both are
-  required, and checksums alone are explicitly not an integrity signature.
-- **Reproducible rebuild, pinned inputs:** rebuild from the tagged source at
-  its exact SHA, with `cargo dist` 0.22.0 (pinned in `dist-workspace.toml`)
-  and the Rust toolchain version recorded in the release workflow's build
-  log. **Every artifact listed in `SHA256SUMS`** — all five target archives
-  and any installer files listed — is rebuilt and compared hash-by-hash. The
-  comparison table (artifact · published hash · rebuilt hash · match) is
-  recorded on #73 against the exact tag. Any mismatch is a release incident.
+  **Verification of the complete asset set** — every asset hashed against
+  `SHA256SUMS`, the manifest signature, and the tag signature —
+  **precedes publication** (`gh release publish`). A signed source tag alone
+  does not authenticate the manifest; checksums alone are explicitly not an
+  integrity signature.
+- **Live-script run-safety (round-3 amendment):** `vercel-live-5a-5d.sh`
+  gains a unique per-run key prefix and deletes **only the record ids it
+  created in that run** (pre-existing `SWLIVE_` records are reported and
+  preserved); `live-push.sh` deletes only secrets it created
+  (created-vs-updated tracked per run), reporting pre-existing ones. These
+  are release-gate tooling and land in PR-D.
+- **Reproducible rebuild — every input pinned (round-3 amendment):**
+  - **Rust toolchain:** pinned **exactly** in `rust-toolchain.toml`
+    (`channel = "x.y.z"` — the current stable at PR-D time; PR-D records
+    the chosen version). The release workflow and any rebuild read that
+    file; no `@stable` or mutable toolchain selection anywhere in the
+    release path.
+  - **Build image/OS:** the workflow pins dated runner images per target
+    (e.g. `ubuntu-24.04`, `macos-15`, `windows-2022` — never `-latest`);
+    the independent rebuild uses the same image versions.
+  - **Flags/environment:** `cargo dist` 0.22.0 (pinned in
+    `dist-workspace.toml`), `--locked`, release profile, `RUSTFLAGS`
+    unset (recorded as empty), `SOURCE_DATE_EPOCH` set to the tag commit
+    time.
+  All four input classes (tag SHA · toolchain · image per target ·
+  flags/env) are recorded in the comparison-table header on #73.
+  **Every artifact listed in `SHA256SUMS`** — all five target archives and
+  any installer files listed — is rebuilt and compared hash-by-hash
+  (artifact · published hash · rebuilt hash · match). Any mismatch is a
+  release incident.
 
 ### SW-09 — action pinning and merge controls (#7)
 
@@ -435,21 +478,31 @@ and run `plans/release-73.md` §3 with these additions:
      and targets are identified and confirmed **first** (default: `ssv-live`
      with production/preview/development); no Vercel record is created,
      updated or deleted before the maintainer's explicit approval, including
-     the cleanup deletions.
+     the cleanup deletions. **Run-scoped cleanup (round-3 amendment):** the
+     script uses a unique per-run key prefix and deletes **only the record
+     ids it created in that run**; pre-existing `SWLIVE_` records are
+     reported at start and preserved, never deleted. `scripts/live-push.sh`
+     tracks created-vs-updated the same way — a pre-existing test secret is
+     reported and left in place at cleanup. Both script changes land in
+     PR-D (§6).
 4. Release commit + **signed annotated tag** (`git tag -s v0.2.0`; `git tag
    -v` verified) — **hard prerequisite** (M2). If no signing key is
    available the release is **postponed** (NO-GO stands) unless audit GO
    condition 2 is explicitly re-reviewed and amended before release.
-5. `gh release create v0.2.0 --notes-file RELEASE_NOTES.md` — the release
-   workflow attaches the platform matrix and `SHA256SUMS`; the maintainer
-   signs `SHA256SUMS` with the tag identity and attaches `SHA256SUMS.sig`.
-6. **Independent clean rebuild** (pinned inputs per §6): rebuild every
-   artifact listed in `SHA256SUMS` from the tagged source in a clean,
-   independent environment; compare hash-by-hash with the published assets;
-   verify `SHA256SUMS`, its signature and the tag signature from a clean
-   machine (exact commands recorded in `RELEASE_NOTES.md`); record the
-   comparison table and verification outputs **against the exact tag** on
-   #73 (gate 14).
+5. `gh release create v0.2.0 --draft --notes-file RELEASE_NOTES.md` — the
+   release workflow attaches the platform matrix and `SHA256SUMS` to the
+   **draft**; the maintainer signs `SHA256SUMS` with the tag identity and
+   attaches `SHA256SUMS.sig`. The release stays **unpublished** until
+   step 6's verification of the complete asset set passes.
+6. **Independent clean rebuild + pre-publication verification** (every input
+   pinned per §6): rebuild every artifact listed in `SHA256SUMS` from the
+   tagged source in a clean, independent environment; compare hash-by-hash
+   with the draft assets; verify `SHA256SUMS`, its signature and the tag
+   signature from a clean machine (exact commands recorded in
+   `RELEASE_NOTES.md`); record the comparison table (header: tag SHA ·
+   toolchain · image per target · flags/env) and verification outputs
+   **against the exact tag** on #73 (gate 14). Only then:
+   `gh release publish v0.2.0`.
 7. Fresh-clone smoke against `examples/` (procedure step 6).
 
 ## 8. Maintainer asks (one list, nothing else will be asked)
@@ -484,9 +537,16 @@ and run `plans/release-73.md` §3 with these additions:
 
 No fix PR re-opens a design question decided here; deviations are labeled
 "deviation from plans/audit-fixes-2026-11.md §X" in the PR body with the
-reason. Revision 3 closes the seven round-2 findings: fd-walk no-follow with
-the component-swap guarantee (and race test) (1), signed `SHA256SUMS` +
-pinned reproducible-rebuild comparison (2), approval-gated live runs (3),
-sanitize-before-encode with property encoding (4), external probe executable
-+ stdin lifecycle (5), bounded/filtered request id (6), merge-time review
-date with the postdate no-go rule (7).
+reason. Revision 3 closed the seven round-2 findings (fd-walk no-follow with
+the component-swap guarantee and race test; signed `SHA256SUMS`;
+approval-gated live runs; sanitize-before-encode with property encoding;
+external probe executable and stdin lifecycle; bounded request id;
+merge-time review date). Revision 4 closes the five round-3 findings: every
+rebuild input pinned (toolchain file, runner images, flags/env) recorded in
+the comparison header (1); the release stays a **draft** until the signed
+manifest and complete-asset verification precede `gh release publish` —
+workflow signing rejected for putting the key in CI (2); `renameat` is the
+commit point, with the frozen durability-error text and scoped tests (3);
+request-id redaction runs before filtering/truncation, with
+boundary-crossing tests (4); live scripts delete only what they created,
+with per-run key prefixes (5).
