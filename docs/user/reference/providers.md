@@ -58,6 +58,22 @@ Behavior:
   configures an `env_file` provider.
 - **Format**: `KEY=value` per line, `#` comment lines, blank lines ignored,
   optional matching single/double quotes around values.
+- **Write safety (SW-06)**: writes are atomic (temp file + rename in the
+  target directory) and refuse to follow symlinks anywhere in the path —
+  `refusing to write {path}: path component {component} is a symbolic
+  link -> {target}; pass the real path`. **On Unix, writes are
+  component-swap resistant: a symlink planted anywhere in the path,
+  before or during the write, cannot redirect the write outside the
+  directories pinned by the fd walk** (every path component is opened
+  `O_NOFOLLOW` relative to the previous directory fd; the `renameat` into
+  the pinned directory is the commit point — a failure before it leaves
+  the file untouched, a failure after it is reported as an unconfirmed
+  durability error, never as "unchanged"). New files are `0600`;
+  overwrites keep the file's existing mode. **On non-Unix the walk
+  degrades to check-then-write with a TOCTOU residual**: a local attacker
+  swapping components between the check and the write is out of scope
+  beyond these controls, and the component-swap guarantee does not hold
+  there.
 - **Writing**: values containing whitespace, `#`, `=`, quotes or nothing are
   written double-quoted with `\\` and `\"` escapes; other values are written
   bare. Parent directories are created as needed.

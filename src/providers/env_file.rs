@@ -68,7 +68,7 @@ impl EnvFileProvider {
             content.push_str(&format_line(&entry.key, &entry.value, entry.exported));
             content.push('\n');
         }
-        fs::write(&self.path, content).await?;
+        write_atomic(&self.path, content.as_bytes())?;
         Ok(())
     }
 }
@@ -628,5 +628,517 @@ mod tests {
         let p = EnvFileProvider::new(path.to_str().unwrap().to_string(), true);
         let failures = crate::providers::conformance::run_suite(&p).await;
         assert!(failures.is_empty(), "{failures:#?}");
+    }
+}
+
+/// Test-only fault hook: when armed, the parent-directory fsync step fails
+/// with a simulated error (SW-06 round-3 test).
+#[cfg(test)]
+static FORCE_PARENT_FSYNC_FAILURE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(test)]
+pub(crate) fn force_parent_fsync_failure_for_tests(armed: bool) {
+    FORCE_PARENT_FSYNC_FAILURE.store(armed, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Atomically replace `path` with `content` (SW-06, #107).
+///
+/// On Unix this is a **directory-fd walk from a trusted root**: every path
+/// component is opened with `O_NOFOLLOW` relative to the previous fd (so a
+/// symlink planted anywhere — before or during the write — cannot redirect
+/// the write outside the pinned directories), and the leaf operations run
+/// relative to the verified parent fd. The successful `renameat` is the
+/// commit point: failures before it leave the target untouched; a failure
+/// after it (the parent `fsync`) reports a durability error and never
+/// claims the file was unchanged.
+#[cfg(unix)]
+pub(crate) fn write_atomic(path: &std::path::Path, content: &[u8]) -> Result<(), ProviderError> {
+    use std::os::unix::ffi::OsStrExt;
+
+    let path_display = path.display().to_string();
+    let symlink_refusal = |component: &str, target: &std::path::Path| -> ProviderError {
+        let target_display = std::fs::read_link(target)
+            .map(|t| t.display().to_string())
+            .unwrap_or_else(|_| "?".to_string());
+        ProviderError::Validation(format!(
+            "refusing to write {path_display}: path component {component} is a symbolic link -> {target_display}; pass the real path"
+        ))
+    };
+
+    // The final `Normal` component is the leaf; anything else (root,
+    // trailing `..`, trailing `.`) is refused.
+    let mut components: Vec<std::path::Component> = path.components().collect();
+    let leaf = match components.pop() {
+        Some(std::path::Component::Normal(name)) => name.to_owned(),
+        _ => {
+            return Err(ProviderError::Validation(format!(
+                "refusing to write {path_display}: no file name"
+            )))
+        }
+    };
+
+    // Trusted root: a fd on `/` for absolute paths, on `.` for relative
+    // paths (pinning the cwd).
+    let mut dir_fd = unsafe {
+        let root = if path.is_absolute() { c"/" } else { c"." };
+        libc::open(root.as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY)
+    };
+    if dir_fd < 0 {
+        return Err(std::io::Error::last_os_error().into());
+    }
+
+    // Walk: each component opened relative to the pinned parent fd.
+    let mut partial: std::path::PathBuf = if path.is_absolute() {
+        std::path::PathBuf::from("/")
+    } else {
+        std::path::PathBuf::from("")
+    };
+    for comp in &components {
+        let (name_os, name_c): (&std::ffi::OsStr, std::ffi::CString) = match comp {
+            std::path::Component::CurDir => continue,
+            std::path::Component::RootDir => continue,
+            std::path::Component::Prefix(_) => continue,
+            std::path::Component::ParentDir => (
+                std::ffi::OsStr::new(".."),
+                std::ffi::CString::new("..").unwrap(),
+            ),
+            std::path::Component::Normal(n) => {
+                let c = std::ffi::CString::new(n.as_bytes()).map_err(|_| {
+                    ProviderError::Validation(format!(
+                        "refusing to write {path_display}: path component contains a NUL byte"
+                    ))
+                })?;
+                (n, c)
+            }
+        };
+        partial.push(name_os);
+        let next = unsafe {
+            libc::openat(
+                dir_fd,
+                name_c.as_ptr(),
+                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW,
+            )
+        };
+        if next < 0 {
+            let err = std::io::Error::last_os_error();
+            // A failing component may be a symlink (O_NOFOLLOW reports
+            // ELOOP on some kernels, O_DIRECTORY turns it into ENOTDIR on
+            // others) — ask fstatat rather than trusting the errno.
+            let mut st: libc::stat = unsafe { std::mem::zeroed() };
+            let is_symlink = unsafe {
+                libc::fstatat(dir_fd, name_c.as_ptr(), &mut st, libc::AT_SYMLINK_NOFOLLOW)
+            } == 0
+                && (st.st_mode & libc::S_IFMT) == libc::S_IFLNK;
+            if is_symlink {
+                unsafe { libc::close(dir_fd) };
+                let name = name_os.to_string_lossy().into_owned();
+                return Err(symlink_refusal(&name, &partial));
+            }
+            match err.raw_os_error() {
+                Some(libc::ENOENT) => {
+                    // Create missing components fd-relatively (0755): a
+                    // symlink further up already failed the walk, so this
+                    // cannot be redirected into a victim tree.
+                    if unsafe { libc::mkdirat(dir_fd, name_c.as_ptr(), 0o755) } < 0 {
+                        let e = std::io::Error::last_os_error();
+                        unsafe { libc::close(dir_fd) };
+                        return Err(e.into());
+                    }
+                    let retry = unsafe {
+                        libc::openat(
+                            dir_fd,
+                            name_c.as_ptr(),
+                            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW,
+                        )
+                    };
+                    if retry < 0 {
+                        let e = std::io::Error::last_os_error();
+                        unsafe { libc::close(dir_fd) };
+                        return Err(e.into());
+                    }
+                    unsafe { libc::close(dir_fd) };
+                    dir_fd = retry;
+                }
+                _ => {
+                    unsafe { libc::close(dir_fd) };
+                    return Err(err.into());
+                }
+            }
+        } else {
+            unsafe { libc::close(dir_fd) };
+            dir_fd = next;
+        }
+    }
+
+    let leaf_c = std::ffi::CString::new(leaf.as_bytes()).map_err(|_| {
+        ProviderError::Validation(format!(
+            "refusing to write {path_display}: file name contains a NUL byte"
+        ))
+    })?;
+
+    // Leaf inspection via the pinned parent fd (never follows a symlink).
+    let mut stat: libc::stat = unsafe { std::mem::zeroed() };
+    let have_target = unsafe {
+        libc::fstatat(
+            dir_fd,
+            leaf_c.as_ptr(),
+            &mut stat,
+            libc::AT_SYMLINK_NOFOLLOW,
+        )
+    } == 0;
+    if have_target && (stat.st_mode & libc::S_IFMT) == libc::S_IFLNK {
+        unsafe { libc::close(dir_fd) };
+        let name = leaf.to_string_lossy().into_owned();
+        return Err(symlink_refusal(&name, path));
+    }
+
+    // Temp file in the pinned directory: .{filename}.swtmp-{pid}-{nonce}
+    let nonce = {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static N: AtomicU64 = AtomicU64::new(0);
+        N.fetch_add(1, Ordering::Relaxed)
+            ^ (std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos() as u64)
+                .unwrap_or(0))
+    };
+    let temp_name = format!(
+        ".{}.swtmp-{}-{}",
+        leaf.to_string_lossy(),
+        std::process::id(),
+        nonce
+    );
+    let temp_c = std::ffi::CString::new(temp_name.as_bytes()).unwrap();
+    let tfd = unsafe {
+        libc::openat(
+            dir_fd,
+            temp_c.as_ptr(),
+            libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_WRONLY,
+            0o600,
+        )
+    };
+    if tfd < 0 {
+        let e = std::io::Error::last_os_error();
+        unsafe { libc::close(dir_fd) };
+        return Err(e.into());
+    }
+
+    // Any failure before renameat removes the temp and leaves the target
+    // untouched.
+    let fail_before_commit =
+        |tfd: i32, dir_fd: i32, temp_c: &std::ffi::CString, e: std::io::Error| -> ProviderError {
+            unsafe {
+                libc::close(tfd);
+                libc::unlinkat(dir_fd, temp_c.as_ptr(), 0);
+            }
+            e.into()
+        };
+
+    // Write, fsync the temp, restore the replaced target's mode.
+    let mut written = 0usize;
+    while written < content.len() {
+        let n = unsafe {
+            libc::write(
+                tfd,
+                content[written..].as_ptr() as *const libc::c_void,
+                content.len() - written,
+            )
+        };
+        if n <= 0 {
+            let e = std::io::Error::last_os_error();
+            return Err(fail_before_commit(tfd, dir_fd, &temp_c, e));
+        }
+        written += n as usize;
+    }
+    if unsafe { libc::fsync(tfd) } < 0 {
+        let e = std::io::Error::last_os_error();
+        return Err(fail_before_commit(tfd, dir_fd, &temp_c, e));
+    }
+    if have_target && unsafe { libc::fchmod(tfd, stat.st_mode & 0o777) } < 0 {
+        let e = std::io::Error::last_os_error();
+        return Err(fail_before_commit(tfd, dir_fd, &temp_c, e));
+    }
+    unsafe { libc::close(tfd) };
+
+    // COMMIT POINT: rename replaces a swapped-in symlink rather than
+    // following it. A failure here is pre-commit: temp removed, target
+    // untouched.
+    if unsafe { libc::renameat(dir_fd, temp_c.as_ptr(), dir_fd, leaf_c.as_ptr()) } < 0 {
+        let e = std::io::Error::last_os_error();
+        unsafe {
+            libc::unlinkat(dir_fd, temp_c.as_ptr(), 0);
+            libc::close(dir_fd);
+        }
+        return Err(e.into());
+    }
+
+    // Post-commit: fsync the parent directory. A failure here is a
+    // durability error — the write IS committed and we never claim
+    // 'unchanged'.
+    #[cfg(test)]
+    if FORCE_PARENT_FSYNC_FAILURE.load(std::sync::atomic::Ordering::SeqCst) {
+        unsafe { libc::close(dir_fd) };
+        let e = std::io::Error::other("simulated fault");
+        return Err(ProviderError::Validation(format!(
+            "write of {path_display} committed but durability is unconfirmed (fsync failed: {e})"
+        )));
+    }
+    if unsafe { libc::fsync(dir_fd) } < 0 {
+        let e = std::io::Error::last_os_error();
+        unsafe { libc::close(dir_fd) };
+        return Err(ProviderError::Validation(format!(
+            "write of {path_display} committed but durability is unconfirmed (fsync failed: {e})"
+        )));
+    }
+    unsafe { libc::close(dir_fd) };
+    Ok(())
+}
+
+/// Non-Unix fallback (SW-06): check-then-write with a documented TOCTOU
+/// residual. The component-swap guarantee is narrowed here (see the
+/// provider reference).
+#[cfg(not(unix))]
+pub(crate) fn write_atomic(path: &std::path::Path, content: &[u8]) -> Result<(), ProviderError> {
+    let path_display = path.display().to_string();
+    let mut components: Vec<std::path::Component> = path.components().collect();
+    let leaf = match components.pop() {
+        Some(std::path::Component::Normal(name)) => name.to_owned(),
+        _ => {
+            return Err(ProviderError::Validation(format!(
+                "refusing to write {path_display}: no file name"
+            )))
+        }
+    };
+    let mut partial = std::path::PathBuf::new();
+    for comp in &components {
+        if let std::path::Component::Normal(n) = comp {
+            partial.push(n);
+        }
+    }
+    partial.push(&leaf);
+    // Check every prefix we can see for symlinks.
+    let mut probe = std::path::PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            std::path::Component::Normal(n) => probe.push(n),
+            std::path::Component::RootDir => probe.push("/"),
+            _ => {}
+        }
+        if probe.as_os_str().is_empty() {
+            continue;
+        }
+        if let Ok(md) = std::fs::symlink_metadata(&probe) {
+            if md.file_type().is_symlink() {
+                let target = std::fs::read_link(&probe)
+                    .map(|t| t.display().to_string())
+                    .unwrap_or_else(|_| "?".to_string());
+                return Err(ProviderError::Validation(format!(
+                    "refusing to write {path_display}: path component {} is a symbolic link -> {target}; pass the real path",
+                    n_display(comp)
+                )));
+            }
+        }
+    }
+    std::fs::write(path, content)?;
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn n_display(comp: std::path::Component) -> String {
+    match comp {
+        std::path::Component::Normal(n) => n.to_string_lossy().into_owned(),
+        other => other.as_os_str().to_string_lossy().into_owned(),
+    }
+}
+
+#[cfg(test)]
+mod sw06_tests {
+    use super::*;
+    use std::ffi::OsString;
+    use std::path::Path;
+
+    fn dir_entries(p: &Path) -> Vec<OsString> {
+        let mut v: Vec<OsString> = std::fs::read_dir(p)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        v.sort();
+        v
+    }
+
+    fn assert_no_temps(p: &Path) {
+        for name in dir_entries(p) {
+            assert!(
+                !name.to_string_lossy().contains(".swtmp"),
+                "temp file left behind: {name:?}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn new_env_files_are_0600() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::TempDir::new().unwrap();
+        let p = d.path().join("new.env");
+        write_atomic(&p, b"# Managed by SecretWeaver\n\n").unwrap();
+        let mode = std::fs::metadata(&p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "new env files must be 0600");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn overwrite_preserves_the_existing_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::TempDir::new().unwrap();
+        let p = d.path().join("f.env");
+        std::fs::write(&p, "OLD\n").unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o640)).unwrap();
+        write_atomic(&p, b"NEW\n").unwrap();
+        let mode = std::fs::metadata(&p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o640, "overwrite must preserve the existing mode");
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "NEW\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pull_refuses_a_symlink_output_and_the_target_is_unchanged() {
+        let d = tempfile::TempDir::new().unwrap();
+        let target = d.path().join("real.env");
+        std::fs::write(&target, "OLD\n").unwrap();
+        let link = d.path().join("link.env");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let err = write_atomic(&link, b"NEW\n").unwrap_err().to_string();
+        assert!(err.contains("is a symbolic link"), "{err}");
+        assert_eq!(
+            std::fs::read_to_string(&target).unwrap(),
+            "OLD\n",
+            "the symlink target must be unchanged"
+        );
+        assert_no_temps(d.path());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pull_refuses_a_symlinked_parent_directory() {
+        let d = tempfile::TempDir::new().unwrap();
+        let victim = d.path().join("victim");
+        std::fs::create_dir(&victim).unwrap();
+        std::fs::write(victim.join("keep.txt"), "untouched").unwrap();
+        let attack = d.path().join("attack");
+        std::fs::create_dir(&attack).unwrap();
+        std::os::unix::fs::symlink(&victim, attack.join("link")).unwrap();
+        let path = attack.join("link").join("out.env");
+        let err = write_atomic(&path, b"NEW\n").unwrap_err().to_string();
+        assert!(err.contains("is a symbolic link"), "{err}");
+        assert_eq!(
+            dir_entries(&victim),
+            vec![OsString::from("keep.txt")],
+            "victim must be unchanged (and no temp created inside it)"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_atomic_is_component_swap_resistant() {
+        let d = tempfile::TempDir::new().unwrap();
+        let base = d.path().to_path_buf();
+        let swap = base.join("swap");
+        std::fs::create_dir(&swap).unwrap();
+        let victim = base.join("victim");
+        std::fs::create_dir(&victim).unwrap();
+        let target = swap.join("out.env");
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (swap_c, victim_c, base_c) = (swap.clone(), victim.clone(), base.clone());
+        let stop_c = stop.clone();
+        let swapper = std::thread::spawn(move || {
+            let backup = base_c.join("swap-backup");
+            while !stop_c.load(std::sync::atomic::Ordering::Relaxed) {
+                // Swap the mid-path directory for a symlink to the victim,
+                // then put the real directory back — repeatedly.
+                let _ = std::fs::rename(&swap_c, &backup);
+                let _ = std::os::unix::fs::symlink(&victim_c, &swap_c);
+                let _ = std::fs::remove_dir(&swap_c);
+                let _ = std::fs::rename(&backup, &swap_c);
+            }
+        });
+        let mut ok = 0usize;
+        let mut refused = 0usize;
+        for i in 0..200 {
+            match write_atomic(&target, format!("v{i}\n").as_bytes()) {
+                Ok(()) => ok += 1,
+                Err(_) => refused += 1,
+            }
+        }
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        swapper.join().unwrap();
+        assert!(ok + refused == 200, "every attempt must be accounted for");
+        assert!(
+            ok > 0,
+            "no write ever succeeded — the race test would be vacuous"
+        );
+        assert!(
+            dir_entries(&victim).is_empty(),
+            "the victim directory received content or temp files"
+        );
+        assert!(
+            dir_entries(&swap).is_empty() || dir_entries(&swap) == vec![OsString::from("out.env")],
+            "writes must land only in the pinned tree: {:?}",
+            dir_entries(&swap)
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failure_before_rename_leaves_the_previous_file_intact() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::TempDir::new().unwrap();
+        let dir = d.path().join("ro");
+        std::fs::create_dir(&dir).unwrap();
+        let p = dir.join("f.env");
+        std::fs::write(&p, "OLD\n").unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let res = write_atomic(&p, b"NEW\n");
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(res.is_err(), "write must fail in a read-only directory");
+        assert_eq!(
+            std::fs::read_to_string(&p).unwrap(),
+            "OLD\n",
+            "a pre-commit failure must leave the previous file intact"
+        );
+        assert_no_temps(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn post_rename_fsync_failure_reports_durability_uncertain() {
+        let d = tempfile::TempDir::new().unwrap();
+        let p = d.path().join("f.env");
+        std::fs::write(&p, "OLD\n").unwrap();
+        force_parent_fsync_failure_for_tests(true);
+        let err = write_atomic(&p, b"NEW\n").unwrap_err().to_string();
+        force_parent_fsync_failure_for_tests(false);
+        let want = format!(
+            "write of {} committed but durability is unconfirmed (fsync failed: simulated fault)",
+            p.display()
+        );
+        assert!(
+            err.contains(&want),
+            "the frozen durability message must appear verbatim: {err:?}"
+        );
+        assert!(!err.contains("unchanged"), "must never claim 'unchanged'");
+        // The rename committed — the new content is in place.
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "NEW\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn no_temp_files_are_left_behind() {
+        let d = tempfile::TempDir::new().unwrap();
+        let p = d.path().join("f.env");
+        write_atomic(&p, b"ONE\n").unwrap();
+        write_atomic(&p, b"TWO\n").unwrap();
+        assert_no_temps(d.path());
     }
 }

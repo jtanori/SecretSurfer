@@ -60,6 +60,9 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 # libsodium bindings for GitHub's sealed-box (NaCl crypto_box_seal) secret encryption
 sodiumoxide = "0.2"
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 tempfile = "3"
 assert_cmd = "2"
