@@ -208,6 +208,21 @@ impl GitHubActionsProvider {
         Ok(self)
     }
 
+    /// Request-boundary guard (SW-05, #106): the name that enters the URL
+    /// path must be a valid GitHub Actions secret name and is
+    /// percent-encoded as a path segment — before any URL is built and any
+    /// HTTP request is made. Runtime keys never seen by `with_options` are
+    /// the attack surface this closes.
+    fn guard_request_key(&self, key: &str) -> Result<String, ProviderError> {
+        let name = self.effective_name(key);
+        validate_secret_name(&name).map_err(|reason| {
+            ProviderError::Validation(format!(
+                "secret key '{key}' is not a valid GitHub Actions secret name: {reason}"
+            ))
+        })?;
+        Ok(percent_encode_path_segment(&name))
+    }
+
     fn effective_name(&self, schema_key: &str) -> String {
         self.effective_names
             .get(schema_key)
@@ -550,8 +565,8 @@ impl SecretProvider for GitHubActionsProvider {
     }
 
     async fn get(&self, key: &str) -> Result<Option<SecretValue>, ProviderError> {
+        let name = self.guard_request_key(key)?;
         let scope = self.scope_for(key)?;
-        let name = self.effective_name(key);
         let context = format!("read secret '{name}' in {}", scope.describe());
         let path = format!("{}/{name}", self.secrets_path(&scope));
         let resp = self.send(reqwest::Method::GET, &path, None).await?;
@@ -593,8 +608,8 @@ impl SecretProvider for GitHubActionsProvider {
     }
 
     async fn set(&self, key: &str, value: &str) -> Result<WriteResult, ProviderError> {
+        let name = self.guard_request_key(key)?;
         let scope = self.scope_for(key)?;
-        let name = self.effective_name(key);
         let context = format!("set secret '{name}' in {}", scope.describe());
 
         let (key_id, public_key) = self.public_key(&scope).await?;
@@ -613,8 +628,8 @@ impl SecretProvider for GitHubActionsProvider {
     }
 
     async fn delete(&self, key: &str) -> Result<DeleteResult, ProviderError> {
+        let name = self.guard_request_key(key)?;
         let scope = self.scope_for(key)?;
-        let name = self.effective_name(key);
         let context = format!("delete secret '{name}' in {}", scope.describe());
         let path = format!("{}/{name}", self.secrets_path(&scope));
         let resp = self.send(reqwest::Method::DELETE, &path, None).await?;
@@ -1725,5 +1740,72 @@ mod tests {
         let p = provider(&server, None, HashMap::new()).await;
         let err = p.health_check().await.unwrap_err();
         assert!(matches!(err, ProviderError::NotFound(_)), "{err}");
+    }
+}
+
+#[cfg(test)]
+mod sw05_tests {
+    use super::*;
+    use std::collections::HashMap;
+    use wiremock::matchers::any;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    async fn provider(server: &MockServer) -> GitHubActionsProvider {
+        GitHubActionsProvider::new("org/repo", None, "test-token")
+            .unwrap()
+            .with_api_base(&server.uri())
+            .with_options(HashMap::new())
+            .unwrap()
+    }
+
+    /// Mounts a catch-all that answers 500 — combined with the zero-request
+    /// assertion this FAILS the test if any request is ever made.
+    async fn catch_all(server: &MockServer) {
+        Mock::given(any())
+            .respond_with(ResponseTemplate::new(500))
+            .mount(server)
+            .await;
+    }
+
+    async fn assert_rejected_before_any_request(key: &str) {
+        let server = MockServer::start().await;
+        catch_all(&server).await;
+        let p = provider(&server).await;
+        let want = format!(
+            "secret key '{key}' is not a valid GitHub Actions secret name: "
+        );
+        for err in [
+            p.set(key, "v").await.unwrap_err().to_string(),
+            p.get(key).await.unwrap_err().to_string(),
+            p.delete(key).await.unwrap_err().to_string(),
+            p.exists(key).await.unwrap_err().to_string(),
+        ] {
+            assert!(err.contains(&want), "wrong error (want prefix {want:?}): {err}");
+        }
+        assert!(
+            server.received_requests().await.unwrap().is_empty(),
+            "a request was made before the key guard rejected {key:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn gha_rejects_path_traversal_key_before_any_request() {
+        for key in ["../x", "a/b", "..", "./x"] {
+            assert_rejected_before_any_request(key).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn gha_rejects_query_and_fragment_keys_before_any_request() {
+        for key in ["a?b=c", "a#frag", "a&b"] {
+            assert_rejected_before_any_request(key).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn gha_rejects_percent_encoded_and_space_and_github_prefix_and_empty_names() {
+        for key in ["%41", "A B", "GITHUB_X", "github_token", "", "a:b"] {
+            assert_rejected_before_any_request(key).await;
+        }
     }
 }
