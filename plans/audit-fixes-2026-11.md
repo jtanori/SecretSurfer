@@ -1,11 +1,19 @@
 # Audit fix plan — 2026-11 security audit (SW-01 … SW-11)
 
-- **Status:** planned; **revision 4 (2026-11-18)** — round-3 review amendments
-  applied (PR #112 verdict, round 3: 2 P1 + 3 P2 corrections). Revision 3
-  applied the seven round-2 corrections; revision 2 the nine round-1
-  amendments (comment 6989604867 / `reviews/pr-112-plan-review-round1.md`;
-  review files are absent from the workspace, so each amendment is
-  implemented from the verdict's concrete "Correction" spec).
+- **Status:** planned; **revision 5 (2026-11-18)** — round-4 review amendments
+  applied (2 P1 + 1 P2 + the metadata question). Revision 4 applied the five
+  round-3 corrections, revision 3 the seven round-2 corrections, revision 2
+  the nine round-1 amendments (comment 6989604867 /
+  `reviews/pr-112-plan-review-round1.md`; review files are absent from the
+  workspace, so each amendment is implemented from the verdict's concrete
+  "Correction" spec).
+- **Clock note (round-4 metadata question):** dates here follow the real
+  clock `date -u` — the authority established in review 6956353706. At
+  writing `date -u` reported **2026-11-18 20:31 UTC**, matching the date the
+  audit report itself carries in its header ("NO-GO for v0.2.0 (2026-11-18)").
+  No date is backdated or future-dated relative to that clock; the round-4
+  review's reference date (2026-11-16) differs from it, and correcting the
+  plan to 11-16 would backdate the audit trail.
 - **Inputs:** `docs/engineering/security-audit-2026-11-v0.2.0.md` (NO-GO,
   target `9f0edbe`), issues #102–#110, comments on #73 (SW-08) and #7 (SW-09).
 - **Purpose:** decision-complete fix specifications. Every choice the audit
@@ -377,21 +385,40 @@ M5); the PR body pastes the `cargo dist plan` output.
   **precedes publication** (`gh release publish`). A signed source tag alone
   does not authenticate the manifest; checksums alone are explicitly not an
   integrity signature.
-- **Live-script run-safety (round-3 amendment):** `vercel-live-5a-5d.sh`
-  gains a unique per-run key prefix and deletes **only the record ids it
-  created in that run** (pre-existing `SWLIVE_` records are reported and
-  preserved); `live-push.sh` deletes only secrets it created
-  (created-vs-updated tracked per run), reporting pre-existing ones. These
-  are release-gate tooling and land in PR-D.
+- **Live-script run-safety (round-3 amendment; GitHub side hardened by
+  round-4):** `vercel-live-5a-5d.sh` gains a unique per-run key prefix and
+  deletes **only the record ids it created in that run** (pre-existing
+  `SWLIVE_` records are reported and preserved). `live-push.sh` uses
+  **unique per-run secret names** (`GHA_LIVE_{RUNID}_REPO` /
+  `GHA_LIVE_{RUNID}_ENV`) — GitHub never returns a stored secret, so
+  updating a pre-existing name would destroy its value irrecoverably;
+  per-run names make that impossible. Cleanup deletes only the names the
+  run created; pre-existing `GHA_LIVE_*` leftovers are reported and
+  preserved, never written or deleted. A shim-based regression test
+  (`scripts/tests/live-script-safety-test.sh` — PATH-prefixed `gh`/`curl`
+  fakes seeded with one pre-existing matching record) proves the scripts
+  never write or delete a record they did not create and delete exactly
+  their own. These are release-gate tooling and land in PR-D.
 - **Reproducible rebuild — every input pinned (round-3 amendment):**
   - **Rust toolchain:** pinned **exactly** in `rust-toolchain.toml`
     (`channel = "x.y.z"` — the current stable at PR-D time; PR-D records
     the chosen version). The release workflow and any rebuild read that
     file; no `@stable` or mutable toolchain selection anywhere in the
     release path.
-  - **Build image/OS:** the workflow pins dated runner images per target
-    (e.g. `ubuntu-24.04`, `macos-15`, `windows-2022` — never `-latest`);
-    the independent rebuild uses the same image versions.
+  - **Build image/OS (round-4 amendment):** dated runner labels per target
+    (`ubuntu-24.04`, `macos-15`, `windows-2022` — never `-latest`) select
+    the OS version, but the hosted images behind those labels are mutable
+    and expose no immutable identifier. The reproducibility claim is
+    therefore **narrowed explicitly**: source, toolchain and flags are
+    strictly pinned; the hosted image is **identified, not pinned**. Each
+    release job records the runner's `ImageOS`/`ImageVersion` and runner
+    version into a `BUILD-INPUTS.txt` attached to the release, and the same
+    values go into the comparison-table header. A rebuild on the **same
+    `ImageVersion`** must hash-match (mismatch = release incident); a
+    rebuild on a newer image is **advisory** — mismatches are investigated
+    and documented, not automatically incidents. Controlled immutable
+    images (self-hosted) are the future hardening path; until then the
+    release notes state this narrowed claim exactly.
   - **Flags/environment:** `cargo dist` 0.22.0 (pinned in
     `dist-workspace.toml`), `--locked`, release profile, `RUSTFLAGS`
     unset (recorded as empty), `SOURCE_DATE_EPOCH` set to the tag commit
@@ -476,7 +503,8 @@ and run `plans/release-73.md` §3 with these additions:
    Each requires the maintainer's **explicit go-ahead before any live
    write**; nothing is created or deleted before approval:
    - `scripts/live-push.sh` (GitHub): paused; runs only on explicit approval,
-     against the throwaway repo.
+     against the throwaway repo. Per-run secret names; cleanup deletes only
+     what the run created (§6).
    - `scripts/vercel-live-5a-5d.sh` (Vercel): paused; the scratch project
      and targets are identified and confirmed **first** (default: `ssv-live`
      with production/preview/development); no Vercel record is created,
@@ -504,8 +532,10 @@ and run `plans/release-73.md` §3 with these additions:
    signature from a clean machine (exact commands recorded in
    `RELEASE_NOTES.md`); record the comparison table (header: tag SHA ·
    toolchain · image per target · flags/env) and verification outputs
-   **against the exact tag** on #73 (gate 14). Only then:
-   `gh release publish v0.2.0`.
+   **against the exact tag** on #73 (gate 14). Only then — round-4
+   correction — **`gh release edit v0.2.0 --draft=false`** (`gh` has no
+   `release publish` subcommand; `edit --draft=false` is the verified
+   publication command).
 7. Fresh-clone smoke against `examples/` (procedure step 6).
 
 ## 8. Maintainer asks (one list, nothing else will be asked)
@@ -535,8 +565,11 @@ and run `plans/release-73.md` §3 with these additions:
   the pre-fix commit) and the green re-run.
 - `cargo test --locked` / `clippy -D warnings` / `fmt --check` results.
 - The issue AC checklist ticked against §3–§6 of this plan.
-- For PR-D: `cargo dist plan` output, the pin-lint fixture results, and the
-  risk-acceptance date check.
+- For PR-D: `cargo dist plan` output, the pin-lint fixture results, the
+  risk-acceptance date check, and the live-script safety regression
+  (`scripts/tests/live-script-safety-test.sh` — round-4: the checklist names
+  the script-cleanup tests explicitly, including the pre-existing-record
+  preservation case).
 - For the release: the §7 evidence recorded against the exact tag.
 
 No fix PR re-opens a design question decided here; deviations are labeled
@@ -545,12 +578,17 @@ reason. Revision 3 closed the seven round-2 findings (fd-walk no-follow with
 the component-swap guarantee and race test; signed `SHA256SUMS`;
 approval-gated live runs; sanitize-before-encode with property encoding;
 external probe executable and stdin lifecycle; bounded request id;
-merge-time review date). Revision 4 closes the five round-3 findings: every
-rebuild input pinned (toolchain file, runner images, flags/env) recorded in
-the comparison header (1); the release stays a **draft** until the signed
-manifest and complete-asset verification precede `gh release publish` —
-workflow signing rejected for putting the key in CI (2); `renameat` is the
-commit point, with the frozen durability-error text and scoped tests (3);
-request-id redaction runs before filtering/truncation, with
-boundary-crossing tests (4); live scripts delete only what they created,
-with per-run key prefixes (5).
+merge-time review date). Revision 4 closed the five round-3 findings (all
+rebuild inputs pinned and recorded; draft-until-signed-and-verified
+publication — workflow signing rejected for putting the key in CI;
+`renameat` commit point; redact-then-filter-then-truncate request ids;
+run-scoped live-script cleanup). Revision 5 closes the three round-4
+findings and the metadata question: the publication command is
+`gh release edit v0.2.0 --draft=false` (no `release publish` exists) (1);
+the hosted-image claim is narrowed and identified via `BUILD-INPUTS.txt`
+with same-`ImageVersion` hard-match / newer-image advisory rules (2);
+GitHub live tests use unique per-run secret names with a shim-based
+regression test proving pre-existing records are never written or deleted,
+named in the §9 checklist (3); and the plan's dates are explained against
+the real clock `date -u` (2026-11-18 20:31 UTC at writing) rather than
+backdated (4).
