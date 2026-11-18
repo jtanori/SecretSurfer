@@ -205,9 +205,13 @@ impl Orchestrator {
 
 /// A merged entry whose value the backend withholds: it carries only the
 /// masked placeholder. Keyed on the `masked`/`write_only` metadata that
-/// providers set on such entries (see `github_actions`, `vercel`).
+/// providers set on such entries (see `github_actions`, `vercel`), and —
+/// the frozen invariant, "mask text is never a value anywhere" — on the
+/// value itself: an entry that is only mask text is withheld no matter
+/// which provider produced it.
 fn is_withheld(s: &SecretValue) -> bool {
-    s.metadata.get("masked").map(String::as_str) == Some("true")
+    crate::providers::is_mask_placeholder(&s.value)
+        || s.metadata.get("masked").map(String::as_str) == Some("true")
         || s.metadata.get("write_only").map(String::as_str) == Some("true")
 }
 

@@ -15,6 +15,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Mask text returned by a provider is never treated as a value** (#8 live
+  findings): Vercel answers with `****` in `value` for values it withholds
+  (`sensitive` records, and anything under its value-masking). SecretWeaver
+  now classifies such entries as write-only instead of readable, so `pull`
+  can no longer write `****` over a real local value and `validate` no
+  longer format-checks mask text.
+
 ### Added
 
 - **Vercel provider** (#13, FR-PRV-5, FR-PRV-1): project env variables

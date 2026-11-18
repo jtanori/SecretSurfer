@@ -179,6 +179,13 @@ A_TYPE=$(rec_field "$SENS_ID" type)
   || bad "5a/F4 record type is '$A_TYPE', expected sensitive"
 A_UPD=$(rec_field "$SENS_ID" updatedAt)
 A_VAL=$(decrypt_val "$SENS_ID")
+if [ "$A_VAL" = "****" ] || [ "$A_VAL" = "***" ]; then
+  say "  probe: per-record decrypt returned mask text (Vercel value-masking)"
+elif [ -n "$A_VAL" ]; then
+  say "  probe: per-record decrypt returned a real value (len ${#A_VAL})"
+else
+  say "  probe: per-record decrypt returned no value"
+fi
 if [ "$A_VAL" = "live-test-value-5a" ]; then
   ok "5a value landed (per-record decrypt reveals the sensitive value to this token)"
 elif [ "$A_UPD" != "$BEFORE_UPD" ]; then
@@ -193,12 +200,15 @@ BR_AFTER=$(list_envs | jq -c --arg id "$BR_ID" '[.envs[]|select(.id==$id)][0] | 
 # ══ 5b — G1 stale **** deleted; G3/H1 real local kept; warning names (vercel) ══
 say ""
 say "── 5b: pull into a seeded output file ──"
-create_env SWLIVE_G1 "withheld-g1" secret '["production","preview","development"]'
-create_env SWLIVE_H1 "withheld-h1" secret '["production","preview","development"]'
+# Vercel's create API accepts only system/encrypted/plain/sensitive —
+# `sensitive` is the withheld one (its value comes back masked even to
+# write-access tokens); `secret` does not exist in the API's enum.
+create_env SWLIVE_G1 "withheld-g1" sensitive '["production","preview","development"]'
+create_env SWLIVE_H1 "withheld-h1" sensitive '["production","preview","development"]'
 create_env SWLIVE_R  "readable-5b" encrypted '["production","preview","development"]'
 printf 'SWLIVE_G1=****\nSWLIVE_H1=real-local-value-keep\n' > out5b.env
 if [ -z "$(rec_id SWLIVE_G1 "")" ] || [ -z "$(rec_id SWLIVE_H1 "")" ]; then
-  say "  'secret' seeds not accepted (reason above) — 5b needs a truly withheld type; skipping its asserts"
+  say "  sensitive seeds not accepted (reason above); skipping 5b's asserts"
   SKIP5B=1
 fi
 if [ -z "${SKIP5B:-}" ]; then
@@ -210,11 +220,23 @@ awk -F= '{ v=substr($0, index($0,"=")+1); gsub(/^"|"$/, "", v);
 has out5b.txt "not pulled"          "5b pull warns about withheld keys"
 has out5b.txt "SWLIVE_G1 (vercel)"  "5b warning names SWLIVE_G1 (vercel)"
 has out5b.txt "SWLIVE_H1 (vercel)"  "5b warning names SWLIVE_H1 (vercel)"
-has out5b.txt "Pulled 1 secrets"    "5b exactly one readable secret pulled"
 hasnt out5b.env "SWLIVE_G1"             "5b/G1 the stale **** line was deleted"
 has out5b.env "real-local-value-keep"   "5b/G3/H1 real local value survived"
-has out5b.env "SWLIVE_R="               "5b readable key line present"
-has out5b.env "readable-5b"             "5b readable secret value written"
+# Frozen invariant, in either API behavior: mask text is never a value.
+if grep -qE '=(\*\*\*\*|\*\*\*)"?[[:space:]]*$' out5b.env; then
+  bad "5b frozen invariant: mask text written as a value"
+else
+  ok "5b frozen invariant: no mask text written as a value"
+fi
+# R is either readable (the API returned it) or withheld (value-masking):
+# both are correct — what must never happen is mask text as a value.
+if grep -qF "readable-5b" out5b.env; then
+  ok "5b/R readable value written (the API returned it)"
+elif grep -qF "SWLIVE_R (vercel)" out5b.txt; then
+  ok "5b/R withheld by the API's value-masking — reported, never written"
+else
+  bad "5b/R neither written nor reported"
+fi
 fi
 
 else

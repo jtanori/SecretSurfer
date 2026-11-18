@@ -16,10 +16,10 @@
 //!   (issue AC: "Updating a variable never leaves it deleted").
 //! - **A value is readable only when the API returned it decrypted.**
 //!   `plain` values come back on the list; `encrypted` values are fetched
-//!   per record through the decrypting read; anything the API withholds
-//!   (typically `secret`/`system`, or `sensitive` from tokens without
-//!   write access — a `sensitive` value IS returned to a write-access
-//!   token) is a masked placeholder with
+//!   per record through the decrypting read; what the API withholds
+//!   (`system` always, `sensitive` even for write-access tokens — the
+//!   answer is `****` in `value`) is never a value: mask text becomes a
+//!   masked placeholder with
 //!   `write_only=true` metadata, so `validate` does not format-check it and
 //!   `pull` never writes it (the checker and orchestrator already honor
 //!   that metadata).
@@ -449,6 +449,11 @@ impl VercelProvider {
             metadata.insert("type".to_string(), t.clone());
         }
         metadata.insert("target".to_string(), record.target.join(","));
+        // Mask text is never a value anywhere (the frozen invariant): if
+        // the API answered with its own masked placeholder (Vercel's
+        // value-masking returns `****` in `value`), that is a withheld
+        // value, not a readable one.
+        let value = value.filter(|v| !super::is_mask_placeholder(v));
         match value {
             Some(v) => SecretValue {
                 key: record.key.clone(),
@@ -715,6 +720,70 @@ mod tests {
 
     fn env_list(records: Vec<Value>) -> Value {
         json!({ "envs": records })
+    }
+
+    #[tokio::test]
+    async fn mask_text_returned_by_the_api_is_withheld_not_a_value() {
+        // Live finding (Vercel live checks): the API can return the
+        // literal mask string in `value` — Vercel's value-masking —
+        // instead of null. Mask text is never a value anywhere (the
+        // frozen invariant): such a record is exactly as write-only as a
+        // null-valued one.
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v10/projects/prj_test/env"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(env_list(vec![json!({
+                    "id": "e1", "key": "KEY", "value": null, "type": "sensitive",
+                    "target": ["production"],
+                })])),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/v9/projects/prj_test/env/e1"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "id": "e1", "key": "KEY", "value": "****", "type": "sensitive",
+                "target": ["production"],
+            })))
+            .mount(&server)
+            .await;
+        let p = provider(&server);
+        let s = p.get("KEY").await.unwrap().unwrap();
+        assert_eq!(s.value, MASKED);
+        assert_eq!(
+            s.metadata.get("write_only").map(String::as_str),
+            Some("true"),
+            "mask text treated as a value"
+        );
+    }
+
+    #[tokio::test]
+    async fn mask_text_carried_by_the_list_is_withheld_too() {
+        // The same invariant for a value the list already carried (the
+        // decrypting read is skipped for those).
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v10/projects/prj_test/env"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(env_list(vec![record(
+                    "e1",
+                    "KEY",
+                    Some("****"),
+                    "plain",
+                    &["production"],
+                )])),
+            )
+            .mount(&server)
+            .await;
+        let p = provider(&server);
+        let all = p.get_all().await.unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!(
+            all[0].metadata.get("write_only").map(String::as_str),
+            Some("true"),
+            "mask text treated as a value"
+        );
     }
 
     #[tokio::test]

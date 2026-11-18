@@ -97,6 +97,97 @@ secrets:
 }
 
 #[test]
+fn pull_treats_mask_text_returned_by_the_api_as_withheld() {
+    // Live finding (Vercel live checks): the API can return the literal
+    // mask string in `value` — Vercel's value-masking — instead of null.
+    // Mask text is never a value anywhere (the frozen invariant): such a
+    // record is exactly as withheld as a null-valued one. The H1
+    // regression this pins: `pull` wrote `****` over a real local value,
+    // destroying a human-entered secret.
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let (server_uri, _server) = rt.block_on(async {
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::method("GET"))
+            .and(wiremock::matchers::path("/v10/projects/prj_test/env"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "envs": [
+                        {"id": "e1", "key": "PLAIN", "value": "readable", "type": "plain",
+                         "target": ["production"]},
+                        {"id": "e2", "key": "MASKED_API", "value": null, "type": "sensitive",
+                         "target": ["production"]},
+                    ]
+                })),
+            )
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(wiremock::matchers::method("GET"))
+            .and(wiremock::matchers::path("/v9/projects/prj_test/env/e2"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "id": "e2", "key": "MASKED_API", "value": "****", "type": "sensitive",
+                    "target": ["production"]
+                })),
+            )
+            .mount(&server)
+            .await;
+        (server.uri(), server)
+    });
+
+    let dir = TempDir::new().unwrap();
+    let out_file = dir.path().join("pulled.env");
+    // The human workaround for a withheld key: a real local value.
+    fs::write(&out_file, "MASKED_API=real-local-value\n").unwrap();
+    let schema_path = dir.path().join("secretweaver.yaml");
+    fs::write(
+        &schema_path,
+        r#"version: "1"
+project:
+  name: "vercel-mask-pull-test"
+stages:
+  production:
+    providers:
+      - type: vercel
+        project_id: "prj_test"
+        token_env_var: "VERCEL_TOKEN_TEST_CLI_MASK"
+secrets:
+  PLAIN:
+    required: [production]
+  MASKED_API:
+    required: [production]
+"#,
+    )
+    .unwrap();
+
+    sw().args([
+        "-c",
+        schema_path.to_str().unwrap(),
+        "pull",
+        "--stage",
+        "production",
+        "--output",
+        out_file.to_str().unwrap(),
+    ])
+    .env("SW_VERCEL_API_URL", &server_uri)
+    .env("VERCEL_TOKEN_TEST_CLI_MASK", "test-token")
+    .assert()
+    .success()
+    .stdout(predicate::str::contains("not pulled"))
+    .stdout(predicate::str::contains("MASKED_API (vercel)"));
+
+    let content = fs::read_to_string(&out_file).unwrap();
+    assert!(content.contains("PLAIN=readable"), "{content}");
+    assert!(
+        content.contains("MASKED_API=real-local-value"),
+        "real local value destroyed by mask text: {content}"
+    );
+    assert!(
+        !content.contains("****"),
+        "mask text written as a value: {content}"
+    );
+}
+
+#[test]
 fn check_vercel_fields_and_unknown_rejection() {
     let dir = TempDir::new().unwrap();
     let schema_path = dir.path().join("secretweaver.yaml");
