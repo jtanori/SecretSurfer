@@ -1,19 +1,24 @@
 # Audit fix plan — 2026-11 security audit (SW-01 … SW-11)
 
-- **Status:** planned; **revision 5 (2026-11-18)** — round-4 review amendments
-  applied (2 P1 + 1 P2 + the metadata question). Revision 4 applied the five
-  round-3 corrections, revision 3 the seven round-2 corrections, revision 2
-  the nine round-1 amendments (comment 6989604867 /
+- **Status:** planned; **revision 6** — round-5 review amendments applied
+  (2 release-gate P1 + 2 P2 + the clock note settled neutrally). Revision 5
+  applied the round-4 corrections, revision 4 the five round-3 corrections,
+  revision 3 the seven round-2 corrections, revision 2 the nine round-1
+  amendments (comment 6989604867 /
   `reviews/pr-112-plan-review-round1.md`; review files are absent from the
   workspace, so each amendment is implemented from the verdict's concrete
   "Correction" spec).
-- **Clock note (round-4 metadata question):** dates here follow the real
-  clock `date -u` — the authority established in review 6956353706. At
-  writing `date -u` reported **2026-11-18 20:31 UTC**, matching the date the
-  audit report itself carries in its header ("NO-GO for v0.2.0 (2026-11-18)").
-  No date is backdated or future-dated relative to that clock; the round-4
-  review's reference date (2026-11-16) differs from it, and correcting the
-  plan to 11-16 would backdate the audit trail.
+- **Clock note (round-4/5 metadata question — recorded, not adjudicated):**
+  two observations, both preserved. (a) The agent build environment's
+  `date -u` read **2026-11-18 20:31 UTC** when revisions 4–5 were written;
+  the audit report's own header also carries 2026-11-18. (b) The active
+  review declares today as **2026-11-16**, and comment 6956353706 is a
+  PR #99 review recording November 16 — it does not establish `date -u` as
+  the controlling clock. This note describes both observations without
+  claiming the discrepancy is settled; no commit history is rewritten. The
+  release changelog date (GO-2) will be set from the **maintainer's clock**
+  at the release cut (M7), which resolves the question at the only point
+  where it is load-bearing.
 - **Inputs:** `docs/engineering/security-audit-2026-11-v0.2.0.md` (NO-GO,
   target `9f0edbe`), issues #102–#110, comments on #73 (SW-08) and #7 (SW-09).
 - **Purpose:** decision-complete fix specifications. Every choice the audit
@@ -369,6 +374,39 @@ upload to the GitHub Release) and the `dist plan` PR check. Generation:
 `cargo dist init` (maintainer machine if the sandbox lacks cargo-dist —
 M5); the PR body pastes the `cargo dist plan` output.
 
+**Build-and-upload-only publish flow (round-5 amendment).** The v0.22.0
+templates make config alone insufficient: `create-release = true` creates
+*and publishes* the release; `create-release = false` uploads to the
+existing draft and **undrafts it when all artifacts are uploaded** (config
+reference `create-release`; template comment: the draft "will be undrafted
+for you"). PR-D therefore ships **both** the generated `release.yml` and a
+recorded patch:
+- `dist-workspace.toml`: `create-release = false` (already the plan) —
+  the workflow never creates the release.
+- **`release-workflow-gate.patch`** (new PR-D deliverable), applied on top
+  of a fresh `cargo dist generate-ci` output and committed with it.
+  Regeneration = `cargo dist generate-ci && git apply
+  release-workflow-gate.patch`. The patch removes the generated
+  release/undraft command from the publish step so the step performs
+  `gh release upload` **only**, and adds a fail-closed guard: assert
+  `gh release view {tag} --json isDraft` is `true` before and after the
+  upload; if the draft is absent or becomes published, the job fails and
+  the assets remain downloadable from the workflow run for a manual
+  `gh release upload`. The workflow creates, publishes or undrafts
+  **nothing under any path**.
+- The exact generated line the patch strikes is fixed at PR-D time from
+  the real `generate-ci` output (the template renders it from
+  `release_command`); the patch file is the reviewable artifact, and
+  `cargo dist plan` stays green (it validates config/plan, not workflow
+  text). PR-D's diff must show release.yml = generate-ci output + this
+  patch exactly (regenerated and re-applied in the PR as evidence).
+- **Draft timing:** the maintainer pushes the signed annotated tag
+  (§7 step 4) and **immediately** creates the draft
+  (`gh release create v0.2.0 --draft --target v0.2.0 …`, §7 step 5); the
+  tag run needs minutes to reach the upload step and the fail-closed
+  guard covers the residual race. `gh release edit v0.2.0 --draft=false`
+  after verification remains the **sole** publication act.
+
 **Artifact integrity (round-2 amendment).**
 - **Signed manifest — signed before publication (round-3 amendment):** the
   release is created as a **draft**; `SHA256SUMS` plus a detached signature
@@ -382,7 +420,8 @@ M5); the PR body pastes the `cargo dist plan` output.
   recorded verbatim in `RELEASE_NOTES.md` and on #73 and **executed** there.
   **Verification of the complete asset set** — every asset hashed against
   `SHA256SUMS`, the manifest signature, and the tag signature —
-  **precedes publication** (`gh release publish`). A signed source tag alone
+  **precedes publication** (`gh release edit v0.2.0 --draft=false`). A
+  signed source tag alone
   does not authenticate the manifest; checksums alone are explicitly not an
   integrity signature.
 - **Live-script run-safety (round-3 amendment; GitHub side hardened by
@@ -399,7 +438,11 @@ M5); the PR body pastes the `cargo dist plan` output.
   fakes seeded with one pre-existing matching record) proves the scripts
   never write or delete a record they did not create and delete exactly
   their own. These are release-gate tooling and land in PR-D.
-- **Reproducible rebuild — every input pinned (round-3 amendment):**
+- **Reproducible rebuild — every pin-able input pinned (round-3 amendment;
+  wording reconciled by round-5):** source, toolchain and flags are strictly
+  pinned; the hosted build image is **identified, not pin-able** (see the
+  image bullet). "All inputs pinned" below and in §7 means all pin-able
+  inputs; it never includes the mutable hosted image.
   - **Rust toolchain:** pinned **exactly** in `rust-toolchain.toml`
     (`channel = "x.y.z"` — the current stable at PR-D time; PR-D records
     the chosen version). The release workflow and any rebuild read that
@@ -412,11 +455,18 @@ M5); the PR body pastes the `cargo dist plan` output.
     therefore **narrowed explicitly**: source, toolchain and flags are
     strictly pinned; the hosted image is **identified, not pinned**. Each
     release job records the runner's `ImageOS`/`ImageVersion` and runner
-    version into a `BUILD-INPUTS.txt` attached to the release, and the same
-    values go into the comparison-table header. A rebuild on the **same
-    `ImageVersion`** must hash-match (mismatch = release incident); a
-    rebuild on a newer image is **advisory** — mismatches are investigated
-    and documented, not automatically incidents. Controlled immutable
+    version into a **per-target** file `BUILD-INPUTS-{target}.txt` (unique
+    names per matrix job — round-5: a shared filename would collide across
+    the matrix) attached to the release; the same values go into the
+    comparison-table header. Every `BUILD-INPUTS-*.txt` file is listed in
+    `SHA256SUMS` **before** that manifest is signed and covered by the
+    pre-publication verification (round-5). A successful **same-`ImageVersion`
+    hash comparison is an unconditional publication prerequisite**: if the
+    independent rebuild cannot run on the same `ImageVersion`, the release
+    remains NO-GO until GO condition 2 is explicitly re-reviewed and
+    amended — a newer-image rebuild is **advisory only** (investigate and
+    document) and **must never substitute** for the required evidence
+    (round-5). Controlled immutable
     images (self-hosted) are the future hardening path; until then the
     release notes state this narrowed claim exactly.
   - **Flags/environment:** `cargo dist` 0.22.0 (pinned in
@@ -513,25 +563,40 @@ and run `plans/release-73.md` §3 with these additions:
      script uses a unique per-run key prefix and deletes **only the record
      ids it created in that run**; pre-existing `SWLIVE_` records are
      reported at start and preserved, never deleted. `scripts/live-push.sh`
-     tracks created-vs-updated the same way — a pre-existing test secret is
-     reported and left in place at cleanup. Both script changes land in
-     PR-D (§6).
+     follows the §6 rule (round-5: stale "created-vs-updated" wording
+     removed — that model could still overwrite a pre-existing secret):
+     unique per-run secret names, **fail closed before any write** if a
+     generated name already exists, delete only the names the run created,
+     and report pre-existing `GHA_LIVE_*` leftovers untouched. Both script
+     changes land in PR-D (§6).
 4. Release commit + **signed annotated tag** (`git tag -s v0.2.0`; `git tag
    -v` verified) — **hard prerequisite** (M2). If no signing key is
    available the release is **postponed** (NO-GO stands) unless audit GO
    condition 2 is explicitly re-reviewed and amended before release.
-5. `gh release create v0.2.0 --draft --notes-file RELEASE_NOTES.md` — the
-   release workflow attaches the platform matrix and `SHA256SUMS` to the
-   **draft**; the maintainer signs `SHA256SUMS` with the tag identity and
-   attaches `SHA256SUMS.sig`. The release stays **unpublished** until
+   Push the tag (`git push origin v0.2.0`) — this triggers the tag
+   workflow.
+5. **Immediately** create the draft:
+   `gh release create v0.2.0 --draft --target v0.2.0 --title … --notes-file
+   RELEASE_NOTES.md`. The tag run (round-5: patched per §6
+   `release-workflow-gate.patch`) **builds and uploads only** — matrix
+   artifacts, `BUILD-INPUTS-{target}.txt` files and `SHA256SUMS` into the
+   draft, failing closed if the draft is missing — and never publishes or
+   undrafts. The maintainer then signs `SHA256SUMS` with the tag identity
+   and attaches `SHA256SUMS.sig`. The release stays **unpublished** until
    step 6's verification of the complete asset set passes.
-6. **Independent clean rebuild + pre-publication verification** (every input
-   pinned per §6): rebuild every artifact listed in `SHA256SUMS` from the
-   tagged source in a clean, independent environment; compare hash-by-hash
-   with the draft assets; verify `SHA256SUMS`, its signature and the tag
-   signature from a clean machine (exact commands recorded in
-   `RELEASE_NOTES.md`); record the comparison table (header: tag SHA ·
-   toolchain · image per target · flags/env) and verification outputs
+6. **Independent clean rebuild + pre-publication verification** (every
+   pin-able input pinned per §6; the hosted image identified per §6):
+   rebuild every artifact listed in `SHA256SUMS` from the tagged source in
+   a clean, independent environment on the **same `ImageVersion`** — an
+   unconditional publication prerequisite (round-5); if that rebuild
+   cannot be obtained, the release remains NO-GO until GO condition 2 is
+   explicitly re-reviewed and amended, and a newer-image advisory run is
+   never a substitute. Compare hash-by-hash with the draft assets
+   (mismatch on same-image = release incident); verify `SHA256SUMS`, its
+   signature, the tag signature, and every `BUILD-INPUTS-*.txt` entry
+   from a clean machine (exact commands recorded in `RELEASE_NOTES.md`);
+   record the comparison table (header: tag SHA · toolchain · image per
+   target · flags/env) and verification outputs
    **against the exact tag** on #73 (gate 14). Only then — round-4
    correction — **`gh release edit v0.2.0 --draft=false`** (`gh` has no
    `release publish` subcommand; `edit --draft=false` is the verified
@@ -589,6 +654,16 @@ the hosted-image claim is narrowed and identified via `BUILD-INPUTS.txt`
 with same-`ImageVersion` hard-match / newer-image advisory rules (2);
 GitHub live tests use unique per-run secret names with a shim-based
 regression test proving pre-existing records are never written or deleted,
-named in the §9 checklist (3); and the plan's dates are explained against
-the real clock `date -u` (2026-11-18 20:31 UTC at writing) rather than
-backdated (4).
+named in the §9 checklist (3); and the clock note recorded both
+observations (4). Revision 6 closes the four round-5 findings and settles
+the clock note neutrally: the tag workflow is build-and-upload-only via
+`create-release = false` + `release-workflow-gate.patch` (fail-closed,
+never undrafts; draft created right after the tag push; sole publication
+= `gh release edit --draft=false`) (1); the same-`ImageVersion` hash
+comparison is an unconditional publication prerequisite — newer-image
+advisory runs never substitute, and "all inputs pinned" is reconciled to
+all pin-able inputs (2); `BUILD-INPUTS-{target}.txt` files are per-target,
+listed in `SHA256SUMS` before signing (3); the stale §7 created-vs-updated
+wording is replaced by the §6 per-run/fail-closed rule (4); and the clock
+note now records both the sandbox and review dates without adjudicating
+(5).
