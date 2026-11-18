@@ -12,17 +12,14 @@ developing SecretWeaver itself. For the product in use, see
 | Git | 2.30+ | `git --version` |
 | Rust | 1.89+ | `rustc --version` |
 | Cargo | 1.89+ | `cargo --version` |
-| OpenSSL dev headers | Phase 2 only | see below |
+| C toolchain (C compiler + `make`) | required | `cc --version`, `make --version` — libsodium is compiled from the source bundled with `libsodium-sys` |
 
 ## Platform Setup
 
 ### macOS
 
 ```bash
-xcode-select --install
-# Phase 2 only (not needed for Phase 1):
-brew install openssl@3 pkg-config
-export OPENSSL_DIR=$(brew --prefix openssl@3)
+xcode-select --install   # provides clang and make
 ```
 
 ### Ubuntu / Debian
@@ -30,14 +27,12 @@ export OPENSSL_DIR=$(brew --prefix openssl@3)
 ```bash
 sudo apt update
 sudo apt install -y build-essential pkg-config curl git
-# Phase 2 only: sudo apt install -y libssl-dev
 ```
 
 ### Fedora / RHEL
 
 ```bash
 sudo dnf install -y gcc make pkg-config curl git
-# Phase 2 only: sudo dnf install -y openssl-devel
 ```
 
 ### Windows
@@ -45,10 +40,9 @@ sudo dnf install -y gcc make pkg-config curl git
 **WSL2 (recommended)**: same as Ubuntu inside your WSL2 instance.
 
 **Native Windows**: install MSVC Build Tools ("Desktop development with
-C++"), then `rustup-init.exe` from https://rustup.rs (or
-`winget install Rustlang.Rustup`), then new terminal and verify
-`rustc --version`. Prefer MSVC over the GNU toolchain. Phase 2:
-`winget install ShiningLight.OpenSSL.Dev` and set `OPENSSL_DIR`.
+C++" — also the C toolchain that builds libsodium), then `rustup-init.exe`
+from https://rustup.rs (or `winget install Rustlang.Rustup`), then new
+terminal and verify `rustc --version`. Prefer MSVC over the GNU toolchain.
 
 ## Installing the Rust Toolchain
 
@@ -309,7 +303,8 @@ What this is and is not:
   `test` and the smoke test. When this was written, only `fmt` had run on
   SecretWeaver itself; the other four had passed on a small test project, and
   SecretWeaver's dependencies include a C library that is built from source
-  (libsodium). Treat them as unproven until a pull request records a full run.
+  (libsodium — the reason a C toolchain is a build requirement). Treat them
+  as unproven until a pull request records a full run.
   There is one toolchain, 1.97.0: CI uses the current stable, which is
   newer and whose clippy and rustfmt may see what this one does not, and the
   MSRV 1.89.0. There is no rustdoc (no `doc` step, no doctests) and no

@@ -65,13 +65,15 @@ Legend — FRD trace IDs refer to [frd.md](frd.md). Order = creation order = BF 
 ### M2 — Phase 2: Environment Featured (v0.2.0)
 *Exit criteria: Shell, Vercel and GitHub Actions providers shipped and tested; stages inherit requirements and providers through `inherits_from`; multi-provider orchestration drives `push`, `pull`, `list`, `diff` and `validate`; every provider declares `capabilities()` and passes the capability-gated conformance suite; `provider_options` works; `cargo build` and `cargo test` green; v0.2.0 tagged and released with the manual procedure. Scope and decisions: [plans/phase-2-environment-featured.md](../../plans/phase-2-environment-featured.md).*
 
+> *Status (2026-11-18): every M2 issue except this release issue is closed — #70 (PR #93), #15 (PR #94), #14 (PR #95), #13, #8 and #74 all closed (release gate: `plans/release-73.md` §0). Providers shipped and live-verified; tagging v0.2.0 is the remaining criterion.*
+
 | # | Issue | Labels | FRD |
 |---|---|---|---|
-| BF-007 (#8) | GitHub Actions provider — **shipped** (PR #60, #62); open for `capabilities()`, behaviour under the orchestrator and the live-repository test | kind:feature, area:providers | FR-PRV-4, FR-PRV-1, FR-PRV-6 |
+| BF-007 (#8) | GitHub Actions provider — **shipped** (PR #60, #62, #98); `capabilities()`, orchestrator behaviour and the live-repository test verified (#8 closed) | kind:feature, area:providers | FR-PRV-4, FR-PRV-1, FR-PRV-6 |
 | BF-008 (#9) | provider_options: scope and key_name overrides — **shipped** (parse/validate/`info`/helpers + GHA consumer) | kind:feature, area:providers | FR-PRV-6 |
 | BF-009 (#10) | Wire stage inheritance (inherits_from) into CLI — **shipped** | kind:feature, area:schema | FR-SCH-6 |
-| BF-012 (#13) | Vercel provider | kind:feature, area:providers | FR-PRV-5, FR-PRV-1 |
-| BF-013 (#14) | Shell provider (escape hatch) | kind:feature, area:providers | FR-PRV-5, FR-PRV-1 |
+| BF-012 (#13) | Vercel provider — **shipped** (PR #97; live checks 5a–5d green, PR #100) | kind:feature, area:providers | FR-PRV-5, FR-PRV-1 |
+| BF-013 (#14) | Shell provider (escape hatch) — **shipped** (PR #95) | kind:feature, area:providers | FR-PRV-5, FR-PRV-1 |
 | BF-014 (#15) | Multi-provider orchestration per stage | kind:feature, area:providers | FR-PRV-7 |
 | BF-016 (#17) | env_file provider hardening (export/comments/multiline) — **shipped** | kind:feature, area:providers | FR-PRV-8, FR-PRV-2 |
 | BF-023 (#24) | Decision: deny_unknown_fields for schema strictness — **shipped** (hard error via YAML walk, ADR-0012) | kind:chore, area:schema | FR-SCH-1 |
