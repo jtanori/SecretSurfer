@@ -191,7 +191,11 @@ secrets:
         "control bytes in gha output: {stripped:?}"
     );
     let annotation_lines: Vec<&str> = stdout.lines().filter(|l| l.starts_with("::")).collect();
-    assert_eq!(annotation_lines.len(), 1, "want one annotation: {annotation_lines:?}");
+    assert_eq!(
+        annotation_lines.len(),
+        1,
+        "want one annotation: {annotation_lines:?}"
+    );
     let line = annotation_lines[0];
     assert!(
         line.starts_with("::error ") || line.starts_with("::warning "),
