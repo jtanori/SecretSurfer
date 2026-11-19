@@ -410,13 +410,10 @@ impl GitHubActionsProvider {
             .headers()
             .get("x-github-request-id")
             .map(|v| v.as_bytes().to_vec());
-        let body = resp.text().await.unwrap_or_default();
-        // The remote message only classifies rate limiting internally; it
-        // is never displayed.
-        let message = serde_json::from_str::<Value>(&body)
-            .ok()
-            .and_then(|v| v.get("message").and_then(|m| m.as_str()).map(String::from))
-            .unwrap_or_default();
+        // SW-10: the remote body is consumed and dropped. It is never parsed,
+        // never classified and never displayed — a non-UTF-8 or arbitrarily
+        // large error body cannot influence the error text at all.
+        drop(resp.bytes().await);
         let mut secrets: Vec<&str> = vec![&self.token];
         if let Some(v) = submitted {
             secrets.push(v);
@@ -435,18 +432,9 @@ impl GitHubActionsProvider {
             401 => ProviderError::Auth(format!(
                 "{head}: Check that the token (env var GITHUB_TOKEN or the provider's `token_env_var`) is valid and unexpired. In GitHub Actions, expose a PAT, e.g. `env: GITHUB_TOKEN: ${{{{ secrets.SECRETS_ADMIN_TOKEN }}}}`."
             )),
-            403 => {
-                let rate_limited = message.to_lowercase().contains("rate limit");
-                if rate_limited {
-                    ProviderError::Auth(format!(
-                        "{head}: Wait for the limit to reset or authenticate with a token that has a higher quota."
-                    ))
-                } else {
-                    ProviderError::Auth(format!(
-                        "{head}: The automatic GITHUB_TOKEN cannot manage Actions secrets — use a fine-grained PAT with *Repository permissions → Secrets (read and write)*, or a classic PAT with `repo` scope, exposed via `token_env_var`."
-                    ))
-                }
-            }
+            403 => ProviderError::Auth(format!(
+                "{head}: If the limit was reached, wait for it to reset or use a token with a higher quota; otherwise the automatic GITHUB_TOKEN cannot manage Actions secrets — use a fine-grained PAT with *Repository permissions → Secrets (read and write)*, or a classic PAT with `repo` scope, exposed via `token_env_var`."
+            )),
             404 => ProviderError::NotFound(format!(
                 "{head}: Verify `repository: owner/repo` spelling, that the environment exists (for environment secrets), and that the token can see the resource — GitHub answers 404 instead of 403 when hiding it."
             )),
@@ -1926,6 +1914,10 @@ mod sw10_tests {
             err.chars().all(|c| !c.is_control()),
             "control bytes in error: {err:?}"
         );
+        assert!(
+            err.contains("(request id "),
+            "request-id clause missing: {err}"
+        );
         let id = err.split("(request id ").nth(1).unwrap_or_default();
         let id = id.split(')').next().unwrap_or_default();
         assert!(id.len() <= 64, "request id not bounded: {id:?}");
@@ -1951,12 +1943,28 @@ mod sw10_tests {
         assert!(!err.contains("request id"), "clause not omitted: {err}");
     }
 
+    /// A long but valid id is displayed (bounded), never silently dropped:
+    /// the charset filter caps what is shown, it does not veto the clause.
+    #[tokio::test]
+    async fn a_long_valid_request_id_is_truncated_not_dropped() {
+        let server = MockServer::start().await;
+        mock_4xx(&server, 404, "gone", &"a".repeat(300)).await;
+        let p = provider(&server).await;
+        let err = p.set("FOO", "v").await.unwrap_err().to_string();
+        assert!(err.contains("request id "), "{err}");
+        let id = err.split("(request id ").nth(1).unwrap_or_default();
+        let id = id.split(')').next().unwrap_or_default();
+        assert_eq!(id.len(), 64, "valid id must be kept up to the cap: {id:?}");
+    }
+
     /// A secret straddling the 64-char cap must still be removed in full:
     /// redaction runs before truncation.
     #[tokio::test]
     async fn request_id_secret_across_the_truncation_boundary_is_redacted() {
         let server = MockServer::start().await;
-        let dirty = format!("{}CROSSBOUNDARY-SECRET{}Z", "A".repeat(62), "Y".repeat(10));
+        // 50 filler chars: the secret starts inside the cap and crosses it.
+        // Truncate-first leaves `CROSS...` visible; redact-first cannot.
+        let dirty = format!("{}CROSSBOUNDARY-SECRET{}", "A".repeat(50), "Y".repeat(14));
         mock_4xx(&server, 404, "gone", &dirty).await;
         let p = provider(&server).await;
         let err = p
@@ -1964,10 +1972,8 @@ mod sw10_tests {
             .await
             .unwrap_err()
             .to_string();
-        assert!(
-            !err.contains("CROSSBOUNDARY"),
-            "secret fragment leaked: {err}"
-        );
+        assert!(!err.contains("CROSS"), "secret fragment leaked: {err}");
+        assert!(err.contains("REDACTED"), "redaction marker missing: {err}");
         assert!(err.contains("request id"), "{err}");
     }
 
@@ -1982,6 +1988,69 @@ mod sw10_tests {
         assert!(!err.contains("b64+sec/ret="), "secret leaked: {err}");
         assert!(!err.contains("b64"), "secret fragment leaked: {err}");
         assert!(err.contains("REDACTED"), "redaction marker missing: {err}");
+    }
+
+    /// A 403 no longer depends on remote text to choose its hint: both the
+    /// rate-limit advice and the PAT advice are always present, so a hostile
+    /// body can neither switch guidance off nor make the assertions vacuous.
+    #[tokio::test]
+    async fn forbidden_hint_is_independent_of_the_remote_body() {
+        let server = MockServer::start().await;
+        mock_4xx(&server, 403, "rate limit exceeded", "rid-403").await;
+        let p = provider(&server).await;
+        let err = p.set("FOO", "v").await.unwrap_err().to_string();
+        assert!(
+            err.contains("higher quota"),
+            "rate-limit hint missing: {err}"
+        );
+        assert!(
+            err.contains("Secrets (read and write)"),
+            "PAT hint missing: {err}"
+        );
+        assert!(!err.contains("rate limit exceeded"), "body leaked: {err}");
+    }
+
+    /// The just-submitted value must reach the PUT call site, not only the
+    /// public-key fetch: a response that reflects the value in its request id
+    /// cannot leak it. (Removing `Some(value)` from the PUT arm fails here;
+    /// no other SW-10 test covers that call site.)
+    #[tokio::test]
+    async fn submitted_value_is_redacted_from_the_write_error() {
+        use base64::Engine as _;
+        use wiremock::matchers::header;
+        let _ = sodiumoxide::init();
+        let (pk, _sk) = sodiumoxide::crypto::box_::gen_keypair();
+
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path(format!("/repos/{REPO}/actions/secrets/public-key")))
+            .and(header("authorization", "Bearer test-token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "key_id": "kid-1",
+                "key": base64::engine::general_purpose::STANDARD.encode(pk.as_ref()),
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("PUT"))
+            .and(path(format!("/repos/{REPO}/actions/secrets/FOO")))
+            .respond_with(
+                ResponseTemplate::new(500)
+                    .insert_header("x-github-request-id", "rid-evil-SUBMITTED_VALUE_9d2c"),
+            )
+            .mount(&server)
+            .await;
+
+        let p = provider(&server).await;
+        let err = p
+            .set("FOO", "SUBMITTED_VALUE_9d2c")
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            !err.contains("SUBMITTED_VALUE_9d2c"),
+            "reflected value leaked: {err}"
+        );
+        assert!(err.contains("REDACTED"), "redaction did not run: {err}");
     }
 
     /// The frozen shape reports status, request id and the local hint.
