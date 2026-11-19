@@ -76,6 +76,53 @@ pub enum ProviderError {
     Other(String),
 }
 
+/// Sanitize a response-controlled request id (SW-10, #109).
+///
+/// Order matters (round-3 amendment): redact known secrets first — a
+/// reflected credential must be removed in full — then filter to
+/// `[A-Za-z0-9:_-]` (anything else becomes `?`), then truncate to 64
+/// chars. Filtering or truncating first could mangle a reflected
+/// credential so the full secret no longer matches. If nothing valid
+/// remains, the caller omits the ` (request id …)` clause entirely.
+pub(crate) fn sanitized_request_id(raw: Option<&[u8]>, secrets: &[&str]) -> Option<String> {
+    let mut bytes = raw?.to_vec();
+    for s in secrets {
+        if s.is_empty() {
+            continue;
+        }
+        let pat = s.as_bytes();
+        let mut i = 0;
+        while i + pat.len() <= bytes.len() {
+            if &bytes[i..i + pat.len()] == pat {
+                bytes.splice(i..i + pat.len(), b"REDACTED".iter().copied());
+                i += b"REDACTED".len();
+            } else {
+                i += 1;
+            }
+        }
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    let filtered: String = text
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, ':' | '_' | '-') {
+                c
+            } else {
+                '?'
+            }
+        })
+        .take(64)
+        .collect();
+    if filtered
+        .chars()
+        .any(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '_' | '-'))
+    {
+        Some(filtered)
+    } else {
+        None
+    }
+}
+
 #[async_trait]
 pub trait SecretProvider: Send + Sync {
     /// Human-readable provider name (used in output and reports).
