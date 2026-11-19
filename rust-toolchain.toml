@@ -1,0 +1,6 @@
+# Pinned Rust toolchain for the release path (plan §6 SW-08, reproducible
+# rebuild): the release workflow and any same-ImageVersion rebuild read this
+# file — there is no `@stable` or mutable toolchain selection anywhere in the
+# release path. Version recorded at PR-D time.
+[toolchain]
+channel = "1.97.0"
