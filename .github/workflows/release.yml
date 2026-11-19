@@ -154,11 +154,18 @@ jobs:
       - name: Record build inputs
         shell: bash
         run: |
+          # Plan §6 flags/environment class. cargo-dist 0.22.0 does not set
+          # SOURCE_DATE_EPOCH itself, so the tag commit time is resolved here
+          # and exported for the build steps that follow.
+          epoch="$(git log -1 --format=%ct "${{ github.sha }}")"
+          echo "SOURCE_DATE_EPOCH=$epoch" >> "$GITHUB_ENV"
           {
             echo "target=${{ join(matrix.targets, '-') }}"
             echo "runner-version=${{ matrix.runner }}"
             echo "ImageOS=${ImageOS:-unknown}"
             echo "ImageVersion=${ImageVersion:-unknown}"
+            echo "rustflags=${RUSTFLAGS:-<unset>}"
+            echo "source-date-epoch=$epoch"
             echo "recorded-at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           } > "target/distrib/BUILD-INPUTS-${{ join(matrix.targets, '-') }}.txt"
       - name: "Upload artifacts"
@@ -211,11 +218,15 @@ jobs:
       - name: Record build inputs
         shell: bash
         run: |
+          epoch="$(git log -1 --format=%ct "${{ github.sha }}")"
+          echo "SOURCE_DATE_EPOCH=$epoch" >> "$GITHUB_ENV"
           {
             echo "target=global"
             echo "runner-version=ubuntu-24.04"
             echo "ImageOS=${ImageOS:-unknown}"
             echo "ImageVersion=${ImageVersion:-unknown}"
+            echo "rustflags=${RUSTFLAGS:-<unset>}"
+            echo "source-date-epoch=$epoch"
             echo "recorded-at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           } > target/distrib/BUILD-INPUTS-global.txt
       - name: "Upload artifacts"

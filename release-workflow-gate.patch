@@ -49,18 +49,25 @@
          with:
            pattern: artifacts-*
            path: target/distrib/
-@@ -151,13 +151,24 @@
+@@ -151,13 +151,31 @@
            echo "EOF" >> "$GITHUB_OUTPUT"
  
            cp dist-manifest.json "$BUILD_MANIFEST_NAME"
 +      - name: Record build inputs
 +        shell: bash
 +        run: |
++          # Plan §6 flags/environment class. cargo-dist 0.22.0 does not set
++          # SOURCE_DATE_EPOCH itself, so the tag commit time is resolved here
++          # and exported for the build steps that follow.
++          epoch="$(git log -1 --format=%ct "${{ github.sha }}")"
++          echo "SOURCE_DATE_EPOCH=$epoch" >> "$GITHUB_ENV"
 +          {
 +            echo "target=${{ join(matrix.targets, '-') }}"
 +            echo "runner-version=${{ matrix.runner }}"
 +            echo "ImageOS=${ImageOS:-unknown}"
 +            echo "ImageVersion=${ImageVersion:-unknown}"
++            echo "rustflags=${RUSTFLAGS:-<unset>}"
++            echo "source-date-epoch=$epoch"
 +            echo "recorded-at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 +          } > "target/distrib/BUILD-INPUTS-${{ join(matrix.targets, '-') }}.txt"
        - name: "Upload artifacts"
@@ -75,7 +82,7 @@
  
    # Build and package all the platform-agnostic(ish) things
    build-global-artifacts:
-@@ -169,18 +180,18 @@
+@@ -169,18 +187,18 @@
        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
        BUILD_MANIFEST_NAME: target/distrib/global-dist-manifest.json
      steps:
@@ -97,18 +104,22 @@
          with:
            pattern: artifacts-*
            path: target/distrib/
-@@ -197,13 +208,24 @@
+@@ -197,13 +215,28 @@
            echo "EOF" >> "$GITHUB_OUTPUT"
  
            cp dist-manifest.json "$BUILD_MANIFEST_NAME"
 +      - name: Record build inputs
 +        shell: bash
 +        run: |
++          epoch="$(git log -1 --format=%ct "${{ github.sha }}")"
++          echo "SOURCE_DATE_EPOCH=$epoch" >> "$GITHUB_ENV"
 +          {
 +            echo "target=global"
 +            echo "runner-version=ubuntu-24.04"
 +            echo "ImageOS=${ImageOS:-unknown}"
 +            echo "ImageVersion=${ImageVersion:-unknown}"
++            echo "rustflags=${RUSTFLAGS:-<unset>}"
++            echo "source-date-epoch=$epoch"
 +            echo "recorded-at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 +          } > target/distrib/BUILD-INPUTS-global.txt
        - name: "Upload artifacts"
@@ -123,7 +134,7 @@
    # Determines if we should publish/announce
    host:
      needs:
-@@ -218,18 +240,18 @@
+@@ -218,18 +251,18 @@
      outputs:
        val: ${{ steps.host.outputs.manifest }}
      steps:
@@ -145,7 +156,7 @@
          with:
            pattern: artifacts-*
            path: target/distrib/
-@@ -242,14 +264,14 @@
+@@ -242,14 +275,14 @@
            cat dist-manifest.json
            echo "manifest=$(jq -c "." dist-manifest.json)" >> "$GITHUB_OUTPUT"
        - name: "Upload dist-manifest.json"
@@ -162,7 +173,7 @@
          with:
            pattern: artifacts-*
            path: artifacts
-@@ -258,15 +280,15 @@
+@@ -258,15 +291,15 @@
          run: |
            # Remove the granular manifests
            rm -f artifacts/*-dist-manifest.json
@@ -184,7 +195,7 @@
  
  
    announce:
-@@ -281,6 +303,6 @@
+@@ -281,6 +314,6 @@
      env:
        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
      steps:
