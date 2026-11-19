@@ -153,7 +153,9 @@ async fn run(cli: Cli) -> Result<i32> {
     if cli.verbose {
         eprintln!(
             "verbose: config={} format={:?} ci={}",
-            cli.config, cli.format, cli.ci
+            sanitize_display(&cli.config),
+            cli.format,
+            cli.ci
         );
     }
 
@@ -242,7 +244,11 @@ fn build_orchestrator(
                 configs.push(resolved);
             }
             Err(e) => {
-                eprintln!("⚠ Provider {display_name} skipped: {e}");
+                eprintln!(
+                    "⚠ Provider {} skipped: {}",
+                    sanitize_display(&display_name),
+                    sanitize_display(&e.to_string())
+                );
                 skipped.push(display_name);
             }
         }
@@ -273,7 +279,11 @@ fn fail_if_skipped(stage: &str, skipped: &[String]) -> Result<()> {
 
 fn cmd_init(config: &str) -> Result<i32> {
     if Path::new(config).exists() {
-        println!("{} {} already exists", "⚠".yellow(), config);
+        println!(
+            "{} {} already exists",
+            "⚠".yellow(),
+            sanitize_display(config)
+        );
         return Ok(1);
     }
 
@@ -331,10 +341,13 @@ secrets:
 "#;
 
     std::fs::write(config, template)?;
-    println!("{} Created {}", "✓".green(), config);
+    println!("{} Created {}", "✓".green(), sanitize_display(config));
     println!();
     println!("Next steps:");
-    println!("  1. Edit {} to define your secrets", config);
+    println!(
+        "  1. Edit {} to define your secrets",
+        sanitize_display(config)
+    );
     println!("  2. Create your .env.local with actual values");
     println!("  3. Run: secretweaver validate --stage local");
     Ok(0)
@@ -750,7 +763,10 @@ async fn cmd_push(config: &str, stage: &str, from: Option<String>, dry_run: bool
                 skipped_names.join(", ")
             );
         }
-        println!("No secrets found in {}", source_path);
+        println!(
+            "No secrets found in {}",
+            sanitize_display(&source_path)
+        );
         return Ok(0);
     }
 
@@ -953,7 +969,11 @@ async fn cmd_pull(config: &str, stage: &str, output: Option<String>) -> Result<i
                     .get("provider")
                     .map(String::as_str)
                     .unwrap_or("?");
-                format!("{} ({})", s.key, provider)
+                format!(
+                    "{} ({})",
+                    sanitize_display(&s.key),
+                    sanitize_display(provider)
+                )
             })
             .collect();
         println!(
@@ -1005,7 +1025,7 @@ async fn cmd_pull(config: &str, stage: &str, output: Option<String>) -> Result<i
         "{} Pulled {} secrets → {}",
         "✓".green(),
         secrets.len(),
-        out_path
+        sanitize_display(&out_path)
     );
     Ok(0)
 }
@@ -1018,7 +1038,8 @@ async fn cmd_list(config: &str, stage: &str, show_values: bool) -> Result<i32> {
     let (orch, _, skipped) = build_orchestrator(&schema, &schema_dir, stage)?;
     for name in &skipped {
         eprintln!(
-            "⚠ Report is incomplete: provider {name} was skipped and its keys are not shown."
+            "⚠ Report is incomplete: provider {} was skipped and its keys are not shown.",
+            sanitize_display(name)
         );
     }
     // Merged view across the stage's providers; write-only providers
@@ -1140,7 +1161,7 @@ fn cmd_generate(config: &str, key: &str, stdout: bool) -> Result<i32> {
         println!(
             "{} Generated value for {} ({} chars)",
             "✓".green(),
-            key,
+            sanitize_display(key),
             value.len()
         );
         println!("  {}", value);
