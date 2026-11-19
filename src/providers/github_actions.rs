@@ -1771,16 +1771,17 @@ mod sw05_tests {
         let server = MockServer::start().await;
         catch_all(&server).await;
         let p = provider(&server).await;
-        let want = format!(
-            "secret key '{key}' is not a valid GitHub Actions secret name: "
-        );
+        let want = format!("secret key '{key}' is not a valid GitHub Actions secret name: ");
         for err in [
             p.set(key, "v").await.unwrap_err().to_string(),
             p.get(key).await.unwrap_err().to_string(),
             p.delete(key).await.unwrap_err().to_string(),
             p.exists(key).await.unwrap_err().to_string(),
         ] {
-            assert!(err.contains(&want), "wrong error (want prefix {want:?}): {err}");
+            assert!(
+                err.contains(&want),
+                "wrong error (want prefix {want:?}): {err}"
+            );
         }
         assert!(
             server.received_requests().await.unwrap().is_empty(),
