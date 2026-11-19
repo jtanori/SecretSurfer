@@ -631,15 +631,19 @@ mod tests {
     }
 }
 
-/// Test-only fault hook: when armed, the parent-directory fsync step fails
-/// with a simulated error (SW-06 round-3 test).
+// Test-only fault hook: when armed, the parent-directory fsync step fails
+// with a simulated error. Thread-local (PR #114 review F2): parallel tests
+// cannot observe each other's arming, so no test can spuriously fail.
+// (Ordinary comments: rustdoc ignores macro invocations.)
 #[cfg(test)]
-static FORCE_PARENT_FSYNC_FAILURE: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
+thread_local! {
+    static FORCE_PARENT_FSYNC_FAILURE: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
 
 #[cfg(test)]
 pub(crate) fn force_parent_fsync_failure_for_tests(armed: bool) {
-    FORCE_PARENT_FSYNC_FAILURE.store(armed, std::sync::atomic::Ordering::SeqCst);
+    FORCE_PARENT_FSYNC_FAILURE.with(|f| f.set(armed));
 }
 
 /// Atomically replace `path` with `content` (SW-06, #107).
@@ -883,7 +887,7 @@ pub(crate) fn write_atomic(path: &std::path::Path, content: &[u8]) -> Result<(),
     // durability error — the write IS committed and we never claim
     // 'unchanged'.
     #[cfg(test)]
-    if FORCE_PARENT_FSYNC_FAILURE.load(std::sync::atomic::Ordering::SeqCst) {
+    if FORCE_PARENT_FSYNC_FAILURE.with(|f| f.get()) {
         unsafe { libc::close(dir_fd) };
         let e = std::io::Error::other("simulated fault");
         return Err(ProviderError::Validation(format!(
