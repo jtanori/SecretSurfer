@@ -44,8 +44,7 @@ cargo run -- --help   # run the CLI
 cargo install --path .# install the `secretweaver` binary
 ```
 
-> A `Cargo.lock` is not checked in yet; the first `cargo build` generates it.
-> Commit it afterwards for reproducible builds.
+> A `Cargo.lock` is committed; releases build `--locked`.
 
 ## Quick start
 
@@ -95,7 +94,7 @@ secretweaver validate --stage local -c secretweaver.yaml
 | `info`     | Print schema metadata                                | ✅  |
 | `completions` | Print shell completions (bash/zsh/fish/pwsh/elvish) | ✅  |
 
-Global flags (usable before or after the subcommand): `-c/--config` (schema path, default `secretweaver.yaml`), `-f/--format` (`human` | `json` | `github-actions`), `--ci`, `-v/--verbose`.
+Global flags (usable before or after the subcommand): `-c/--config` (schema path, default `secretweaver.yaml`), `-f/--format` (`human` | `json` | `github-actions`), `--ci`, `-v/--verbose`. `--ci` is accepted for compatibility; the CLI is always non-interactive (currently no effect).
 
 Shell completions: `source <(secretweaver completions bash)` (or `zsh`, `fish`,
 `powershell`, `elvish`) — generated at runtime from the CLI definition, so they

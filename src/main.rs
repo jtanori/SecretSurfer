@@ -40,7 +40,7 @@ struct Cli {
     #[arg(short, long, default_value = "human", global = true)]
     format: OutputFormat,
 
-    /// Non-interactive mode (also enabled via the CI environment variable).
+    /// Accepted for compatibility; the CLI is always non-interactive (currently no effect).
     #[arg(long, env = "CI", global = true)]
     ci: bool,
 

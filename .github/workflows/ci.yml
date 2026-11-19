@@ -64,14 +64,16 @@ jobs:
   build-and-test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
 
       - name: Restore cargo cache (debug)
         id: cargo-cache
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: debug
 
@@ -132,15 +134,16 @@ jobs:
   fmt:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
+          toolchain: stable
           components: rustfmt
       # `cargo fmt` compiles nothing: restore the registry only and never
       # write, so this job cannot replace the shared `debug` snapshot with a
       # target-less one. Config: rustfmt.toml (see CONTRIBUTING.md).
       - name: Restore cargo cache (registry only)
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: debug
           cache-targets: "false"
@@ -158,15 +161,16 @@ jobs:
   clippy:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
+          toolchain: stable
           components: clippy
       # Own cache: clippy-driver artifacts are keyed differently from rustc
       # ones, so sharing `debug` would restore nothing useful for this job
       # (and clippy would never get to save its own).
       - name: Restore cargo cache (clippy)
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: clippy
       - run: |
@@ -187,13 +191,13 @@ jobs:
       # exactly the one holding the compiled cargo-audit binary.
       CARGO_AUDIT_VERSION: "0.22.2"
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       # Restores $CARGO_HOME/bin (the cargo-audit binary compiled by a previous
       # run, ~2 min saved) plus the registry. No `target/` needed: this job
       # audits Cargo.lock, it does not build the workspace.
       - name: Restore cargo cache (audit tool)
         id: cargo-cache
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: audit
           cache-targets: "false"
@@ -245,19 +249,29 @@ jobs:
       matrix:
         toolchain: ["1.89.0", "stable"]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Install toolchain ${{ matrix.toolchain }}
+        # SW-08 added a root `rust-toolchain.toml` (channel 1.97.0). rustup
+        # precedence is RUSTUP_TOOLCHAIN > override > rust-toolchain.toml >
+        # default, so plain `rustup default` no longer selects the matrix leg:
+        # without RUSTUP_TOOLCHAIN the 1.89.0 leg would silently run 1.97.0
+        # and the MSRV floor would stop being tested (PR #116 review F7).
+        env:
+          RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
         run: |
-          if [ "${{ matrix.toolchain }}" = "stable" ]; then
-            rustup default stable
-          else
-            rustup default "${{ matrix.toolchain }}"
-          fi
+          rustup toolchain install "${{ matrix.toolchain }}" --profile minimal
+          active="$(rustup show active-toolchain)"
+          echo "active toolchain: $active"
+          case "$active" in
+            "${{ matrix.toolchain }}"*|*"${{ matrix.toolchain }}"*) ;;
+            *) echo "::error::msrv leg ${{ matrix.toolchain }} is not the active toolchain ($active)"; exit 1 ;;
+          esac
+          rustc --version
       # Per-toolchain key (the rustc hash is already part of the automatic
       # key; this keeps `cargo check` artifacts out of the `debug` snapshot,
       # which holds `cargo build` artifacts).
       - name: Restore cargo cache (check / ${{ matrix.toolchain }})
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: check-${{ matrix.toolchain }}
       - run: |
@@ -271,12 +285,14 @@ jobs:
   doc:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+        toolchain: stable
       # Reader of the `debug` snapshot: `cargo doc` builds dependency rlibs
       # exactly like `cargo build`, so it reuses build-and-test's artifacts.
       - name: Restore cargo cache (debug)
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: debug
           save-if: "false"
@@ -293,11 +309,13 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+        toolchain: stable
       # Registry only: `cargo fetch` never writes to target/.
       - name: Restore cargo cache (registry only)
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: debug
           cache-targets: "false"
@@ -325,12 +343,13 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
+          toolchain: stable
           components: rustfmt
       - name: Restore cargo cache (registry only)
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: debug
           cache-targets: "false"
@@ -351,12 +370,14 @@ jobs:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+        toolchain: stable
       # Own cache: release-profile artifacts never mix with debug ones.
       - name: Restore cargo cache (release)
         id: cargo-cache
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: release
 
@@ -398,3 +419,34 @@ jobs:
             echo "| \`cargo build --release\` | ${RELEASE_BUILD_SECONDS:-n/a}s |"
             echo "| \`cargo test --release\` | ${RELEASE_TEST_SECONDS:-n/a}s |"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # ── Supply chain (SW-08/SW-09, plan §6 PR-D) ───────────────────────────
+  # The release-workflow gate test (with real cargo-dist regeneration),
+  # `cargo dist plan` for the release config, the action-pin lint, and the
+  # live-script run-safety regression test.
+  supply-chain:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - name: Install cargo-dist (pinned)
+        run: cargo install cargo-dist --version 0.22.0 --locked
+      - name: cargo dist plan
+        run: cargo dist plan
+      - name: release-workflow gate test (regeneration enforced)
+        run: REQUIRE_DIST=1 bash scripts/tests/release-workflow-gate-test.sh
+      - name: action-pin lint (regex)
+        run: bash scripts/check-action-pins.sh .
+      # Provenance: a 40-hex string is not a commit. Resolves every pin via the
+      # GitHub API so a fabricated/typo'd SHA fails (PR #116 review F10).
+      - name: action-pin provenance (SHA resolves to a commit)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERIFY_PINS: "1"
+        run: bash scripts/check-action-pins.sh .
+      - name: action-pin fixtures
+        run: bash scripts/tests/check-action-pins-test.sh
+      - name: live-script run-safety regression
+        run: bash scripts/tests/live-script-safety-test.sh

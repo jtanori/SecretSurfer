@@ -1,0 +1,205 @@
+--- a/.github/workflows/release.yml
++++ b/.github/workflows/release.yml
+@@ -56,7 +56,7 @@
+     env:
+       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+     steps:
+-      - uses: actions/checkout@v4
++      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+         with:
+           submodules: recursive
+       - name: Install cargo-dist
+@@ -65,7 +65,7 @@
+         shell: bash
+         run: curl --proto '=https' --tlsv1.2 -LsSf https://github.com/axodotdev/cargo-dist/releases/download/v0.22.0/cargo-dist-installer.sh | sh
+       - name: Cache cargo-dist
+-        uses: actions/upload-artifact@v4
++        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+         with:
+           name: cargo-dist-cache
+           path: ~/.cargo/bin/cargo-dist
+@@ -81,7 +81,7 @@
+           cat plan-dist-manifest.json
+           echo "manifest=$(jq -c "." plan-dist-manifest.json)" >> "$GITHUB_OUTPUT"
+       - name: "Upload dist-manifest.json"
+-        uses: actions/upload-artifact@v4
++        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+         with:
+           name: artifacts-plan-dist-manifest
+           path: plan-dist-manifest.json
+@@ -114,10 +114,10 @@
+       - name: enable windows longpaths
+         run: |
+           git config --global core.longpaths true
+-      - uses: actions/checkout@v4
++      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+         with:
+           submodules: recursive
+-      - uses: swatinem/rust-cache@v2
++      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+         with:
+           key: ${{ join(matrix.targets, '-') }}
+           cache-provider: ${{ matrix.cache_provider }}
+@@ -125,7 +125,7 @@
+         run: ${{ matrix.install_dist }}
+       # Get the dist-manifest
+       - name: Fetch local artifacts
+-        uses: actions/download-artifact@v4
++        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+         with:
+           pattern: artifacts-*
+           path: target/distrib/
+@@ -151,13 +151,31 @@
+           echo "EOF" >> "$GITHUB_OUTPUT"
+ 
+           cp dist-manifest.json "$BUILD_MANIFEST_NAME"
++      - name: Record build inputs
++        shell: bash
++        run: |
++          # Plan §6 flags/environment class. cargo-dist 0.22.0 does not set
++          # SOURCE_DATE_EPOCH itself, so the tag commit time is resolved here
++          # and exported for the build steps that follow.
++          epoch="$(git log -1 --format=%ct "${{ github.sha }}")"
++          echo "SOURCE_DATE_EPOCH=$epoch" >> "$GITHUB_ENV"
++          {
++            echo "target=${{ join(matrix.targets, '-') }}"
++            echo "runner-version=${{ matrix.runner }}"
++            echo "ImageOS=${ImageOS:-unknown}"
++            echo "ImageVersion=${ImageVersion:-unknown}"
++            echo "rustflags=${RUSTFLAGS:-<unset>}"
++            echo "source-date-epoch=$epoch"
++            echo "recorded-at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
++          } > "target/distrib/BUILD-INPUTS-${{ join(matrix.targets, '-') }}.txt"
+       - name: "Upload artifacts"
+-        uses: actions/upload-artifact@v4
++        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+         with:
+           name: artifacts-build-local-${{ join(matrix.targets, '_') }}
+           path: |
+             ${{ steps.cargo-dist.outputs.paths }}
+             ${{ env.BUILD_MANIFEST_NAME }}
++            target/distrib/BUILD-INPUTS-${{ join(matrix.targets, '-') }}.txt
+ 
+   # Build and package all the platform-agnostic(ish) things
+   build-global-artifacts:
+@@ -169,18 +187,18 @@
+       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+       BUILD_MANIFEST_NAME: target/distrib/global-dist-manifest.json
+     steps:
+-      - uses: actions/checkout@v4
++      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+         with:
+           submodules: recursive
+       - name: Install cached cargo-dist
+-        uses: actions/download-artifact@v4
++        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+         with:
+           name: cargo-dist-cache
+           path: ~/.cargo/bin/
+       - run: chmod +x ~/.cargo/bin/cargo-dist
+       # Get all the local artifacts for the global tasks to use (for e.g. checksums)
+       - name: Fetch local artifacts
+-        uses: actions/download-artifact@v4
++        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+         with:
+           pattern: artifacts-*
+           path: target/distrib/
+@@ -197,13 +215,28 @@
+           echo "EOF" >> "$GITHUB_OUTPUT"
+ 
+           cp dist-manifest.json "$BUILD_MANIFEST_NAME"
++      - name: Record build inputs
++        shell: bash
++        run: |
++          epoch="$(git log -1 --format=%ct "${{ github.sha }}")"
++          echo "SOURCE_DATE_EPOCH=$epoch" >> "$GITHUB_ENV"
++          {
++            echo "target=global"
++            echo "runner-version=ubuntu-24.04"
++            echo "ImageOS=${ImageOS:-unknown}"
++            echo "ImageVersion=${ImageVersion:-unknown}"
++            echo "rustflags=${RUSTFLAGS:-<unset>}"
++            echo "source-date-epoch=$epoch"
++            echo "recorded-at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
++          } > target/distrib/BUILD-INPUTS-global.txt
+       - name: "Upload artifacts"
+-        uses: actions/upload-artifact@v4
++        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+         with:
+           name: artifacts-build-global
+           path: |
+             ${{ steps.cargo-dist.outputs.paths }}
+             ${{ env.BUILD_MANIFEST_NAME }}
++            target/distrib/BUILD-INPUTS-global.txt
+   # Determines if we should publish/announce
+   host:
+     needs:
+@@ -218,18 +251,18 @@
+     outputs:
+       val: ${{ steps.host.outputs.manifest }}
+     steps:
+-      - uses: actions/checkout@v4
++      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+         with:
+           submodules: recursive
+       - name: Install cached cargo-dist
+-        uses: actions/download-artifact@v4
++        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+         with:
+           name: cargo-dist-cache
+           path: ~/.cargo/bin/
+       - run: chmod +x ~/.cargo/bin/cargo-dist
+       # Fetch artifacts from scratch-storage
+       - name: Fetch artifacts
+-        uses: actions/download-artifact@v4
++        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+         with:
+           pattern: artifacts-*
+           path: target/distrib/
+@@ -242,14 +275,14 @@
+           cat dist-manifest.json
+           echo "manifest=$(jq -c "." dist-manifest.json)" >> "$GITHUB_OUTPUT"
+       - name: "Upload dist-manifest.json"
+-        uses: actions/upload-artifact@v4
++        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+         with:
+           # Overwrite the previous copy
+           name: artifacts-dist-manifest
+           path: dist-manifest.json
+       # Create a GitHub Release while uploading all files to it
+       - name: "Download GitHub Artifacts"
+-        uses: actions/download-artifact@v4
++        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+         with:
+           pattern: artifacts-*
+           path: artifacts
+@@ -258,15 +291,15 @@
+         run: |
+           # Remove the granular manifests
+           rm -f artifacts/*-dist-manifest.json
+-      - name: Create GitHub Release
+-        env:
+-          PRERELEASE_FLAG: "${{ fromJson(steps.host.outputs.manifest).announcement_is_prerelease && '--prerelease' || '' }}"
+-          RELEASE_COMMIT: "${{ github.sha }}"
++      - name: Upload to GitHub Release (draft-only)
+         run: |
++          # Fail closed: the release must exist as a draft before we touch it.
++          test "$(gh release view "${{ needs.plan.outputs.tag }}" --json isDraft --jq .isDraft)" = "true" || { echo "::error::release is absent or not a draft; refusing to upload (assets remain in the workflow run)"; exit 1; }
+           # If we're editing a release in place, we need to upload things ahead of time
+           gh release upload "${{ needs.plan.outputs.tag }}" artifacts/*
+-
+-          gh release edit "${{ needs.plan.outputs.tag }}" --target "$RELEASE_COMMIT" $PRERELEASE_FLAG --draft=false
++          # Fail closed: the release must still be a draft after the upload. CI never
++          # creates, publishes or undrafts a release; publication is a manual act.
++          test "$(gh release view "${{ needs.plan.outputs.tag }}" --json isDraft --jq .isDraft)" = "true" || { echo "::error::release is no longer a draft after upload; investigate before publishing"; exit 1; }
+ 
+ 
+   announce:
+@@ -281,6 +314,6 @@
+     env:
+       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+     steps:
+-      - uses: actions/checkout@v4
++      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+         with:
+           submodules: recursive

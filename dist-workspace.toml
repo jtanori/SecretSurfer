@@ -1,3 +1,13 @@
+# cargo-dist workspace manifest (0.22.0 format). The `[workspace]` table is
+# NOT optional: axoproject::generic::WorkspaceManifest deserializes
+# `workspace: Workspace { members: Vec<WorkspaceMember> }` with no serde
+# default, so a dist-workspace.toml without it fails to parse ("missing field
+# `workspace`") and every cargo-dist command stops before reading [dist].
+# `cargo:.` = this repository is a Cargo workspace at its root (cargo-dist
+# reads the Cargo package metadata from ./Cargo.toml).
+[workspace]
+members = ["cargo:."]
+
 # cargo-dist configuration (Phase 2 release automation).
 # Docs: docs/engineering/distribution.md
 # Release procedure: docs/engineering/development.md#release-procedure
@@ -7,6 +17,18 @@
 [dist]
 cargo-dist-version = "0.22.0"
 ci = "github"
+# Build-and-upload-only publish flow (plan §6 SW-08): the workflow never
+# creates, publishes or undrafts a release. The maintainer creates the draft
+# with `gh release create <tag> --draft --verify-tag --notes-file ...` and
+# publication is only ever `gh release edit <tag> --draft=false` after the
+# signed verification. See release-workflow-gate.patch.
+create-release = false
+# The `dist plan` PR check: pull requests run plan only, never builds/uploads.
+pr-run-mode = "plan"
+# Explicit (affects the generated workflow text; keep deterministic):
+fail-fast = false
+cache-builds = true
+merge-tasks = false
 installers = ["shell", "powershell", "homebrew", "npm"]
 targets = [
     "x86_64-unknown-linux-musl",
@@ -15,3 +37,14 @@ targets = [
     "aarch64-apple-darwin",
     "x86_64-pc-windows-msvc",
 ]
+
+# Dated runner labels per target (plan §6 SW-08 round-4): never `-latest`.
+# The hosted image behind each label is identified (ImageOS/ImageVersion
+# recorded into BUILD-INPUTS-{target}.txt), not pinned.
+[dist.github-custom-runners]
+global = "ubuntu-24.04"
+x86_64-unknown-linux-musl = "ubuntu-24.04"
+aarch64-unknown-linux-musl = "ubuntu-24.04"
+x86_64-apple-darwin = "macos-15"
+aarch64-apple-darwin = "macos-15"
+x86_64-pc-windows-msvc = "windows-2022"
