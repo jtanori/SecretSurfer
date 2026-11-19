@@ -26,7 +26,7 @@ pub trait SecretProvider: Send + Sync {
 | `github_actions`  | ✅ implemented             | write-only REST API (sealed-box); environment/repository scopes; orchestrator-verified under #8 (mixed `env_file` stages: push writes both, pull reads `env_file` only, GitHub keys masked); live push: see #8; Phase 2 |
 | `aws_secrets_manager` | 🧩 typed + factory stub | Phase 2.1 |
 | `hashicorp_vault` | 🧩 typed + factory stub    | token/approle/kubernetes auth; Phase 2.1 |
-| `vercel`          | ✅ implemented             | project env variables, `encrypted` writes, production/preview/development targets (#13); Phase 2 |
+| `vercel`          | ✅ implemented             | project env variables, `encrypted` writes, production/preview/development targets (#13); live checks 5a–5d green (#8, PR #100); Phase 2 |
 | `shell`           | ✅ implemented             | generic escape hatch via `{{key}}` command templates with the value on stdin (#14); Phase 2 |
 
 Non-implemented providers parse successfully in `secretweaver.yaml` (so
