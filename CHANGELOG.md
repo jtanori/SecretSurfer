@@ -5,14 +5,6 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-### Changed
-
-- **Phase 3/3.2 backlog applied**: the evaluation of the Phase 3 and Phase 3.2
-  proposals (`plans/phase-3-fully-featured.md`) became the backlog on GitHub —
-  milestone `Phase 3.2 — Provider expansion (v0.3.x)`, issues #78…#85, the
-  rewritten bodies of #31…#36 and a note on #11/#12. Roadmap and FRD updated
-  to match.
-
 ## [Unreleased]
 
 ### Fixed
@@ -27,6 +19,55 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `validate` no longer format-checks them. Only a `plain` value (whose
   stored form *is* its value) or a genuinely decrypted read is a value.
 
+- **`validate` no longer echoes a rejected secret value** (#102, SW-01).
+  `invalid format` and `invalid enum` issues reported the value they
+  rejected — in human output, in `--format json` and in
+  `--format github-actions`, which put a `sensitive` secret's contents in a
+  CI log. Issues now carry a length descriptor only (`value redacted:
+  len=N`); a short hash is deliberately not reported, because a hash of a
+  low-entropy secret is a verification oracle for anyone holding the log.
+  One `format_issue` change covers all three output formats.
+- **`list` masks a `sensitive: true` schema `default:`** (#103, SW-02).
+  `list` printed `default:` values unmasked regardless of `sensitive`, so a
+  default used as a placeholder-holder leaked the way a value would. A
+  sensitive default now renders `****` like any value, and `({default})`
+  with `--show-values`; non-sensitive defaults are unchanged.
+- **`env_file` writes are atomic and never follow a symlink** (#107, SW-06).
+  A write followed symlinks and could be torn by a crash. The file is now
+  written through a directory-fd walk from a trusted root — every ancestor
+  opened `O_NOFOLLOW`, the leaf created `O_EXCL` inside the verified parent
+  with mode 0600 and committed by `rename`, so a symlinked ancestor fails,
+  a reader never sees a partial file, and an existing file keeps its own
+  mode. The parent directory is `fsync`ed after the rename, so a reported
+  success is durable.
+- **`env_file` rewrites preserve comments, order and formatting** (#108,
+  SW-07). A rewrite reformatted the whole file, dropping user comments and
+  reordering entries. It is now an in-place merge: comments, blank lines and
+  order are kept, an existing key's own line is rewritten in place
+  (preserving `export`), deleted keys' lines are removed, new keys append,
+  and the managed header stays first exactly once. Duplicate keys are now a
+  parse error naming both line numbers instead of being silently collapsed.
+- **`github_actions` rejects an invalid runtime key before any request**
+  (#106, SW-05). A key taken from the schema reached the URL path
+  unvalidated (path traversal, query injection). `set`/`get`/`delete`/
+  `exists` now validate the key and percent-encode the path segment at the
+  request boundary, erroring before any HTTP call.
+- **`push` refuses undeclared source keys by default** (#106, SW-05). A
+  source carrying keys absent from the schema now fails before any write,
+  naming the keys; `--allow-undeclared` deliberately opts out of schema
+  enforcement.
+- **Provider errors carry no remote free text** (#109, SW-10). Error bodies
+  were embedded verbatim in output. Failures now render
+  `{provider} {op} failed: HTTP {status} (request id {id})` plus local
+  guidance — no raw body, no structured `message` — and the request id is
+  itself redacted and bounded, because it is response-controlled data.
+- **GitHub Actions and terminal output are escaped** (#104, SW-03). Output
+  reached workflow commands and the terminal unencoded, so a schema value
+  containing a newline could inject a workflow command and control
+  sequences could reach the terminal. Every user-controlled string is
+  sanitized (C0 controls, DEL and C1 replaced by `?`) *before* layered
+  workflow-command message encoding (`%` then CR/LF).
+
 ### Added
 
 - **Independent v0.2.0 security and release-readiness audit**:
@@ -34,6 +75,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   at `9f0edbe`, eleven findings (SW-01…SW-11) with fixes and acceptance
   criteria, the coverage matrix and the release gate. Findings are tracked as
   #102…#110, #73 and #7.
+
+- **Chainable merge guard and pinned supply chain** (#7, #73, SW-08/SW-09).
+  `release.yml` is a cargo-dist 0.22.0 workflow with a **build-and-upload-only**
+  publish step: it never creates, publishes or undrafts a release (the
+  generated undraft is struck by `release-workflow-gate.patch`), and
+  fail-closed `isDraft` guards bracket the upload. A `dist plan` PR check and
+  `scripts/tests/release-workflow-gate-test.sh` enforce it, the latter
+  regenerating the workflow and requiring the result byte-identical to the
+  committed file. Every external action is pinned to a full commit SHA
+  (`scripts/check-action-pins.sh`, with `VERIFY_PINS=1` resolving each SHA
+  through the API), and `main-guard` plus a local pre-push hook add the merge
+  tripwires.
+- **`check --format github-actions`** emits one annotation per issue (error
+  for a REQUIRED failure, warning otherwise), escaped per SW-03.
 
 - **Vercel provider** (#13, FR-PRV-5, FR-PRV-1): project env variables
   through the Vercel REST API. `push` creates/updates variables as type
@@ -65,10 +120,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   guidance.
 - **Shell provider** (#14, FR-PRV-1): user-defined `push_command`/
   `pull_command` (+ optional `check_command`, `list_command`,
-  `exists_command`, `name`) run through `sh -c`, with `{{key}}` and
-  `{{value}}` substituted as **complete quoted shell words** — the
-  substitution cannot inject shell syntax through either (the proposal
-  escaped only the value; this replaces that). Exit-code contract: a
+  `exists_command`, `name`) run through `sh -c`, with `{{key}}` substituted
+  as a **complete quoted shell word** (the substitution cannot inject shell
+  syntax) and the secret value delivered on the command's **standard input**.
+  Inline `{{value}}` substitution is **not** available: it is a configuration
+  error, because a value in a command template is a value in the child
+  process's argv, readable by any process on the machine (#105, SW-04).
+  Exit-code contract: a
   failing `pull_command` means "not present"; a failing `push_command` or
   `check_command` errors reporting the exit code; a hanging command is
   killed after 30 seconds and reported. `pull_command`/`exists_command`
@@ -222,6 +280,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `docs/README.md` and `fuzz/README.md` point at them.
 
 ### Changed
+
+- **Phase 3/3.2 backlog applied**: the evaluation of the Phase 3 and Phase 3.2
+  proposals (`plans/phase-3-fully-featured.md`) became the backlog on GitHub —
+  milestone `Phase 3.2 — Provider expansion (v0.3.x)`, issues #78…#85, the
+  rewritten bodies of #31…#36 and a note on #11/#12. Roadmap and FRD updated
+  to match.
 
 - Dependabot: major version bumps are excluded from the `rust-dependencies`
   group (`update-types: ["minor", "patch"]`) so breaking bumps land as

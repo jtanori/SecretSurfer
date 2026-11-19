@@ -3,7 +3,7 @@
 The second milestone release: three providers beyond local `.env` files
 (GitHub Actions, Vercel, Shell), multi-provider stage orchestration, stage
 inheritance for requirements and providers, a provider capability contract,
-and a hard "a value is a real secret" write guard — verified by 300
+and a hard "a value is a real secret" write guard — verified by 364
 automated tests and live-provider test runs against real GitHub and Vercel
 projects.
 
@@ -37,8 +37,9 @@ cleaned up, and a real local value is never deleted or overwritten.
   stricter type, production/preview/development targets, one managed record
   per key, and values readable only where Vercel returns them decrypted.
 - **Shell provider** (#14) — the escape hatch: `push_command`/`pull_command`
-  templates with injection-proof `{{key}}`/`{{value}}` substitution, an
-  exit-code contract, and process-group timeouts.
+  templates with injection-proof `{{key}}` substitution and the secret value
+  delivered on the command's standard input, an exit-code contract, and
+  process-group timeouts.
 - **GitHub Actions provider** (#8) — repository and environment scopes via
   the encrypted-secrets API, verified end to end against a live repository.
 
@@ -75,12 +76,42 @@ cleaned up, and a real local value is never deleted or overwritten.
 
 ## Verification
 
-- 300 automated tests (unit, CLI end to end, e2e, fixtures, property)
+- 364 automated tests (unit, CLI end to end, e2e, fixtures, property)
   green; fmt and clippy (`-D warnings`) clean.
 - GitHub Actions live push: repeated runs against a throwaway repository —
   each secret reached exactly one scope (repository / environment).
 - Vercel live checks 5a–5d: 30/30 green (type preservation, never-retarget,
   withheld-value pull semantics, write guards, the L2 empty-value policy).
+
+## Security hardening (v0.2.0 audit)
+
+An independent security and release-readiness audit of this release
+(`docs/engineering/security-audit-2026-11-v0.2.0.md`) raised a NO-GO at
+`9f0edbe` with eleven findings. All are fixed in this release:
+
+- **No secret value reaches output or a child process (#102, #104, #105).**
+  `validate` no longer echoes the value it rejected (a length only); every
+  user-controlled string is sanitized before terminal and
+  workflow-command output, so escapes and newlines cannot inject a workflow
+  command; and the shell provider delivers the value on **stdin** — inline
+  `{{value}}` substitution was removed because it put the secret in the
+  child's argv.
+- **Nothing already on disk is lost (#103, #107, #108).** `list` masks a
+  `sensitive: true` `default:`; `env_file` writes are atomic and refuse to
+  follow symlinks out of the trusted directory; rewrites merge in place,
+  keeping your comments, blank lines and order; duplicate keys are an error
+  that names both lines.
+- **Provider boundaries are enforced (#106, #109).** `github_actions`
+  validates and percent-encodes every runtime key before building a URL;
+  `push` refuses source keys absent from the schema unless
+  `--allow-undeclared`; provider errors carry no upstream body — only the
+  status, a bounded request id and local guidance.
+- **The release workflow is build-and-upload-only (#73, #7).** It cannot
+  create, publish or undraft a release: the generated undraft step is
+  replaced by fail-closed `isDraft` guards around the upload, a gate test
+  enforces it against a real `cargo dist generate-ci` run in CI, every
+  external action is pinned to a commit SHA (verified against the API), and
+  a `main-guard` workflow plus a local pre-push hook add tripwires.
 
 ## Known exceptions
 
