@@ -85,6 +85,24 @@ grep -q 'json isDraft' "$PATCH" \
   && ok "patch adds the isDraft guards" \
   || bad "patch does not add the isDraft guards"
 
+# ---- PR #122 review F6: digest verification stays fail-closed -----------
+# download-artifact >= v8 verifies artifact digests (`digest-mismatch`
+# defaults to `error`) and still extracts archives (`skip-decompress`
+# defaults to false). Neither may be relaxed silently — a digest failure is
+# an infrastructure fault to investigate, not a retry-exhaustion to work
+# around (see dist-workspace.toml provenance block).
+if grep -nE 'skip-decompress:[[:space:]]*true' "$RELEASE_YML" >/dev/null 2>&1; then
+  bad "release.yml sets skip-decompress: true (archive extraction disabled)"
+else
+  ok "release.yml never sets skip-decompress: true"
+fi
+if grep -nE 'digest-mismatch:' "$RELEASE_YML" \
+    | grep -vE 'digest-mismatch:[[:space:]]*['\''"]?error['\''"]?[[:space:]]*$' >/dev/null 2>&1; then
+  bad "release.yml relaxes digest-mismatch (must stay 'error' or unset)"
+else
+  ok "release.yml keeps digest-mismatch fail-closed (error or unset)"
+fi
+
 # ---- regeneration + byte-identity (needs cargo-dist) --------------------
 DIST_BIN="${DIST_BIN:-}"
 if [ -z "$DIST_BIN" ]; then
