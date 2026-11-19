@@ -47,7 +47,8 @@ use async_trait::async_trait;
 use serde_json::{json, Value};
 
 use super::traits::{
-    DeleteResult, ProviderCapabilities, ProviderError, SecretProvider, SecretValue, WriteResult,
+    sanitized_request_id, DeleteResult, ProviderCapabilities, ProviderError, SecretProvider,
+    SecretValue, WriteResult,
 };
 use super::MASKED;
 
@@ -212,59 +213,55 @@ impl VercelProvider {
         })
     }
 
-    /// Convert a non-success response into an actionable error carrying the
-    /// Vercel request id. Never echoes the token or secret values.
-    async fn error_from_response(&self, resp: reqwest::Response, context: &str) -> ProviderError {
+    /// Convert a non-success response into an actionable error (SW-10,
+    /// #109). No remote free text is displayed — not the raw body, not the
+    /// structured error message. What remains remote-derived is the request
+    /// id (`x-vercel-id`), redacted, filtered and bounded. Frozen shape:
+    /// `{provider} {op} failed: HTTP {status} (request id {id}){hint_suffix}`.
+    async fn error_from_response(
+        &self,
+        resp: reqwest::Response,
+        context: &str,
+        submitted: Option<&str>,
+    ) -> ProviderError {
         let status = resp.status();
         let request_id = resp
             .headers()
             .get("x-vercel-id")
-            .and_then(|v| v.to_str().ok())
-            .map(String::from);
-        let body = resp.text().await.unwrap_or_default();
-        let message = serde_json::from_str::<Value>(&body)
-            .ok()
-            .and_then(|v| {
-                v.pointer("/error/message")
-                    .or_else(|| v.get("message"))
-                    .and_then(|m| m.as_str())
-                    .map(String::from)
-            })
-            .unwrap_or_else(|| body.chars().take(200).collect());
-        let mut detail = String::new();
-        if !message.is_empty() {
-            detail.push_str(&format!(" Vercel says: '{message}'."));
+            .map(|v| v.as_bytes().to_vec());
+        let mut secrets: Vec<&str> = vec![&self.token];
+        if let Some(v) = submitted {
+            secrets.push(v);
         }
-        if let Some(id) = &request_id {
-            detail.push_str(&format!(" vercel request id: {id}."));
-        }
+        let id_clause = match sanitized_request_id(request_id.as_deref(), &secrets) {
+            Some(id) => format!(" (request id {id})"),
+            None => String::new(),
+        };
+        let head = format!(
+            "{} {} failed: HTTP {}{id_clause}",
+            self.name(),
+            context,
+            status.as_u16()
+        );
         match status.as_u16() {
             401 => ProviderError::Auth(format!(
-                "{context}: Vercel authentication failed (401). Check that the token in \
-                 environment variable '{}' is valid and unexpired (create one at \
-                 vercel.com/account/tokens with read/write access to project '{}'{}).{}",
+                "{head}: Check that the token in environment variable '{}' is valid and unexpired (create one at vercel.com/account/tokens with read/write access to project '{}'{}).",
                 self.token_env_var,
                 self.project_id,
-                self.team_clause(),
-                detail
+                self.team_clause()
             )),
             403 => ProviderError::Auth(format!(
-                "{context}: Vercel denied access (403). The token in environment variable '{}' \
-                 cannot manage environment variables of project '{}'{} — check the token's team \
-                 scope and that `team_id` names the team that owns the project.{}",
+                "{head}: The token in environment variable '{}' cannot manage environment variables of project '{}'{} — check the token's team scope and that `team_id` names the team that owns the project.",
                 self.token_env_var,
                 self.project_id,
-                self.team_clause(),
-                detail
+                self.team_clause()
             )),
             404 => ProviderError::NotFound(format!(
-                "{context}: not found (404). Verify `project_id: {}` spelling{} and that the \
-                 token can see the project.{}",
+                "{head}: Verify `project_id: {}` spelling{} and that the token can see the project.",
                 self.project_id,
-                self.team_clause(),
-                detail
+                self.team_clause()
             )),
-            _ => ProviderError::Other(format!("{context}: Vercel API error ({status}).{detail}")),
+            _ => ProviderError::Other(head),
         }
     }
 
@@ -278,7 +275,7 @@ impl VercelProvider {
         );
         let resp = self.send(reqwest::Method::GET, &path, None).await?;
         if !resp.status().is_success() {
-            return Err(self.error_from_response(resp, "list env vars").await);
+            return Err(self.error_from_response(resp, "list env vars", None).await);
         }
         let body: Value = resp.json().await.map_err(|e| {
             ProviderError::Other(format!("Vercel env list response unreadable: {e}"))
@@ -445,7 +442,7 @@ impl VercelProvider {
                     )))
                 }
             }
-            _ => Err(self.error_from_response(resp, "read env var").await),
+            _ => Err(self.error_from_response(resp, "read env var", None).await),
         }
     }
 
@@ -530,7 +527,7 @@ impl SecretProvider for VercelProvider {
         if resp.status().is_success() {
             Ok(())
         } else {
-            Err(self.error_from_response(resp, "health check").await)
+            Err(self.error_from_response(resp, "health check", None).await)
         }
     }
 
@@ -624,7 +621,9 @@ impl SecretProvider for VercelProvider {
                 if resp.status().is_success() {
                     Ok(WriteResult::Updated)
                 } else {
-                    Err(self.error_from_response(resp, "update env var").await)
+                    Err(self
+                        .error_from_response(resp, "update env var", Some(value))
+                        .await)
                 }
             }
             Resolved::None => {
@@ -643,7 +642,9 @@ impl SecretProvider for VercelProvider {
                 if resp.status().is_success() {
                     Ok(WriteResult::Created)
                 } else {
-                    Err(self.error_from_response(resp, "create env var").await)
+                    Err(self
+                        .error_from_response(resp, "create env var", Some(value))
+                        .await)
                 }
             }
         }
@@ -665,7 +666,7 @@ impl SecretProvider for VercelProvider {
                 match resp.status().as_u16() {
                     200 | 204 => Ok(DeleteResult::Deleted),
                     404 => Ok(DeleteResult::NotFound),
-                    _ => Err(self.error_from_response(resp, "delete env var").await),
+                    _ => Err(self.error_from_response(resp, "delete env var", None).await),
                 }
             }
         }
@@ -1208,7 +1209,7 @@ mod tests {
 
         let p = provider(&server);
         let err = p.health_check().await.unwrap_err().to_string();
-        assert!(err.contains("authentication failed (401)"), "{err}");
+        assert!(err.contains("HTTP 401"), "{err}");
         // Actionable: names the token's environment variable.
         assert!(err.contains("VERCEL_TOKEN_TEST_"), "{err}");
         assert!(!err.contains("test-token"), "token leaked: {err}");
@@ -1232,8 +1233,8 @@ mod tests {
         let p = provider(&server);
         let err = p.health_check().await.unwrap_err().to_string();
         assert!(err.contains("req_abc123"), "{err}");
-        assert!(err.contains("vercel request id"), "{err}");
-        assert!(err.contains("not found (404)"), "{err}");
+        assert!(err.contains("request id"), "{err}");
+        assert!(err.contains("HTTP 404"), "{err}");
         assert!(err.contains("prj_test"), "{err}");
     }
 

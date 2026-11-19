@@ -175,6 +175,15 @@ against the per-scope public key; 401/403/404/422 map to errors with
 remediation hints (token validity, PAT permission for secrets, repository
 spelling/visibility, name rules).
 
+**Error text** reports the HTTP status, the request id and the local hint
+only — remote response text (the raw body or the API's `message` field)
+is never displayed. The request id is response-controlled data like any
+other: occurrences of the token or the just-submitted value are replaced
+with `REDACTED` first, remaining characters are filtered to
+`[A-Za-z0-9:_-]` (anything else becomes `?`), and the id is capped at 64
+characters; if nothing valid remains, the request-id clause is omitted
+entirely.
+
 ## `shell` details
 
 User-defined commands run through `sh -c` — the escape hatch for backends
@@ -356,7 +365,11 @@ the response as truncated (`pagination.next` cursor) the provider
 refuses to continue rather than let keys silently read as missing.
 
 **Errors** carry Vercel's `x-vercel-id` request id and say what to fix
-for 401/403/404; they never echo the token or secret values.
+for 401/403/404; they never echo the token or secret values and never
+display remote response text. The request id is redacted against the
+token and just-submitted value, filtered to `[A-Za-z0-9:_-]` and capped
+at 64 characters (omitted if nothing valid remains), as in the GitHub
+Actions error policy above.
 
 **Capabilities** (all four declared, FR-PRV-9/ADR-0018): `can_read_values`
 yes (where the API returns values), `can_list_keys` yes, `can_delete` yes,
