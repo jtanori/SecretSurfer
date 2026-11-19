@@ -669,3 +669,56 @@ secrets:
     );
 }
 
+// ─── Review #122 F8: the dependency-skip warning path, end to end ───────
+
+#[test]
+fn validate_dependency_skip_renders_a_warning_not_an_error() {
+    // A is required but its dependency DB is absent: SkippedDueToDependency
+    // is a warning (is_error() == false) — the only state keeping ○ and ✗
+    // distinct. Expect a ○ line, "0 errors, 1 warnings", PASS, exit 0.
+    let schema = r#"
+version: "1"
+project:
+  name: "repro"
+stages:
+  local:
+    providers:
+      - type: env_file
+        path: ".env"
+secrets:
+  DB:
+    optional: [local]
+  A:
+    required: [local]
+    depends_on: [DB]
+"#;
+    let dir = setup(schema, ".env", "");
+
+    let out = sw()
+        .arg("validate")
+        .arg("--stage")
+        .arg("local")
+        .arg("-c")
+        .arg(dir.path().join("secretweaver.yaml"))
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "warnings pass without --strict: {stdout}"
+    );
+    assert!(
+        stdout.contains("skipped (DB not set)"),
+        "the skip must render its reason: {stdout}"
+    );
+    assert!(
+        stdout.contains('○'),
+        "a warning renders ○, never ✗ or ✓: {stdout}"
+    );
+    assert!(
+        stdout.contains("(0 errors, 1 warnings)") && stdout.contains("PASS"),
+        "must be a warning, not an error: {stdout}"
+    );
+}
