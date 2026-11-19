@@ -40,7 +40,7 @@ Supported providers in this build:
 |------------------|---------------|--------------------------------|
 | `env_file`       | ✅ implemented | `path`, `create_if_missing` (default `true`) |
 | `github_actions` | ✅ implemented | `repository`, `environment` (optional), `token_env_var` (default `GITHUB_TOKEN`); write-only |
-| `shell`          | ✅ implemented | `name`, `push_command`, `pull_command`, `check_command`, `list_command`, `exists_command`; `{{key}}`/`{{value}}` templates (#14) |
+| `shell`          | ✅ implemented | `name`, `push_command`, `pull_command`, `check_command`, `list_command`, `exists_command`; `{{key}}` template + secret on stdin (#14) |
 | `aws_secrets_manager` | parsed, rejected at runtime | Phase 2.1 |
 | `hashicorp_vault` | parsed, rejected at runtime | Phase 2.1 |
 | `vercel`         | ✅ implemented | `project_id`, `team_id` (optional), `target` (optional list; default production/preview/development), `token_env_var` (default `VERCEL_TOKEN`); writes `encrypted` (#13) |
@@ -67,9 +67,10 @@ the schema**, not the process working directory.
 #### `shell` command templates
 
 `push_command`, `pull_command` and `list_command` are required;
-`check_command` and `exists_command` are optional. `{{key}}` and
-`{{value}}` are substituted as quoted shell words (use them bare in
-templates); `pull_command` exits 1 (or prints nothing) to mean "not
+`check_command` and `exists_command` are optional. `{{key}}` is
+substituted as a quoted shell word (use it bare in templates); the secret
+is delivered on standard input and `{{value}}` is a configuration error;
+`pull_command` exits 1 (or prints nothing) to mean "not
 present" and any other failure is an error, as is a failing
 `push_command`/`check_command`, while commands that hang are killed after
 30 seconds and reported. Full contract:

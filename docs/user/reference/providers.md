@@ -222,10 +222,7 @@ argv, where `ps` and process accounting can see it. That is the user's
 deliberate choice, and it is the reason the substitution itself was
 removed rather than merely quoted.
 
-A simple value still works inside template single quotes (e.g.
-`echo '{{key}}={{value}}' >> f`), but a value containing quotes or shell
-metacharacters then misbehaves — keep placeholders bare. Substitution is a
-single pass, so a key that itself contains `{{value}}` or `{{key}}` is
+Substitution is a single pass: a key whose name contains `{{key}}` is
 inserted literally and never expanded again.
 
 **Exit codes and timeouts.** `pull_command` and `exists_command` answer
@@ -244,18 +241,14 @@ output.
 newline removed: leading and trailing spaces are part of the value, and so
 are further lines (use `printf`, not `echo`, when exact bytes matter).
 A placeholder the command has no value for — `{{value}}` in
-`pull_command`/`list_command`/`exists_command` — is a configuration error
-rather than a literal `{{value}}` reaching the shell. An **empty** secret
+`pull_command`/`list_command`/`exists_command` (and in `push_command`:
+see above) — is a configuration error rather than a literal `{{value}}`
+reaching the shell. An **empty** secret
 value is not redacted from error text (there is nothing to redact).
 
 **Process cleanup.** A timed-out command is killed as a **process group**,
 so anything it started — `some-upload & wait`, a helper script — dies with
 it instead of surviving in the background.
-
-**Where the value goes.** The substituted value is part of the command
-string, so it is visible in the process table (`ps`) on a multi-user host.
-Pass it on stdin or via a file *inside* the command (the placeholder itself
-is only substituted into the template text) if that matters to you.
 
 **Values** round-trip verbatim (whitespace, `#`, `=`, quotes), and the
 conformance suite runs against whatever the provider declares
