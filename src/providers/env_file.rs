@@ -793,7 +793,9 @@ pub(crate) fn write_atomic(path: &std::path::Path, content: &[u8]) -> Result<(),
         return Err(symlink_refusal(&name, path));
     }
 
-    // Temp file in the pinned directory: .{filename}.swtmp-{pid}-{nonce}
+    // Temp file in the pinned directory: .swtmp-{pid}-{nonce}. The name
+    // is SHORT and independent of the destination basename so a valid
+    // destination near NAME_MAX still fits (review finding 2).
     let nonce = {
         use std::sync::atomic::{AtomicU64, Ordering};
         static N: AtomicU64 = AtomicU64::new(0);
@@ -803,12 +805,7 @@ pub(crate) fn write_atomic(path: &std::path::Path, content: &[u8]) -> Result<(),
                 .map(|d| d.as_nanos() as u64)
                 .unwrap_or(0))
     };
-    let temp_name = format!(
-        ".{}.swtmp-{}-{}",
-        leaf.to_string_lossy(),
-        std::process::id(),
-        nonce
-    );
+    let temp_name = format!(".swtmp-{}-{}", std::process::id(), nonce);
     let temp_c = std::ffi::CString::new(temp_name.as_bytes()).unwrap();
     let tfd = unsafe {
         libc::openat(
@@ -1133,6 +1130,18 @@ mod sw06_tests {
     }
 
     #[cfg(unix)]
+    /// A destination basename near NAME_MAX must still be writable: the
+    /// temporary entry's name must be independent of the destination name
+    /// (PR #114 review finding 2, P2).
+    #[test]
+    fn write_atomic_accepts_a_destination_basename_near_the_name_limit() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let name = "n".repeat(250);
+        let p = dir.path().join(&name);
+        write_atomic(&p, b"content").unwrap();
+        assert_eq!(std::fs::read(&p).unwrap(), b"content");
+    }
+
     #[test]
     fn no_temp_files_are_left_behind() {
         let d = tempfile::TempDir::new().unwrap();
