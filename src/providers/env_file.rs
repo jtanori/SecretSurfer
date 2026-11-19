@@ -704,11 +704,15 @@ pub(crate) fn write_atomic(path: &std::path::Path, content: &[u8]) -> Result<(),
                 std::ffi::CString::new("..").unwrap(),
             ),
             std::path::Component::Normal(n) => {
-                let c = std::ffi::CString::new(n.as_bytes()).map_err(|_| {
-                    ProviderError::Validation(format!(
-                        "refusing to write {path_display}: path component contains a NUL byte"
-                    ))
-                })?;
+                let c = match std::ffi::CString::new(n.as_bytes()) {
+                    Ok(c) => c,
+                    Err(_) => {
+                        unsafe { libc::close(dir_fd) };
+                        return Err(ProviderError::Validation(format!(
+                            "refusing to write {path_display}: path component contains a NUL byte"
+                        )));
+                    }
+                };
                 (n, c)
             }
         };
@@ -771,11 +775,15 @@ pub(crate) fn write_atomic(path: &std::path::Path, content: &[u8]) -> Result<(),
         }
     }
 
-    let leaf_c = std::ffi::CString::new(leaf.as_bytes()).map_err(|_| {
-        ProviderError::Validation(format!(
-            "refusing to write {path_display}: file name contains a NUL byte"
-        ))
-    })?;
+    let leaf_c = match std::ffi::CString::new(leaf.as_bytes()) {
+        Ok(c) => c,
+        Err(_) => {
+            unsafe { libc::close(dir_fd) };
+            return Err(ProviderError::Validation(format!(
+                "refusing to write {path_display}: file name contains a NUL byte"
+            )));
+        }
+    };
 
     // Leaf inspection via the pinned parent fd (never follows a symlink).
     let mut stat: libc::stat = unsafe { std::mem::zeroed() };
@@ -828,6 +836,7 @@ pub(crate) fn write_atomic(path: &std::path::Path, content: &[u8]) -> Result<(),
             unsafe {
                 libc::close(tfd);
                 libc::unlinkat(dir_fd, temp_c.as_ptr(), 0);
+                libc::close(dir_fd);
             }
             e.into()
         };
