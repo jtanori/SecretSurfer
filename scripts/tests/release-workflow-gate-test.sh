@@ -47,14 +47,25 @@ check_upload_only() { # <file> <label>
   else
     ok "$label: no --draft=false undraft"
   fi
-  local guards first second up
+  # Publishing through the REST API never spells `gh release edit`; catch it.
+  if grep -qE 'gh api.*releases.*(draft=false|-F draft|--field draft|-f draft)' "$f"; then
+    bad "$label: REST release edit (gh api ... draft=false) present"
+  else
+    ok "$label: no REST release edit (gh api ... draft=false)"
+  fi
+  # Only *executable* lines count: a guard that is commented out is not a
+  # guard. Without this filter, commenting out the post-upload guard kept the
+  # test green (PR #116 review F3). `code` = file minus full-line comments.
+  local code live_guards guards first second up
+  code=$(grep -vE '^[[:space:]]*#' "$f")
+  live_guards=$(printf '%s\n' "$code" | grep -c 'json isDraft' || true)
   guards=$(grep -c 'json isDraft' "$f")
-  [ "$guards" -ge 2 ] \
-    && ok "$label: both isDraft guards present ($guards)" \
-    || bad "$label: need both isDraft guards (found $guards)"
-  first=$(grep -n 'json isDraft' "$f" | head -1 | cut -d: -f1)
-  second=$(grep -n 'json isDraft' "$f" | tail -1 | cut -d: -f1)
-  up=$(grep -n 'gh release upload' "$f" | head -1 | cut -d: -f1)
+  [ "$live_guards" -ge 2 ] \
+    && ok "$label: both isDraft guards present, executable ($live_guards)" \
+    || bad "$label: need both isDraft guards as executable lines (found $live_guards live of $guards)"
+  first=$(printf '%s\n' "$code" | grep -n 'json isDraft' | head -1 | cut -d: -f1)
+  second=$(printf '%s\n' "$code" | grep -n 'json isDraft' | tail -1 | cut -d: -f1)
+  up=$(printf '%s\n' "$code" | grep -n 'gh release upload' | tail -1 | cut -d: -f1)
   if [ -n "$first" ] && [ -n "$second" ] && [ -n "$up" ] \
      && [ "$first" -lt "$up" ] && [ "$up" -lt "$second" ]; then
     ok "$label: isDraft guards bracket the upload"
@@ -88,10 +99,16 @@ if [ -n "$DIST_BIN" ]; then
   say "== regenerate with: $DIST_BIN =="
   SCRATCH="$(mktemp -d)"
   trap 'rm -rf "$SCRATCH"' EXIT
+  # cargo-dist resolves the GitHub repo from git (WorkspaceGraph::find_from_git
+  # -> LocalRepo); `git archive` produces a tree with no .git, so generate-ci
+  # would fail there. Give the scratch tree its own repository.
   git -C "$ROOT" archive HEAD | tar -x -C "$SCRATCH"
+  git -C "$SCRATCH" init -q
+  git -C "$SCRATCH" add -A
+  git -C "$SCRATCH" -c user.email=ci@example.invalid -c user.name=ci commit -qm scratch
   if (cd "$SCRATCH" && $DIST_BIN generate-ci >/dev/null 2>&1); then
     ok "cargo dist generate-ci produced output"
-    if (cd "$SCRATCH" && git apply "$PATCH" 2>/dev/null) || (cd "$SCRATCH" && patch -p1 --silent < "$PATCH"); then
+    if (cd "$SCRATCH" && git apply --whitespace=nowarn "$PATCH"); then
       ok "release-workflow-gate.patch applies to fresh output"
     else
       bad "release-workflow-gate.patch FAILS to apply to fresh generate-ci output"
