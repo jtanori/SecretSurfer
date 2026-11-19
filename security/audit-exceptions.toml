@@ -46,8 +46,8 @@
 #
 # ── Current state ───────────────────────────────────────────────────────
 # No advisory is being suppressed: `cargo audit` reports zero vulnerabilities
-# against the committed Cargo.lock, and the single informational advisory
-# below is acknowledged, not silenced.
+# against the committed Cargo.lock, and the two informational advisories
+# below are acknowledged, not silenced.
 
 [[exceptions]]
 id = "RUSTSEC-2024-0449"
@@ -69,7 +69,9 @@ parsing off serde_yaml) — a migration with its own compatibility risk, not a
 version bump, and not something to sneak into a dependency PR. Acknowledged
 rather than ignored: the warning stays visible in every CI log until the
 migration lands or this record expires, whichever comes first. Removal work
-is not tracked by an issue yet; opening one is the renewal condition for this
+not yet scheduled: the `tracking` field stays absent until the removal work
+is approved and a remediation issue exists (the advisory URL is not an
+acceptable `tracking` value); scheduling it is the renewal condition for this
 record.
 """
 

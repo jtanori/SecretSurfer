@@ -10,7 +10,7 @@ Usable before **or** after the subcommand.
 |---|---|---|
 | `-c`, `--config <PATH>` | `secretweaver.yaml` | Path to the schema file. Relative `env_file` provider paths are resolved against the schema file's directory, not the CWD. |
 | `-f`, `--format <FMT>` | `human` | Output format: `human`, `json`, `github-actions` (workflow commands `::error`/`::warning`) |
-| `--ci` | off (auto-enabled by the `CI` env var) | Non-interactive CI mode |
+| `--ci` | off (auto-enabled by the `CI` env var) | Accepted for compatibility; the CLI is always non-interactive (currently no effect) |
 | `-v`, `--verbose` | off | Log resolved config to stderr |
 | `-h`, `--help` | | Print help |
 | `-V`, `--version` | | Print version |
