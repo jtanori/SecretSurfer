@@ -193,15 +193,17 @@ impl ShellProvider {
         let mut stdout = child.stdout.take().expect("stdout piped");
         let mut stderr = child.stderr.take().expect("stderr piped");
         let collected = async {
-            let ((), out, err, status) = tokio::join!(
+            let (write_res, out, err, status) = tokio::join!(
                 async {
+                    let mut res: std::io::Result<()> = Ok(());
                     if let Some(mut si) = stdin.take() {
                         if let Some(v) = secret {
                             use tokio::io::AsyncWriteExt;
-                            let _ = si.write_all(v.as_bytes()).await;
+                            res = si.write_all(v.as_bytes()).await;
                         }
                         drop(si); // close: the consumer sees EOF
                     }
+                    res
                 },
                 async {
                     let mut buf = Vec::new();
@@ -217,25 +219,32 @@ impl ShellProvider {
                 },
                 child.wait(),
             );
-            (out, err, status)
+            (write_res, out, err, status)
         };
 
-        let (out, err, status) = match tokio::time::timeout(self.timeout, collected).await {
-            Ok((out, err, status)) => {
-                let status = status.map_err(|e| ExecFailure::Spawn(e.to_string()))?;
-                (out, err, status)
-            }
-            Err(_) => {
-                #[cfg(unix)]
-                Self::kill_process_group(pid);
-                // Dropping the child (below) also reaps it; the group kill is
-                // what reaches the descendants.
-                let _ = child.start_kill();
-                let _ = child.wait().await;
-                return Err(ExecFailure::Timeout);
-            }
-        };
+        let (write_res, out, err, status) =
+            match tokio::time::timeout(self.timeout, collected).await {
+                Ok((write_res, out, err, status)) => {
+                    let status = status.map_err(|e| ExecFailure::Spawn(e.to_string()))?;
+                    (write_res, out, err, status)
+                }
+                Err(_) => {
+                    #[cfg(unix)]
+                    Self::kill_process_group(pid);
+                    // Dropping the child (below) also reaps it; the group kill is
+                    // what reaches the descendants.
+                    let _ = child.start_kill();
+                    let _ = child.wait().await;
+                    return Err(ExecFailure::Timeout);
+                }
+            };
 
+        // The write result is retained (PR #114 review finding 1): a
+        // command that closes stdin early and exits 0 must not let the
+        // operation report success when the secret was never delivered.
+        if let Err(e) = write_res {
+            return Err(ExecFailure::Stdin(e.to_string()));
+        }
         if !status.success() {
             let stderr = String::from_utf8_lossy(&err)
                 .lines()
@@ -292,6 +301,9 @@ impl ShellProvider {
             ExecFailure::Spawn(msg) => {
                 ProviderError::Other(format!("{op} command could not be run: {msg}"))
             }
+            ExecFailure::Stdin(msg) => ProviderError::Other(format!(
+                "{op}: failed to deliver the secret on stdin: {msg}"
+            )),
         }
     }
 }
@@ -329,6 +341,7 @@ enum ExecFailure {
     Exit { code: i32, stderr: String },
     Timeout,
     Spawn(String),
+    Stdin(String),
 }
 
 #[async_trait]
@@ -867,6 +880,31 @@ mod tests {
 #[cfg(test)]
 mod sw04_tests {
     use super::*;
+
+    /// The write result must be retained: a command that closes stdin and
+    /// then exits 0 must not let `set`/`push` report success when the
+    /// secret could not be delivered (PR #114 review finding 1, P1).
+    #[tokio::test]
+    async fn stdin_write_failure_is_an_error_even_when_the_command_exits_zero() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let f = dir.path().join("store.txt");
+        let p = ShellProvider::new(
+            "s".into(),
+            format!(
+                "exec 0<&-; sleep 0.5; echo K=STORED > {}",
+                f.to_str().unwrap()
+            ),
+            "true".into(),
+            None,
+            "echo K".into(),
+            None,
+        );
+        // Sizeable: larger than a pipe buffer, so the write cannot complete
+        // into the buffer after the child closes its read end.
+        let big = "S".repeat(200_000);
+        let err = p.set("K", &big).await.unwrap_err().to_string();
+        assert!(err.contains("stdin"), "wrong error: {err}");
+    }
 
     #[tokio::test]
     async fn template_with_inline_value_is_a_configuration_error() {
