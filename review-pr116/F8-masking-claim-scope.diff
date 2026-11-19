@@ -1,0 +1,40 @@
+diff --git a/docs/engineering/frd.md b/docs/engineering/frd.md
+index edaf1fc..aaa1313 100644
+--- a/docs/engineering/frd.md
++++ b/docs/engineering/frd.md
+@@ -68,7 +68,7 @@ review), **Demo** (walkthrough on a real project).
+ 
+ | ID | Requirement | P | Phase | Verify |
+ |---|---|---|---|---|
+-| FR-SEC-1 | The schema format SHALL have no field capable of holding a secret value (`default:`/`example:` hold placeholders only and are masked like any value for `sensitive: true`); docs SHALL state the schema is safe to commit | P0 | 1 | Inspection |
++| FR-SEC-1 | The schema format SHALL have no field capable of holding a secret value (`default:`/`example:` hold placeholders only; a `sensitive: true` `default:` is masked in `list` output unless `--show-values`); docs SHALL state the schema is safe to commit | P0 | 1 | Inspection |
+ | FR-SEC-2 | Secret values SHALL be masked in all output by default | P0 | 1 | Test |
+ | FR-SEC-3 | Heuristic scanner (weak/example/JWT/localhost/test-key-in-prod) SHALL exist as a library with a 0–100 score | P1 | 3 | Test |
+ | FR-SEC-4 | `validate --strict` SHALL enforce the scanner (policy-configurable threshold) | P1 | 3 | Test |
+diff --git a/docs/user/explanation/why-schema-is-safe.md b/docs/user/explanation/why-schema-is-safe.md
+index 580baab..5538437 100644
+--- a/docs/user/explanation/why-schema-is-safe.md
++++ b/docs/user/explanation/why-schema-is-safe.md
+@@ -22,7 +22,7 @@ reasoning, and the honest limits.
+ 
+ | Risk | Mitigation |
+ |---|---|
+-| Accidentally committing a value into the schema | No value fields exist; `example:`/`default:` must hold placeholders, never real secrets (and are masked for `sensitive: true` like any value at output time) — review them like code |
++| Accidentally committing a value into the schema | No value fields exist; `example:`/`default:` must hold placeholders, never real secrets. `list` masks a `sensitive: true` `default:` unless `--show-values`, but that is a *display* guarantee only: the schema file is committed in plain text, so treat both fields as public — review them like code |
+ | `.env` committed to git anyway | Default `.gitignore` blocks `.env`/`.env.*`; the CI secret-scan job (M3) flags it; `secretweaver.yaml` never triggers |
+ | Schema leaks sensitive *names* (e.g. `ACME_ROOT_CA_KEY`) | Usually acceptable; names alone can't be used to authenticate. If even names are sensitive for you, keep the schema in an ignored file (`.secretweaver.local.yaml`) — you lose shared review of the contract |
+ | Secret *structure* aids an attacker | Marginally (they learn what integrations you use) — standard accepted trade-off, same as committing `package.json`/`Dockerfile` |
+@@ -32,9 +32,10 @@ reasoning, and the honest limits.
+ - Commit the schema; keep `.env*` out of git (the repo default `.gitignore` does).
+ - Use `example:` with obviously fake values (`sk_test_…`, `xxxx`).
+ - Prefer `default:` entries for local-only non-secret values; treat anything
+-  with `sensitive: true` as never-in-git. `default:`/`example:` are masked
+-  for `sensitive: true` like any value at output time, but that is a display
+-  guarantee — the schema must still hold placeholders only.
++  with `sensitive: true` as never-in-git. Only `list` renders `default:` (and
++  masks it for `sensitive: true` unless `--show-values`); `example:` is never
++  rendered by any command. Either way the value sits in the committed file,
++  so the schema must still hold placeholders only.
+ - If you must inline a reference to an external secret store, use the
+   provider configuration (`path`, not credentials).
+ 

@@ -1,0 +1,463 @@
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index ca6daa2..2b93a0e 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -137,7 +137,7 @@ jobs:
+       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+         with:
+-        toolchain: stable
++          toolchain: stable
+           components: rustfmt
+       # `cargo fmt` compiles nothing: restore the registry only and never
+       # write, so this job cannot replace the shared `debug` snapshot with a
+@@ -164,7 +164,7 @@ jobs:
+       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+         with:
+-        toolchain: stable
++          toolchain: stable
+           components: clippy
+       # Own cache: clippy-driver artifacts are keyed differently from rustc
+       # ones, so sharing `debug` would restore nothing useful for this job
+@@ -251,12 +251,22 @@ jobs:
+     steps:
+       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+       - name: Install toolchain ${{ matrix.toolchain }}
++        # SW-08 added a root `rust-toolchain.toml` (channel 1.97.0). rustup
++        # precedence is RUSTUP_TOOLCHAIN > override > rust-toolchain.toml >
++        # default, so plain `rustup default` no longer selects the matrix leg:
++        # without RUSTUP_TOOLCHAIN the 1.89.0 leg would silently run 1.97.0
++        # and the MSRV floor would stop being tested (PR #116 review F7).
++        env:
++          RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
+         run: |
+-          if [ "${{ matrix.toolchain }}" = "stable" ]; then
+-            rustup default stable
+-          else
+-            rustup default "${{ matrix.toolchain }}"
+-          fi
++          rustup toolchain install "${{ matrix.toolchain }}" --profile minimal
++          active="$(rustup show active-toolchain)"
++          echo "active toolchain: $active"
++          case "$active" in
++            "${{ matrix.toolchain }}"*|*"${{ matrix.toolchain }}"*) ;;
++            *) echo "::error::msrv leg ${{ matrix.toolchain }} is not the active toolchain ($active)"; exit 1 ;;
++          esac
++          rustc --version
+       # Per-toolchain key (the rustc hash is already part of the automatic
+       # key; this keeps `cargo check` artifacts out of the `debug` snapshot,
+       # which holds `cargo build` artifacts).
+@@ -277,7 +287,7 @@ jobs:
+     steps:
+       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+-      with:
++        with:
+         toolchain: stable
+       # Reader of the `debug` snapshot: `cargo doc` builds dependency rlibs
+       # exactly like `cargo build`, so it reuses build-and-test's artifacts.
+@@ -301,7 +311,7 @@ jobs:
+     steps:
+       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+-      with:
++        with:
+         toolchain: stable
+       # Registry only: `cargo fetch` never writes to target/.
+       - name: Restore cargo cache (registry only)
+@@ -336,7 +346,7 @@ jobs:
+       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+         with:
+-        toolchain: stable
++          toolchain: stable
+           components: rustfmt
+       - name: Restore cargo cache (registry only)
+         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+@@ -362,7 +372,7 @@ jobs:
+     steps:
+       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+-      with:
++        with:
+         toolchain: stable
+       # Own cache: release-profile artifacts never mix with debug ones.
+       - name: Restore cargo cache (release)
+@@ -427,7 +437,14 @@ jobs:
+         run: cargo dist plan
+       - name: release-workflow gate test (regeneration enforced)
+         run: REQUIRE_DIST=1 bash scripts/tests/release-workflow-gate-test.sh
+-      - name: action-pin lint
++      - name: action-pin lint (regex)
++        run: bash scripts/check-action-pins.sh .
++      # Provenance: a 40-hex string is not a commit. Resolves every pin via the
++      # GitHub API so a fabricated/typo'd SHA fails (PR #116 review F10).
++      - name: action-pin provenance (SHA resolves to a commit)
++        env:
++          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
++          VERIFY_PINS: "1"
+         run: bash scripts/check-action-pins.sh .
+       - name: action-pin fixtures
+         run: bash scripts/tests/check-action-pins-test.sh
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+index 71b5d22..22eb56e 100644
+--- a/.github/workflows/release.yml
++++ b/.github/workflows/release.yml
+@@ -154,11 +154,18 @@ jobs:
+       - name: Record build inputs
+         shell: bash
+         run: |
++          # Plan §6 flags/environment class. cargo-dist 0.22.0 does not set
++          # SOURCE_DATE_EPOCH itself, so the tag commit time is resolved here
++          # and exported for the build steps that follow.
++          epoch="$(git log -1 --format=%ct "${{ github.sha }}")"
++          echo "SOURCE_DATE_EPOCH=$epoch" >> "$GITHUB_ENV"
+           {
+             echo "target=${{ join(matrix.targets, '-') }}"
+             echo "runner-version=${{ matrix.runner }}"
+             echo "ImageOS=${ImageOS:-unknown}"
+             echo "ImageVersion=${ImageVersion:-unknown}"
++            echo "rustflags=${RUSTFLAGS:-<unset>}"
++            echo "source-date-epoch=$epoch"
+             echo "recorded-at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+           } > "target/distrib/BUILD-INPUTS-${{ join(matrix.targets, '-') }}.txt"
+       - name: "Upload artifacts"
+@@ -211,11 +218,15 @@ jobs:
+       - name: Record build inputs
+         shell: bash
+         run: |
++          epoch="$(git log -1 --format=%ct "${{ github.sha }}")"
++          echo "SOURCE_DATE_EPOCH=$epoch" >> "$GITHUB_ENV"
+           {
+             echo "target=global"
+             echo "runner-version=ubuntu-24.04"
+             echo "ImageOS=${ImageOS:-unknown}"
+             echo "ImageVersion=${ImageVersion:-unknown}"
++            echo "rustflags=${RUSTFLAGS:-<unset>}"
++            echo "source-date-epoch=$epoch"
+             echo "recorded-at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+           } > target/distrib/BUILD-INPUTS-global.txt
+       - name: "Upload artifacts"
+diff --git a/README.md b/README.md
+index 99c33a1..c6f8ceb 100644
+--- a/README.md
++++ b/README.md
+@@ -45,7 +45,6 @@ cargo install --path .# install the `secretweaver` binary
+ ```
+ 
+ > A `Cargo.lock` is committed; releases build `--locked`.
+-> Commit it afterwards for reproducible builds.
+ 
+ ## Quick start
+ 
+@@ -95,7 +94,7 @@ secretweaver validate --stage local -c secretweaver.yaml
+ | `info`     | Print schema metadata                                | ✅  |
+ | `completions` | Print shell completions (bash/zsh/fish/pwsh/elvish) | ✅  |
+ 
+-Global flags (usable before or after the subcommand): `-c/--config` (schema path, default `secretweaver.yaml`), `-f/--format` (`human` | `json` | `github-actions`), `--ci`, `-v/--verbose`. `--ci` is Accepted for compatibility; the CLI is always non-interactive (currently no effect).
++Global flags (usable before or after the subcommand): `-c/--config` (schema path, default `secretweaver.yaml`), `-f/--format` (`human` | `json` | `github-actions`), `--ci`, `-v/--verbose`. `--ci` is accepted for compatibility; the CLI is always non-interactive (currently no effect).
+ 
+ Shell completions: `source <(secretweaver completions bash)` (or `zsh`, `fish`,
+ `powershell`, `elvish`) — generated at runtime from the CLI definition, so they
+diff --git a/SECURITY.md b/SECURITY.md
+index e9e9247..e2dc305 100644
+--- a/SECURITY.md
++++ b/SECURITY.md
+@@ -162,7 +162,7 @@ The two files must agree. `scripts/check_audit_exceptions.py` (run by the
+ vulnerabilities against the committed `Cargo.lock`; the two informational
+ advisories (`RUSTSEC-2021-0137`, `RUSTSEC-2024-0449` — the latter
+ `unsafe-libyaml` unmaintained, reached through the deprecated `serde_yaml`)
+-are **acknowledged, not silenced** — it stays
++are **acknowledged, not silenced** — they stay
+ visible in CI output, with a migration as the removal path. See ADR-0016 in
+ [docs/engineering/decisions.md](docs/engineering/decisions.md).
+ 
+diff --git a/dist-workspace.toml b/dist-workspace.toml
+index 3c3cae4..6dc9528 100644
+--- a/dist-workspace.toml
++++ b/dist-workspace.toml
+@@ -1,3 +1,13 @@
++# cargo-dist workspace manifest (0.22.0 format). The `[workspace]` table is
++# NOT optional: axoproject::generic::WorkspaceManifest deserializes
++# `workspace: Workspace { members: Vec<WorkspaceMember> }` with no serde
++# default, so a dist-workspace.toml without it fails to parse ("missing field
++# `workspace`") and every cargo-dist command stops before reading [dist].
++# `cargo:.` = this repository is a Cargo workspace at its root (cargo-dist
++# reads the Cargo package metadata from ./Cargo.toml).
++[workspace]
++members = ["cargo:."]
++
+ # cargo-dist configuration (Phase 2 release automation).
+ # Docs: docs/engineering/distribution.md
+ # Release procedure: docs/engineering/development.md#release-procedure
+diff --git a/docs/engineering/frd.md b/docs/engineering/frd.md
+index edaf1fc..aaa1313 100644
+--- a/docs/engineering/frd.md
++++ b/docs/engineering/frd.md
+@@ -68,7 +68,7 @@ review), **Demo** (walkthrough on a real project).
+ 
+ | ID | Requirement | P | Phase | Verify |
+ |---|---|---|---|---|
+-| FR-SEC-1 | The schema format SHALL have no field capable of holding a secret value (`default:`/`example:` hold placeholders only and are masked like any value for `sensitive: true`); docs SHALL state the schema is safe to commit | P0 | 1 | Inspection |
++| FR-SEC-1 | The schema format SHALL have no field capable of holding a secret value (`default:`/`example:` hold placeholders only; a `sensitive: true` `default:` is masked in `list` output unless `--show-values`); docs SHALL state the schema is safe to commit | P0 | 1 | Inspection |
+ | FR-SEC-2 | Secret values SHALL be masked in all output by default | P0 | 1 | Test |
+ | FR-SEC-3 | Heuristic scanner (weak/example/JWT/localhost/test-key-in-prod) SHALL exist as a library with a 0–100 score | P1 | 3 | Test |
+ | FR-SEC-4 | `validate --strict` SHALL enforce the scanner (policy-configurable threshold) | P1 | 3 | Test |
+diff --git a/docs/user/explanation/why-schema-is-safe.md b/docs/user/explanation/why-schema-is-safe.md
+index 580baab..5538437 100644
+--- a/docs/user/explanation/why-schema-is-safe.md
++++ b/docs/user/explanation/why-schema-is-safe.md
+@@ -22,7 +22,7 @@ reasoning, and the honest limits.
+ 
+ | Risk | Mitigation |
+ |---|---|
+-| Accidentally committing a value into the schema | No value fields exist; `example:`/`default:` must hold placeholders, never real secrets (and are masked for `sensitive: true` like any value at output time) — review them like code |
++| Accidentally committing a value into the schema | No value fields exist; `example:`/`default:` must hold placeholders, never real secrets. `list` masks a `sensitive: true` `default:` unless `--show-values`, but that is a *display* guarantee only: the schema file is committed in plain text, so treat both fields as public — review them like code |
+ | `.env` committed to git anyway | Default `.gitignore` blocks `.env`/`.env.*`; the CI secret-scan job (M3) flags it; `secretweaver.yaml` never triggers |
+ | Schema leaks sensitive *names* (e.g. `ACME_ROOT_CA_KEY`) | Usually acceptable; names alone can't be used to authenticate. If even names are sensitive for you, keep the schema in an ignored file (`.secretweaver.local.yaml`) — you lose shared review of the contract |
+ | Secret *structure* aids an attacker | Marginally (they learn what integrations you use) — standard accepted trade-off, same as committing `package.json`/`Dockerfile` |
+@@ -32,9 +32,10 @@ reasoning, and the honest limits.
+ - Commit the schema; keep `.env*` out of git (the repo default `.gitignore` does).
+ - Use `example:` with obviously fake values (`sk_test_…`, `xxxx`).
+ - Prefer `default:` entries for local-only non-secret values; treat anything
+-  with `sensitive: true` as never-in-git. `default:`/`example:` are masked
+-  for `sensitive: true` like any value at output time, but that is a display
+-  guarantee — the schema must still hold placeholders only.
++  with `sensitive: true` as never-in-git. Only `list` renders `default:` (and
++  masks it for `sensitive: true` unless `--show-values`); `example:` is never
++  rendered by any command. Either way the value sits in the committed file,
++  so the schema must still hold placeholders only.
+ - If you must inline a reference to an external secret store, use the
+   provider configuration (`path`, not credentials).
+ 
+diff --git a/docs/user/how-to/ci-cd.md b/docs/user/how-to/ci-cd.md
+index ae7cf28..aeefc51 100644
+--- a/docs/user/how-to/ci-cd.md
++++ b/docs/user/how-to/ci-cd.md
+@@ -99,8 +99,9 @@ secretweaver validate --stage local --ci --format json
+ - Commit `secretweaver.yaml`; never commit `.env*` files (the default
+   `.gitignore` does this).
+ - The schema is safe to commit: it contains metadata, not values.
+-- `--ci` is accepted for compatibility; the CLI is always non-interactive (currently no effect); it is also enabled automatically
+-  when the `CI` environment variable is set (e.g. on GitHub Actions).
++- `--ci` is accepted for compatibility; the CLI is always non-interactive
++  (currently no effect). The `CI` environment variable is likewise accepted
++  (clap reads it into the same flag) and likewise has no effect.
+ 
+ ## GitHub Actions (pushing secrets)
+ 
+diff --git a/release-workflow-gate.patch b/release-workflow-gate.patch
+index 56cf9cc..e6bb1fb 100644
+--- a/release-workflow-gate.patch
++++ b/release-workflow-gate.patch
+@@ -49,18 +49,25 @@
+          with:
+            pattern: artifacts-*
+            path: target/distrib/
+-@@ -151,13 +151,24 @@
++@@ -151,13 +151,31 @@
+            echo "EOF" >> "$GITHUB_OUTPUT"
+  
+            cp dist-manifest.json "$BUILD_MANIFEST_NAME"
+ +      - name: Record build inputs
+ +        shell: bash
+ +        run: |
+++          # Plan §6 flags/environment class. cargo-dist 0.22.0 does not set
+++          # SOURCE_DATE_EPOCH itself, so the tag commit time is resolved here
+++          # and exported for the build steps that follow.
+++          epoch="$(git log -1 --format=%ct "${{ github.sha }}")"
+++          echo "SOURCE_DATE_EPOCH=$epoch" >> "$GITHUB_ENV"
+ +          {
+ +            echo "target=${{ join(matrix.targets, '-') }}"
+ +            echo "runner-version=${{ matrix.runner }}"
+ +            echo "ImageOS=${ImageOS:-unknown}"
+ +            echo "ImageVersion=${ImageVersion:-unknown}"
+++            echo "rustflags=${RUSTFLAGS:-<unset>}"
+++            echo "source-date-epoch=$epoch"
+ +            echo "recorded-at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+ +          } > "target/distrib/BUILD-INPUTS-${{ join(matrix.targets, '-') }}.txt"
+        - name: "Upload artifacts"
+@@ -75,7 +82,7 @@
+  
+    # Build and package all the platform-agnostic(ish) things
+    build-global-artifacts:
+-@@ -169,18 +180,18 @@
++@@ -169,18 +187,18 @@
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        BUILD_MANIFEST_NAME: target/distrib/global-dist-manifest.json
+      steps:
+@@ -97,18 +104,22 @@
+          with:
+            pattern: artifacts-*
+            path: target/distrib/
+-@@ -197,13 +208,24 @@
++@@ -197,13 +215,28 @@
+            echo "EOF" >> "$GITHUB_OUTPUT"
+  
+            cp dist-manifest.json "$BUILD_MANIFEST_NAME"
+ +      - name: Record build inputs
+ +        shell: bash
+ +        run: |
+++          epoch="$(git log -1 --format=%ct "${{ github.sha }}")"
+++          echo "SOURCE_DATE_EPOCH=$epoch" >> "$GITHUB_ENV"
+ +          {
+ +            echo "target=global"
+ +            echo "runner-version=ubuntu-24.04"
+ +            echo "ImageOS=${ImageOS:-unknown}"
+ +            echo "ImageVersion=${ImageVersion:-unknown}"
+++            echo "rustflags=${RUSTFLAGS:-<unset>}"
+++            echo "source-date-epoch=$epoch"
+ +            echo "recorded-at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+ +          } > target/distrib/BUILD-INPUTS-global.txt
+        - name: "Upload artifacts"
+@@ -123,7 +134,7 @@
+    # Determines if we should publish/announce
+    host:
+      needs:
+-@@ -218,18 +240,18 @@
++@@ -218,18 +251,18 @@
+      outputs:
+        val: ${{ steps.host.outputs.manifest }}
+      steps:
+@@ -145,7 +156,7 @@
+          with:
+            pattern: artifacts-*
+            path: target/distrib/
+-@@ -242,14 +264,14 @@
++@@ -242,14 +275,14 @@
+            cat dist-manifest.json
+            echo "manifest=$(jq -c "." dist-manifest.json)" >> "$GITHUB_OUTPUT"
+        - name: "Upload dist-manifest.json"
+@@ -162,7 +173,7 @@
+          with:
+            pattern: artifacts-*
+            path: artifacts
+-@@ -258,15 +280,15 @@
++@@ -258,15 +291,15 @@
+          run: |
+            # Remove the granular manifests
+            rm -f artifacts/*-dist-manifest.json
+@@ -184,7 +195,7 @@
+  
+  
+    announce:
+-@@ -281,6 +303,6 @@
++@@ -281,6 +314,6 @@
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      steps:
+diff --git a/rust-toolchain.toml b/rust-toolchain.toml
+index 648f8ae..e37ee1c 100644
+--- a/rust-toolchain.toml
++++ b/rust-toolchain.toml
+@@ -1,6 +1,13 @@
+-# Pinned Rust toolchain for the release path (plan §6 SW-08, reproducible
+-# rebuild): the release workflow and any same-ImageVersion rebuild read this
+-# file — there is no `@stable` or mutable toolchain selection anywhere in the
+-# release path. Version recorded at PR-D time.
++# Pinned Rust toolchain (plan §6 SW-08, reproducible rebuild): the release
++# workflow and any same-ImageVersion rebuild read this file. Version recorded
++# at PR-D time.
++#
++# CAUTION — rustup precedence (rust-lang.github.io/rustup/overrides.html):
++# `RUSTUP_TOOLCHAIN` > directory override > `rust-toolchain.toml` > default.
++# This file therefore OVERRIDES `rustup default` for every job that runs cargo
++# in this repository. Any job that must run a different toolchain has to set
++# `RUSTUP_TOOLCHAIN` explicitly. The CI `msrv` matrix job does exactly that
++# (see .github/workflows/ci.yml) — without it, its 1.89.0 leg would silently
++# run 1.97.0 and the MSRV floor would go untested.
+ [toolchain]
+ channel = "1.97.0"
+diff --git a/scripts/check-action-pins.sh b/scripts/check-action-pins.sh
+index 6884cbc..b82183d 100755
+--- a/scripts/check-action-pins.sh
++++ b/scripts/check-action-pins.sh
+@@ -55,7 +55,32 @@ while IFS= read -r hit; do
+   FAIL=1
+ done < <(grep -rn --include='*.yml' --include='*.yaml' 'uses:' "$WF_DIR" || true)
+ 
++# ── provenance (optional, network) ──────────────────────────────────────
++# A 40-hex string is not a commit. `VERIFY_PINS=1` additionally resolves every
++# external ref against the GitHub API so a typo'd or fabricated SHA fails
++# instead of sailing through the regex (PR #116 review F10). Off by default:
++# the CI lint step and the unit test stay hermetic; the supply-chain job runs
++# the verifying mode where network is available.
++if [ "${VERIFY_PINS:-0}" = "1" ]; then
++  command -v gh >/dev/null || { say "FAIL  VERIFY_PINS=1 but gh is unavailable"; exit 1; }
++  while IFS= read -r hit; do
++    [ -n "$hit" ] || continue
++    file="${hit%%:*}"; rest="${hit#*:}"; line_no="${rest%%:*}"
++    value="$(printf '%s' "${rest#*:}" | sed 's/.*uses:[[:space:]]*//; s/[[:space:]].*//' | tr -d '\"')"
++    case "$value" in ./*) continue ;; esac
++    ref="${value##*@}"; repo="${value%@*}"
++    case "$repo" in */*) ;; *) continue ;; esac
++    if gh api "repos/$repo/commits/$ref" --jq .sha >/dev/null 2>&1; then
++      say "ok    $file:$line_no  $repo@$ref resolves"
++    else
++      say "FAIL  $file:$line_no  $repo@$ref does NOT resolve to a commit"
++      FAIL=1
++    fi
++  done < <(grep -rn --include='*.yml' --include='*.yaml' 'uses:' "$WF_DIR" || true)
++fi
++
+ if [ "$FAIL" -eq 0 ]; then
+   say "PASS: every external uses: ref is a full 40-hex commit SHA (local ./ refs allowed)"
++  [ "${VERIFY_PINS:-0}" = "1" ] && say "PASS: every external uses: ref resolves to a real commit (verified)"
+ fi
+ exit "$FAIL"
+diff --git a/scripts/tests/release-workflow-gate-test.sh b/scripts/tests/release-workflow-gate-test.sh
+index ab5904b..be12638 100755
+--- a/scripts/tests/release-workflow-gate-test.sh
++++ b/scripts/tests/release-workflow-gate-test.sh
+@@ -47,14 +47,25 @@ check_upload_only() { # <file> <label>
+   else
+     ok "$label: no --draft=false undraft"
+   fi
+-  local guards first second up
++  # Publishing through the REST API never spells `gh release edit`; catch it.
++  if grep -qE 'gh api.*releases.*(draft=false|-F draft|--field draft|-f draft)' "$f"; then
++    bad "$label: REST release edit (gh api ... draft=false) present"
++  else
++    ok "$label: no REST release edit (gh api ... draft=false)"
++  fi
++  # Only *executable* lines count: a guard that is commented out is not a
++  # guard. Without this filter, commenting out the post-upload guard kept the
++  # test green (PR #116 review F3). `code` = file minus full-line comments.
++  local code live_guards guards first second up
++  code=$(grep -vE '^[[:space:]]*#' "$f")
++  live_guards=$(printf '%s\n' "$code" | grep -c 'json isDraft' || true)
+   guards=$(grep -c 'json isDraft' "$f")
+-  [ "$guards" -ge 2 ] \
+-    && ok "$label: both isDraft guards present ($guards)" \
+-    || bad "$label: need both isDraft guards (found $guards)"
+-  first=$(grep -n 'json isDraft' "$f" | head -1 | cut -d: -f1)
+-  second=$(grep -n 'json isDraft' "$f" | tail -1 | cut -d: -f1)
+-  up=$(grep -n 'gh release upload' "$f" | head -1 | cut -d: -f1)
++  [ "$live_guards" -ge 2 ] \
++    && ok "$label: both isDraft guards present, executable ($live_guards)" \
++    || bad "$label: need both isDraft guards as executable lines (found $live_guards live of $guards)"
++  first=$(printf '%s\n' "$code" | grep -n 'json isDraft' | head -1 | cut -d: -f1)
++  second=$(printf '%s\n' "$code" | grep -n 'json isDraft' | tail -1 | cut -d: -f1)
++  up=$(printf '%s\n' "$code" | grep -n 'gh release upload' | tail -1 | cut -d: -f1)
+   if [ -n "$first" ] && [ -n "$second" ] && [ -n "$up" ] \
+      && [ "$first" -lt "$up" ] && [ "$up" -lt "$second" ]; then
+     ok "$label: isDraft guards bracket the upload"
+@@ -88,10 +99,16 @@ if [ -n "$DIST_BIN" ]; then
+   say "== regenerate with: $DIST_BIN =="
+   SCRATCH="$(mktemp -d)"
+   trap 'rm -rf "$SCRATCH"' EXIT
++  # cargo-dist resolves the GitHub repo from git (WorkspaceGraph::find_from_git
++  # -> LocalRepo); `git archive` produces a tree with no .git, so generate-ci
++  # would fail there. Give the scratch tree its own repository.
+   git -C "$ROOT" archive HEAD | tar -x -C "$SCRATCH"
++  git -C "$SCRATCH" init -q
++  git -C "$SCRATCH" add -A
++  git -C "$SCRATCH" -c user.email=ci@example.invalid -c user.name=ci commit -qm scratch
+   if (cd "$SCRATCH" && $DIST_BIN generate-ci >/dev/null 2>&1); then
+     ok "cargo dist generate-ci produced output"
+-    if (cd "$SCRATCH" && git apply "$PATCH" 2>/dev/null) || (cd "$SCRATCH" && patch -p1 --silent < "$PATCH"); then
++    if (cd "$SCRATCH" && git apply --whitespace=nowarn "$PATCH"); then
+       ok "release-workflow-gate.patch applies to fresh output"
+     else
+       bad "release-workflow-gate.patch FAILS to apply to fresh generate-ci output"

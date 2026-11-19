@@ -1,0 +1,12 @@
+diff --git a/README.md b/README.md
+index 99c33a1..c6f8ceb 100644
+--- a/README.md
++++ b/README.md
+@@ -45,7 +45,6 @@ cargo install --path .# install the `secretweaver` binary
+ ```
+ 
+ > A `Cargo.lock` is committed; releases build `--locked`.
+-> Commit it afterwards for reproducible builds.
+ 
+ ## Quick start
+ 

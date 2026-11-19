@@ -1,0 +1,18 @@
+diff --git a/dist-workspace.toml b/dist-workspace.toml
+index 3c3cae4..6dc9528 100644
+--- a/dist-workspace.toml
++++ b/dist-workspace.toml
+@@ -1,3 +1,13 @@
++# cargo-dist workspace manifest (0.22.0 format). The `[workspace]` table is
++# NOT optional: axoproject::generic::WorkspaceManifest deserializes
++# `workspace: Workspace { members: Vec<WorkspaceMember> }` with no serde
++# default, so a dist-workspace.toml without it fails to parse ("missing field
++# `workspace`") and every cargo-dist command stops before reading [dist].
++# `cargo:.` = this repository is a Cargo workspace at its root (cargo-dist
++# reads the Cargo package metadata from ./Cargo.toml).
++[workspace]
++members = ["cargo:."]
++
+ # cargo-dist configuration (Phase 2 release automation).
+ # Docs: docs/engineering/distribution.md
+ # Release procedure: docs/engineering/development.md#release-procedure

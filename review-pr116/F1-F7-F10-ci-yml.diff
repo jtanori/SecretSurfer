@@ -1,0 +1,124 @@
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index ca6daa2..2b93a0e 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -137,7 +137,7 @@ jobs:
+       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+         with:
+-        toolchain: stable
++          toolchain: stable
+           components: rustfmt
+       # `cargo fmt` compiles nothing: restore the registry only and never
+       # write, so this job cannot replace the shared `debug` snapshot with a
+@@ -164,7 +164,7 @@ jobs:
+       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+         with:
+-        toolchain: stable
++          toolchain: stable
+           components: clippy
+       # Own cache: clippy-driver artifacts are keyed differently from rustc
+       # ones, so sharing `debug` would restore nothing useful for this job
+@@ -251,12 +251,22 @@ jobs:
+     steps:
+       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+       - name: Install toolchain ${{ matrix.toolchain }}
++        # SW-08 added a root `rust-toolchain.toml` (channel 1.97.0). rustup
++        # precedence is RUSTUP_TOOLCHAIN > override > rust-toolchain.toml >
++        # default, so plain `rustup default` no longer selects the matrix leg:
++        # without RUSTUP_TOOLCHAIN the 1.89.0 leg would silently run 1.97.0
++        # and the MSRV floor would stop being tested (PR #116 review F7).
++        env:
++          RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
+         run: |
+-          if [ "${{ matrix.toolchain }}" = "stable" ]; then
+-            rustup default stable
+-          else
+-            rustup default "${{ matrix.toolchain }}"
+-          fi
++          rustup toolchain install "${{ matrix.toolchain }}" --profile minimal
++          active="$(rustup show active-toolchain)"
++          echo "active toolchain: $active"
++          case "$active" in
++            "${{ matrix.toolchain }}"*|*"${{ matrix.toolchain }}"*) ;;
++            *) echo "::error::msrv leg ${{ matrix.toolchain }} is not the active toolchain ($active)"; exit 1 ;;
++          esac
++          rustc --version
+       # Per-toolchain key (the rustc hash is already part of the automatic
+       # key; this keeps `cargo check` artifacts out of the `debug` snapshot,
+       # which holds `cargo build` artifacts).
+@@ -277,7 +287,7 @@ jobs:
+     steps:
+       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+-      with:
++        with:
+         toolchain: stable
+       # Reader of the `debug` snapshot: `cargo doc` builds dependency rlibs
+       # exactly like `cargo build`, so it reuses build-and-test's artifacts.
+@@ -301,7 +311,7 @@ jobs:
+     steps:
+       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+-      with:
++        with:
+         toolchain: stable
+       # Registry only: `cargo fetch` never writes to target/.
+       - name: Restore cargo cache (registry only)
+@@ -336,7 +346,7 @@ jobs:
+       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+         with:
+-        toolchain: stable
++          toolchain: stable
+           components: rustfmt
+       - name: Restore cargo cache (registry only)
+         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+@@ -362,7 +372,7 @@ jobs:
+     steps:
+       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+-      with:
++        with:
+         toolchain: stable
+       # Own cache: release-profile artifacts never mix with debug ones.
+       - name: Restore cargo cache (release)
+@@ -427,7 +437,14 @@ jobs:
+         run: cargo dist plan
+       - name: release-workflow gate test (regeneration enforced)
+         run: REQUIRE_DIST=1 bash scripts/tests/release-workflow-gate-test.sh
+-      - name: action-pin lint
++      - name: action-pin lint (regex)
++        run: bash scripts/check-action-pins.sh .
++      # Provenance: a 40-hex string is not a commit. Resolves every pin via the
++      # GitHub API so a fabricated/typo'd SHA fails (PR #116 review F10).
++      - name: action-pin provenance (SHA resolves to a commit)
++        env:
++          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
++          VERIFY_PINS: "1"
+         run: bash scripts/check-action-pins.sh .
+       - name: action-pin fixtures
+         run: bash scripts/tests/check-action-pins-test.sh
+diff --git a/rust-toolchain.toml b/rust-toolchain.toml
+index 648f8ae..e37ee1c 100644
+--- a/rust-toolchain.toml
++++ b/rust-toolchain.toml
+@@ -1,6 +1,13 @@
+-# Pinned Rust toolchain for the release path (plan §6 SW-08, reproducible
+-# rebuild): the release workflow and any same-ImageVersion rebuild read this
+-# file — there is no `@stable` or mutable toolchain selection anywhere in the
+-# release path. Version recorded at PR-D time.
++# Pinned Rust toolchain (plan §6 SW-08, reproducible rebuild): the release
++# workflow and any same-ImageVersion rebuild read this file. Version recorded
++# at PR-D time.
++#
++# CAUTION — rustup precedence (rust-lang.github.io/rustup/overrides.html):
++# `RUSTUP_TOOLCHAIN` > directory override > `rust-toolchain.toml` > default.
++# This file therefore OVERRIDES `rustup default` for every job that runs cargo
++# in this repository. Any job that must run a different toolchain has to set
++# `RUSTUP_TOOLCHAIN` explicitly. The CI `msrv` matrix job does exactly that
++# (see .github/workflows/ci.yml) — without it, its 1.89.0 leg would silently
++# run 1.97.0 and the MSRV floor would go untested.
+ [toolchain]
+ channel = "1.97.0"

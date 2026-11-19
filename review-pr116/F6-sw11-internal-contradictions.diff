@@ -1,0 +1,42 @@
+diff --git a/README.md b/README.md
+index c7621b9..c6f8ceb 100644
+--- a/README.md
++++ b/README.md
+@@ -94,7 +94,7 @@ secretweaver validate --stage local -c secretweaver.yaml
+ | `info`     | Print schema metadata                                | ✅  |
+ | `completions` | Print shell completions (bash/zsh/fish/pwsh/elvish) | ✅  |
+ 
+-Global flags (usable before or after the subcommand): `-c/--config` (schema path, default `secretweaver.yaml`), `-f/--format` (`human` | `json` | `github-actions`), `--ci`, `-v/--verbose`. `--ci` is Accepted for compatibility; the CLI is always non-interactive (currently no effect).
++Global flags (usable before or after the subcommand): `-c/--config` (schema path, default `secretweaver.yaml`), `-f/--format` (`human` | `json` | `github-actions`), `--ci`, `-v/--verbose`. `--ci` is accepted for compatibility; the CLI is always non-interactive (currently no effect).
+ 
+ Shell completions: `source <(secretweaver completions bash)` (or `zsh`, `fish`,
+ `powershell`, `elvish`) — generated at runtime from the CLI definition, so they
+diff --git a/SECURITY.md b/SECURITY.md
+index e9e9247..e2dc305 100644
+--- a/SECURITY.md
++++ b/SECURITY.md
+@@ -162,7 +162,7 @@ The two files must agree. `scripts/check_audit_exceptions.py` (run by the
+ vulnerabilities against the committed `Cargo.lock`; the two informational
+ advisories (`RUSTSEC-2021-0137`, `RUSTSEC-2024-0449` — the latter
+ `unsafe-libyaml` unmaintained, reached through the deprecated `serde_yaml`)
+-are **acknowledged, not silenced** — it stays
++are **acknowledged, not silenced** — they stay
+ visible in CI output, with a migration as the removal path. See ADR-0016 in
+ [docs/engineering/decisions.md](docs/engineering/decisions.md).
+ 
+diff --git a/docs/user/how-to/ci-cd.md b/docs/user/how-to/ci-cd.md
+index ae7cf28..aeefc51 100644
+--- a/docs/user/how-to/ci-cd.md
++++ b/docs/user/how-to/ci-cd.md
+@@ -99,8 +99,9 @@ secretweaver validate --stage local --ci --format json
+ - Commit `secretweaver.yaml`; never commit `.env*` files (the default
+   `.gitignore` does this).
+ - The schema is safe to commit: it contains metadata, not values.
+-- `--ci` is accepted for compatibility; the CLI is always non-interactive (currently no effect); it is also enabled automatically
+-  when the `CI` environment variable is set (e.g. on GitHub Actions).
++- `--ci` is accepted for compatibility; the CLI is always non-interactive
++  (currently no effect). The `CI` environment variable is likewise accepted
++  (clap reads it into the same flag) and likewise has no effect.
+ 
+ ## GitHub Actions (pushing secrets)
+ 
