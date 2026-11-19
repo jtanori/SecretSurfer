@@ -370,10 +370,17 @@ fn cmd_check(config: &str, format: &OutputFormat) -> Result<i32> {
                 }
                 _ => {
                     println!("{} Schema is valid", "✓".green().bold());
-                    println!("  Project:  {}", schema.project.name);
+                    println!("  Project:  {}", sanitize_display(&schema.project.name));
                     println!(
                         "  Stages:   {}",
-                        schema.stages.keys().cloned().collect::<Vec<_>>().join(", ")
+                        sanitize_display(
+                            &schema
+                                .stages
+                                .keys()
+                                .cloned()
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        )
                     );
                     println!("  Secrets:  {} defined", schema.secrets.len());
                     println!("  Groups:   {} defined", schema.groups.len());
@@ -490,7 +497,9 @@ async fn cmd_validate(
 
             println!(
                 "{}",
-                format!("Validation Report: {}", stage).bold().underline()
+                format!("Validation Report: {}", sanitize_display(stage))
+                    .bold()
+                    .underline()
             );
             println!();
 
@@ -763,7 +772,7 @@ async fn cmd_push(config: &str, stage: &str, from: Option<String>, dry_run: bool
         },
         secrets.len(),
         provider_label,
-        stage
+        sanitize_display(stage)
     );
 
     // Per-provider plan target (scope + key_name) for each secret, for a
@@ -837,8 +846,12 @@ async fn cmd_push(config: &str, stage: &str, from: Option<String>, dry_run: bool
             let tail = match (multi, plan_target(&usable_cfgs[i], &s.key)) {
                 (false, Some(target)) => format!("→ {}", sanitize_display(&target)),
                 (false, None) => String::new(),
-                (true, Some(target)) => format!("→ {}: {}", pname, sanitize_display(&target)),
-                (true, None) => format!("→ {pname}"),
+                (true, Some(target)) => format!(
+                    "→ {}: {}",
+                    sanitize_display(&pname),
+                    sanitize_display(&target)
+                ),
+                (true, None) => format!("→ {}", sanitize_display(&pname)),
             };
             match result {
                 Ok(res) => {
@@ -864,11 +877,22 @@ async fn cmd_push(config: &str, stage: &str, from: Option<String>, dry_run: bool
                     // command exits 1 after all providers were attempted
                     // (FR-PRV-7).
                     failed += 1;
-                    let err = e.to_string().red();
+                    let err = sanitize_display(&e.to_string()).red();
                     if tail.is_empty() {
-                        println!("  {} {} [{}]", "✗".red(), s.key, err);
+                        println!(
+                            "  {} {} [{}]",
+                            "✗".red(),
+                            sanitize_display(&s.key),
+                            err
+                        );
                     } else {
-                        println!("  {} {} {} [{}]", "✗".red(), s.key, tail.dimmed(), err);
+                        println!(
+                            "  {} {} {} [{}]",
+                            "✗".red(),
+                            sanitize_display(&s.key),
+                            tail.dimmed(),
+                            err
+                        );
                     }
                 }
             }
@@ -1015,7 +1039,10 @@ async fn cmd_list(config: &str, stage: &str, show_values: bool) -> Result<i32> {
         );
     }
 
-    println!("{}", format!("Secrets for stage: {}", stage).bold());
+    println!(
+        "{}",
+        format!("Secrets for stage: {}", sanitize_display(stage)).bold()
+    );
     println!(
         "{:<25} {:<18} {:<12} {}",
         "Key".bold(),
@@ -1177,7 +1204,10 @@ async fn cmd_diff(config: &str, stage: &str) -> Result<i32> {
         }
     }
 
-    println!("{}", format!("Diff for stage '{}'", stage).bold());
+    println!(
+        "{}",
+        format!("Diff for stage '{}'", sanitize_display(stage)).bold()
+    );
     println!();
 
     if !missing.is_empty() {
@@ -1286,7 +1316,12 @@ fn cmd_info(config: &str) -> Result<i32> {
                 println!(
                     "      {} provider_options: {}",
                     "↳".dimmed(),
-                    format!("{}({})", provider, subopts.join(", ")).dimmed()
+                    format!(
+                        "{}({})",
+                        sanitize_display(provider),
+                        subopts.join(", ")
+                    )
+                    .dimmed()
                 );
             }
         }
@@ -1312,7 +1347,7 @@ fn cmd_info(config: &str) -> Result<i32> {
             println!(
                 "    {} {} ({} secrets)",
                 "•".cyan(),
-                name,
+                sanitize_display(name),
                 grp.secrets.len()
             );
         }
