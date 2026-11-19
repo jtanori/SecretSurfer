@@ -330,3 +330,52 @@ secrets:
     );
     assert!(!child_out.contains("parent-value"), "{child_out}");
 }
+
+#[test]
+fn push_sanitizes_a_control_character_key_in_output() {
+    let schema = r#"
+version: "1"
+project:
+  name: "test"
+stages:
+  local:
+    providers:
+      - type: env_file
+        path: ".env.local"
+secrets:
+  GOOD_KEY:
+    required: [local]
+"#;
+    let dir = TempDir::new().unwrap();
+    fs::write(dir.path().join("secretweaver.yaml"), schema).unwrap();
+    let hostile = "A\u{1b}B";
+    fs::write(
+        dir.path().join(".env.local"),
+        format!("{hostile}=changeme\nGOOD_KEY=real-secret-value-42\n"),
+    )
+    .unwrap();
+
+    let out = sw()
+        .arg("push")
+        .arg("--stage")
+        .arg("local")
+        .arg("--dry-run")
+        .arg("-c")
+        .arg(dir.path().join("secretweaver.yaml"))
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let all: String = (stdout.to_string() + &stderr)
+        .chars()
+        .filter(|c| *c != '\n')
+        .collect();
+    assert!(
+        !all.chars().any(|c| c.is_control()),
+        "control bytes in push output: {all:?}"
+    );
+    assert!(
+        all.contains('A') && all.contains('B'),
+        "key name disappeared entirely: {all:?}"
+    );
+}
