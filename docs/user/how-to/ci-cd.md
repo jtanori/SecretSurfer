@@ -99,8 +99,9 @@ secretweaver validate --stage local --ci --format json
 - Commit `secretweaver.yaml`; never commit `.env*` files (the default
   `.gitignore` does this).
 - The schema is safe to commit: it contains metadata, not values.
-- `--ci` is accepted for compatibility; the CLI is always non-interactive (currently no effect); it is also enabled automatically
-  when the `CI` environment variable is set (e.g. on GitHub Actions).
+- `--ci` is accepted for compatibility; the CLI is always non-interactive
+  (currently no effect). The `CI` environment variable is likewise accepted
+  (clap reads it into the same flag) and likewise has no effect.
 
 ## GitHub Actions (pushing secrets)
 

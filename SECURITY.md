@@ -162,7 +162,7 @@ The two files must agree. `scripts/check_audit_exceptions.py` (run by the
 vulnerabilities against the committed `Cargo.lock`; the two informational
 advisories (`RUSTSEC-2021-0137`, `RUSTSEC-2024-0449` — the latter
 `unsafe-libyaml` unmaintained, reached through the deprecated `serde_yaml`)
-are **acknowledged, not silenced** — it stays
+are **acknowledged, not silenced** — they stay
 visible in CI output, with a migration as the removal path. See ADR-0016 in
 [docs/engineering/decisions.md](docs/engineering/decisions.md).
 
