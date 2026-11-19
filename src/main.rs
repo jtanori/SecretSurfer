@@ -1380,15 +1380,21 @@ fn cmd_info(config: &str) -> Result<i32> {
         // reads as "belongs to no stage"). A single rule reads inline
         // (`stage when condition`); multiple rules summarize as
         // `conditional: N rules`, with the detail left to `check`/`validate`.
-        if stages.is_empty() && !def.required_when.is_empty() {
-            if let [rule] = def.required_when.as_slice() {
-                stages.push(format!(
-                    "{} when {}",
-                    rule.stages.join(", "),
-                    rule.condition
-                ));
+        // Review F4: a mixed secret appends `+N conditional` instead of
+        // hiding the rules behind a complete-looking stage list.
+        if !def.required_when.is_empty() {
+            if stages.is_empty() {
+                if let [rule] = def.required_when.as_slice() {
+                    stages.push(format!(
+                        "{} when {}",
+                        rule.stages.join(", "),
+                        rule.condition
+                    ));
+                } else {
+                    stages.push(format!("conditional: {} rules", def.required_when.len()));
+                }
             } else {
-                stages.push(format!("conditional: {} rules", def.required_when.len()));
+                stages.push(format!("+{} conditional", def.required_when.len()));
             }
         }
         let sens = if def.sensitive { " 🔒" } else { "" };

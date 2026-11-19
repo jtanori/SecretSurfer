@@ -94,3 +94,40 @@ secrets:
         .stdout(predicate::str::contains("[conditional: 2 rules]"))
         .stdout(predicate::str::contains("string []").not());
 }
+
+// ─── Review #122 F4: a mixed secret must not hide its conditions ────────
+
+#[test]
+fn info_mixed_secret_appends_conditional_count_issue_119() {
+    // MIXED is required on local AND conditionally required on staging:
+    // `info` must say so instead of showing a complete-looking `[local]`.
+    let dir = write_schema(
+        r#"
+version: "1"
+project:
+  name: "repro"
+stages:
+  local:
+    providers:
+      - type: env_file
+        path: ".env"
+  staging:
+    providers:
+      - type: env_file
+        path: ".env.staging"
+secrets:
+  MIXED:
+    required: [local]
+    required_when:
+      - condition: "DEPLOY == prod"
+        stages: [staging]
+"#,
+    );
+
+    sw().arg("info")
+        .arg("-c")
+        .arg(dir.path().join("secretweaver.yaml"))
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("[local, +1 conditional]"));
+}
