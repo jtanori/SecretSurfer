@@ -357,3 +357,74 @@ secrets:
              env_file (.env.mid) (inherited)] ← mid",
         ));
 }
+
+// ─── SW-02: sensitive defaults must display like values (#103) ──
+// Red-first: without --show-values a sensitive default must show ****;
+// non-sensitive defaults keep showing (value).
+
+const SW02_SCHEMA: &str = r#"
+version: "1"
+project:
+  name: "test"
+stages:
+  local:
+    providers:
+      - type: env_file
+        path: ".env.local"
+secrets:
+  SENSITIVE_WITH_DEFAULT:
+    optional: [local]
+    sensitive: true
+    default:
+      local: "SENTINEL_SENSITIVE_DEFAULT_7q"
+  PLAIN_WITH_DEFAULT:
+    optional: [local]
+    sensitive: false
+    default:
+      local: "sentinel-plain-default"
+"#;
+
+fn sw02_run(show_values: bool) -> String {
+    let dir = TempDir::new().unwrap();
+    fs::write(dir.path().join("secretweaver.yaml"), SW02_SCHEMA).unwrap();
+    fs::write(dir.path().join(".env.local"), "").unwrap();
+    let mut cmd = sw();
+    cmd.arg("list")
+        .arg("--stage")
+        .arg("local")
+        .arg("-c")
+        .arg(dir.path().join("secretweaver.yaml"));
+    if show_values {
+        cmd.arg("--show-values");
+    }
+    let out = cmd.output().unwrap();
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+#[test]
+fn list_masks_a_sensitive_default_without_show_values() {
+    let stdout = sw02_run(false);
+    assert!(
+        !stdout.contains("SENTINEL_SENSITIVE_DEFAULT_7q"),
+        "sensitive default leaked without --show-values: {stdout}"
+    );
+    assert!(stdout.contains("****"), "mask missing: {stdout}");
+}
+
+#[test]
+fn list_shows_a_sensitive_default_with_show_values() {
+    let stdout = sw02_run(true);
+    assert!(
+        stdout.contains("(SENTINEL_SENSITIVE_DEFAULT_7q)"),
+        "sensitive default not shown with --show-values: {stdout}"
+    );
+}
+
+#[test]
+fn list_still_shows_a_nonsensitive_default() {
+    let stdout = sw02_run(false);
+    assert!(
+        stdout.contains("(sentinel-plain-default)"),
+        "non-sensitive default must keep showing: {stdout}"
+    );
+}

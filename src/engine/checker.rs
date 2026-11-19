@@ -130,7 +130,7 @@ pub fn validate_present(
             issues.push(ValidationIssue::InvalidEnum {
                 secret: name.clone(),
                 allowed: def.enum_values.clone(),
-                got: value.clone(),
+                got_len: value.len(),
             });
         }
     }
@@ -155,7 +155,7 @@ fn check_format(name: &str, value: &str, format: &SecretFormat) -> Option<Valida
         Some(ValidationIssue::InvalidFormat {
             secret: name.to_string(),
             expected: expected.to_string(),
-            got: value.to_string(),
+            got_len: value.len(),
         })
     };
 
