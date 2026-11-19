@@ -114,7 +114,11 @@ fn check_github_actions_format_emits_annotations() {
         .arg(bad_dir.path().join("secretweaver.yaml"))
         .output()
         .unwrap();
-    assert_eq!(out.status.code(), Some(1), "exit code must stay 1 on errors");
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "exit code must stay 1 on errors"
+    );
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
         stdout
@@ -151,7 +155,11 @@ secrets:
         .arg(cycle_dir.path().join("secretweaver.yaml"))
         .output()
         .unwrap();
-    assert_eq!(out.status.code(), Some(0), "exit code must stay 0 on warnings");
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "exit code must stay 0 on warnings"
+    );
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
         stdout

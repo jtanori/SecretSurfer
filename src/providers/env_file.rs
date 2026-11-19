@@ -53,7 +53,7 @@ impl EnvFileProvider {
         }
 
         let content = fs::read_to_string(&self.path).await?;
-        Ok(parse_entries(&content))
+        parse_entries(&content, &self.path)
     }
 
     async fn write_entries(&self, entries: &[Entry]) -> Result<(), ProviderError> {
@@ -63,6 +63,17 @@ impl EnvFileProvider {
             }
         }
 
+        if self.path.exists() {
+            let existing = fs::read_to_string(&self.path).await?;
+            let content = merge_rewrite(&existing, entries)?;
+            // A rewrite that changes nothing must not touch the file: mtime
+            // churn on every `pull` makes build tools and watchers rebuild.
+            if content == existing {
+                return Ok(());
+            }
+            write_atomic(&self.path, content.as_bytes())?;
+            return Ok(());
+        }
         let mut content = String::from("# Managed by SecretWeaver\n\n");
         for entry in entries {
             content.push_str(&format_line(&entry.key, &entry.value, entry.exported));
@@ -73,6 +84,7 @@ impl EnvFileProvider {
     }
 }
 
+#[derive(Debug)]
 struct Entry {
     key: String,
     value: String,
@@ -180,16 +192,118 @@ fn opening_quote_of(raw_val: &str) -> Option<char> {
     }
 }
 
-/// Parse dotenv content into ordered entries.
+/// The user's trailing ` # comment` on a single-line entry, as written
+/// (leading `#` included, trailing whitespace trimmed). `None` when the line
+/// has none or the value is quoted (a quoted value's tail comment is handled
+/// separately and is not safe to reattach blindly).
+fn trailing_comment(raw_line: &str) -> Option<&str> {
+    let bytes = raw_line.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'#' && i > 0 && bytes[i - 1].is_ascii_whitespace() {
+            // Only for entries whose value is not opened by a quote.
+            let line = raw_line.trim_start();
+            let body = match strip_export_prefix(line) {
+                Some(rest) => rest,
+                None => line,
+            };
+            let eq = body.find('=')?;
+            if opening_quote_of(body[eq + 1..].trim()).is_some() {
+                return None;
+            }
+            return Some(raw_line[i..].trim_end());
+        }
+        i += 1;
+    }
+    None
+}
+
+/// In-place merge (SW-07): rewrite an existing file so that user comments,
+/// blank lines and any unrecognized lines keep their order; an existing
+/// key's own line is rewritten via `format_line` (preserving `export`);
+/// lines of deleted keys are removed; new keys are appended at the end;
+/// `# Managed by SecretWeaver` is first, exactly once (inserted if absent).
+fn merge_rewrite(existing: &str, entries: &[Entry]) -> Result<String, ProviderError> {
+    // A duplicate key inside `entries` cannot be written faithfully: the
+    // first occurrence would win and the rest would vanish silently.
+    let mut keys = std::collections::HashSet::new();
+    for e in entries {
+        if !keys.insert(e.key.as_str()) {
+            return Err(ProviderError::Validation(format!(
+                "duplicate key '{}' in the entries to write; refusing to write a partial state",
+                e.key
+            )));
+        }
+    }
+    let spans = parse_spans(existing);
+    reject_duplicates(&spans, std::path::Path::new("<rewrite>"))?;
+    // Preserve line endings: a CRLF file must not silently become LF on a
+    // no-op rewrite (`git diff` noise on Windows checkouts).
+    let eol = if existing.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let raw: Vec<&str> = existing.lines().collect();
+    let mut out: Vec<String> = Vec::new();
+    let mut written: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut cursor = 0usize;
+    let mut si = 0usize;
+    while cursor < raw.len() {
+        if si < spans.len() && spans[si].0 == cursor {
+            let (start, end, e) = &spans[si];
+            if let Some(new_e) = entries.iter().find(|n| n.key == e.key) {
+                if written.insert(e.key.clone()) {
+                    // Preserve the user's own inline ` # comment` on a
+                    // single-line unquoted entry: it is a comment, not a
+                    // value, so rewriting the value must not delete it.
+                    let trailing = if start == end {
+                        trailing_comment(raw[*start])
+                    } else {
+                        None
+                    };
+                    let line = format_line(&e.key, &new_e.value, e.exported);
+                    out.push(match trailing {
+                        Some(c) => format!("{line} {c}"),
+                        None => line,
+                    });
+                }
+            }
+            cursor = end + 1;
+            si += 1;
+            continue;
+        }
+        let line = raw[cursor];
+        if line.trim() == "# Managed by SecretWeaver" {
+            cursor += 1;
+            continue;
+        }
+        out.push(line.to_string());
+        cursor += 1;
+    }
+    for e in entries {
+        if written.insert(e.key.clone()) {
+            out.push(format_line(&e.key, &e.value, e.exported));
+        }
+    }
+    let mut all = Vec::with_capacity(out.len() + 1);
+    all.push(String::from("# Managed by SecretWeaver"));
+    all.extend(out);
+    Ok(all.join(eol) + eol)
+}
+
+/// Parse dotenv content into ordered (start, end, entry) spans, where the
+/// line indices are 0-based into `content.lines()` and `end` is inclusive
+/// (multi-line quoted values span several lines).
 ///
 /// Recognized constructs: `KEY=value`, `export KEY=value`, `# comments`,
 /// single/double-quoted values (spanning multiple lines, raw), inline
 /// ` # comment` after unquoted values, and `\n`-escapes inside double
 /// quotes. An unterminated quote consumes the rest of the input as the
 /// value (best effort).
-fn parse_entries(content: &str) -> Vec<Entry> {
+fn parse_spans(content: &str) -> Vec<(usize, usize, Entry)> {
     let raw: Vec<&str> = content.lines().collect();
-    let mut entries = Vec::new();
+    let mut entries: Vec<(usize, usize, Entry)> = Vec::new();
     let mut i = 0;
 
     while i < raw.len() {
@@ -250,27 +364,67 @@ fn parse_entries(content: &str) -> Vec<Entry> {
             } else {
                 buf
             };
-            entries.push(Entry {
-                key: key.to_string(),
-                value,
-                exported,
-            });
+            entries.push((
+                i,
+                j,
+                Entry {
+                    key: key.to_string(),
+                    value,
+                    exported,
+                },
+            ));
             i = j + 1;
         } else {
             // Unquoted value: a `#` preceded by whitespace starts an inline
             // comment (empty values included: `KEY= # note` → value "").
             let rhs = &body[eq + 1..];
             let value = split_inline_comment(rhs).trim().to_string();
-            entries.push(Entry {
-                key: key.to_string(),
-                value,
-                exported,
-            });
+            entries.push((
+                i,
+                i,
+                Entry {
+                    key: key.to_string(),
+                    value,
+                    exported,
+                },
+            ));
             i += 1;
         }
     }
 
     entries
+}
+
+/// Reject duplicate keys with the frozen SW-07 error (1-based lines).
+/// Shared by the reader and the rewriter: `parse_entries` guards every read,
+/// and `merge_rewrite` re-checks because `write_entries` can be handed
+/// entries that did not come from this provider's reader.
+fn reject_duplicates(
+    spans: &[(usize, usize, Entry)],
+    path: &std::path::Path,
+) -> Result<(), ProviderError> {
+    let mut seen: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    for (start, _end, e) in spans {
+        if let Some(first) = seen.get(e.key.as_str()) {
+            return Err(ProviderError::Validation(format!(
+                "duplicate key '{}' in {} (lines {} and {}); remove the stale line",
+                e.key,
+                path.display(),
+                first + 1,
+                start + 1
+            )));
+        }
+        seen.insert(e.key.as_str(), *start);
+    }
+    Ok(())
+}
+
+/// Parse dotenv content into ordered entries, rejecting duplicate keys
+/// with the frozen SW-07 error (1-based line numbers).
+fn parse_entries(content: &str, path: &std::path::Path) -> Result<Vec<Entry>, ProviderError> {
+    let spans = parse_spans(content);
+    reject_duplicates(&spans, path)?;
+    Ok(spans.into_iter().map(|(_, _, e)| e).collect())
 }
 
 /// Quote a value when it could be misparsed by a naive dotenv reader.
@@ -1155,5 +1309,135 @@ mod sw06_tests {
         write_atomic(&p, b"ONE\n").unwrap();
         write_atomic(&p, b"TWO\n").unwrap();
         assert_no_temps(d.path());
+    }
+}
+
+// ─── SW-07: comments, order, duplicates (#108) ─────────────────────────
+#[cfg(test)]
+mod sw07_tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    fn sw07_setup(content: &str) -> (TempDir, EnvFileProvider) {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join(".env.test");
+        std::fs::write(&path, content).unwrap();
+        (
+            dir,
+            EnvFileProvider::new(path.to_str().unwrap().to_string(), false),
+        )
+    }
+
+    fn read(d: &TempDir) -> String {
+        std::fs::read_to_string(d.path().join(".env.test")).unwrap()
+    }
+
+    /// Golden round-trip: a hand-maintained file with comments, blank
+    /// lines, export markers and quoting must survive parse + rewrite
+    /// byte-for-byte.
+    #[tokio::test]
+    async fn env_file_round_trip_preserves_comments_blanks_and_order() {
+        let original = "# Managed by SecretWeaver\n\n# first comment\nA=1\n\n# second comment\nexport B=2\nC=\"has space\"\nD=plain\n";
+        let (d, p) = sw07_setup(original);
+        let entries = p.read_entries().await.unwrap();
+        p.write_entries(&entries).await.unwrap();
+        assert_eq!(read(&d), original, "round trip changed the file");
+    }
+
+    /// Golden rewrite: an existing key is rewritten in place (its position
+    /// kept), a new key is appended at the end, and every comment and blank
+    /// line survives. The managed header is inserted when absent.
+    #[tokio::test]
+    async fn env_file_rewrite_updates_keys_in_place_and_appends_new_ones() {
+        let original = "# keep me\nFIRST=one\nSECOND=two\n";
+        let (d, p) = sw07_setup(original);
+        p.set("SECOND", "TWO").await.unwrap();
+        p.set("THIRD", "three").await.unwrap();
+        assert_eq!(
+            read(&d),
+            "# Managed by SecretWeaver\n# keep me\nFIRST=one\nSECOND=TWO\nTHIRD=three\n"
+        );
+    }
+
+    /// Duplicate keys are rejected at parse time with the frozen error,
+    /// naming the key, the path and both 1-based line numbers.
+    #[tokio::test]
+    async fn env_file_duplicate_keys_are_rejected_naming_both_lines() {
+        let (_d, p) = sw07_setup("# comment\nA=1\nB=2\nA=3\n");
+        let err = p.read_entries().await.unwrap_err().to_string();
+        let want = format!(
+            "duplicate key 'A' in {} (lines 2 and 4); remove the stale line",
+            p.path().display()
+        );
+        assert!(err.contains(&want), "frozen error text missing: {err}");
+    }
+
+    /// A user's inline ` # comment` on an existing key's line is a comment,
+    /// not part of the value: rewriting the value keeps it.
+    #[tokio::test]
+    async fn env_file_rewrite_preserves_an_inline_trailing_comment() {
+        let (d, p) = sw07_setup("A=1 # prod only\nB=2\n");
+        p.set("A", "9").await.unwrap();
+        assert_eq!(
+            read(&d),
+            "# Managed by SecretWeaver\nA=9 # prod only\nB=2\n"
+        );
+    }
+
+    /// `set` updates the single occurrence of the key and nothing else.
+    #[tokio::test]
+    async fn set_still_updates_the_single_occurrence() {
+        let (d, p) = sw07_setup("# Managed by SecretWeaver\n\nA=old\nB=keep\n");
+        let r = p.set("A", "new").await.unwrap();
+        assert!(matches!(r, WriteResult::Updated));
+        assert_eq!(read(&d), "# Managed by SecretWeaver\n\nA=new\nB=keep\n");
+    }
+}
+
+#[cfg(test)]
+mod fix_probe_tests {
+    use super::*;
+    use tempfile::TempDir;
+    fn setup(content: &str) -> (TempDir, EnvFileProvider) {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join(".env.fix");
+        std::fs::write(&path, content).unwrap();
+        (
+            dir,
+            EnvFileProvider::new(path.to_str().unwrap().to_string(), false),
+        )
+    }
+    fn read(d: &TempDir) -> String {
+        std::fs::read_to_string(d.path().join(".env.fix")).unwrap()
+    }
+
+    #[tokio::test]
+    async fn rewrite_preserves_crlf_line_endings() {
+        let (d, p) = setup("A=1\r\nB=2\r\n");
+        let e = p.read_entries().await.unwrap();
+        p.write_entries(&e).await.unwrap();
+        assert_eq!(read(&d), "# Managed by SecretWeaver\r\nA=1\r\nB=2\r\n");
+    }
+
+    #[tokio::test]
+    async fn write_entries_refuses_a_duplicate_state() {
+        let (d, p) = setup("KEEP=1\n");
+        let dup = vec![
+            Entry {
+                key: "A".into(),
+                value: "1".into(),
+                exported: false,
+            },
+            Entry {
+                key: "A".into(),
+                value: "2".into(),
+                exported: false,
+            },
+        ];
+        assert!(
+            p.write_entries(&dup).await.is_err(),
+            "duplicate state written"
+        );
+        assert_eq!(read(&d), "KEEP=1\n", "file changed on a refused write");
     }
 }

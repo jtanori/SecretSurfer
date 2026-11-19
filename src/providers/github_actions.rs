@@ -79,7 +79,8 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use super::traits::{
-    DeleteResult, ProviderCapabilities, ProviderError, SecretProvider, SecretValue, WriteResult,
+    sanitized_request_id, DeleteResult, ProviderCapabilities, ProviderError, SecretProvider,
+    SecretValue, WriteResult,
 };
 use super::MASKED;
 use crate::schema::types::ProviderSecretOptions;
@@ -393,62 +394,67 @@ impl GitHubActionsProvider {
         })
     }
 
-    /// Convert a non-success response into an actionable error, quoting
-    /// GitHub's `message` field when present.
-    async fn error_from_response(&self, resp: reqwest::Response, context: &str) -> ProviderError {
+    /// Convert a non-success response into an actionable error (SW-10,
+    /// #109). No remote free text is displayed — not the raw body, not the
+    /// structured `message` field. What remains remote-derived is the
+    /// request id, redacted, filtered and bounded:
+    /// `{provider} {op} failed: HTTP {status} (request id {id}){hint_suffix}`.
+    async fn error_from_response(
+        &self,
+        resp: reqwest::Response,
+        context: &str,
+        submitted: Option<&str>,
+    ) -> ProviderError {
         let status = resp.status();
-        let body = resp.text().await.unwrap_or_default();
-        let message = serde_json::from_str::<Value>(&body)
-            .ok()
-            .and_then(|v| v.get("message").and_then(|m| m.as_str()).map(String::from))
-            .unwrap_or_else(|| body.chars().take(200).collect());
-        let hint = if message.is_empty() {
-            String::new()
-        } else {
-            format!(" GitHub says: '{message}'.")
+        let request_id = resp
+            .headers()
+            .get("x-github-request-id")
+            .map(|v| v.as_bytes().to_vec());
+        // SW-10: the remote body is consumed and dropped. It is never parsed,
+        // never classified and never displayed — a non-UTF-8 or arbitrarily
+        // large error body cannot influence the error text at all.
+        drop(resp.bytes().await);
+        let mut secrets: Vec<&str> = vec![&self.token];
+        if let Some(v) = submitted {
+            secrets.push(v);
+        }
+        let id_clause = match sanitized_request_id(request_id.as_deref(), &secrets) {
+            Some(id) => format!(" (request id {id})"),
+            None => String::new(),
         };
+        let head = format!(
+            "{} {} failed: HTTP {}{id_clause}",
+            self.name(),
+            context,
+            status.as_u16()
+        );
         match status.as_u16() {
             401 => ProviderError::Auth(format!(
-                "{context}: GitHub authentication failed (401). Check that the token (env var \
-                 GITHUB_TOKEN or the provider's `token_env_var`) is valid and unexpired. In \
-                 GitHub Actions, expose a PAT, e.g. `env: GITHUB_TOKEN: ${{{{ secrets.SECRETS_ADMIN_TOKEN }}}}`.{hint}"
+                "{head}: Check that the token (env var GITHUB_TOKEN or the provider's `token_env_var`) is valid and unexpired. In GitHub Actions, expose a PAT, e.g. `env: GITHUB_TOKEN: ${{{{ secrets.SECRETS_ADMIN_TOKEN }}}}`."
             )),
-            403 => {
-                let rate_limited = message.to_lowercase().contains("rate limit");
-                if rate_limited {
-                    ProviderError::Auth(format!(
-                        "{context}: GitHub rate limit exceeded (403). Wait for the limit to reset \
-                         or authenticate with a token that has a higher quota.{hint}"
-                    ))
-                } else {
-                    ProviderError::Auth(format!(
-                        "{context}: GitHub denied access (403). The automatic GITHUB_TOKEN cannot \
-                         manage Actions secrets — use a fine-grained PAT with *Repository \
-                         permissions → Secrets (read and write)*, or a classic PAT with `repo` \
-                         scope, exposed via `token_env_var`.{hint}"
-                    ))
-                }
-            }
+            403 => ProviderError::Auth(format!(
+                "{head}: If the limit was reached, wait for it to reset or use a token with a higher quota; otherwise the automatic GITHUB_TOKEN cannot manage Actions secrets — use a fine-grained PAT with *Repository permissions → Secrets (read and write)*, or a classic PAT with `repo` scope, exposed via `token_env_var`."
+            )),
             404 => ProviderError::NotFound(format!(
-                "{context}: not found (404). Verify `repository: owner/repo` spelling, that the \
-                 environment exists (for environment secrets), and that the token can see the \
-                 resource — GitHub answers 404 instead of 403 when hiding it.{hint}"
+                "{head}: Verify `repository: owner/repo` spelling, that the environment exists (for environment secrets), and that the token can see the resource — GitHub answers 404 instead of 403 when hiding it."
             )),
             422 => ProviderError::Validation(format!(
-                "{context}: GitHub rejected the request (422). Check the secret name against \
-                 GitHub's rules ([A-Za-z_][A-Za-z0-9_]*, must not start with the GITHUB_ \
-                 prefix) and the repository/environment spelling.{hint}"
+                "{head}: Check the secret name against GitHub's rules ([A-Za-z_][A-Za-z0-9_]*, must not start with the GITHUB_ prefix) and the repository/environment spelling."
             )),
-            s => ProviderError::Other(format!("{context}: GitHub API returned {s}.{hint}")),
+            _ => ProviderError::Other(head),
         }
     }
 
-    async fn public_key(&self, scope: &Scope) -> Result<(String, Vec<u8>), ProviderError> {
+    async fn public_key(
+        &self,
+        scope: &Scope,
+        submitted: Option<&str>,
+    ) -> Result<(String, Vec<u8>), ProviderError> {
         let context = format!("fetch public key for {}", scope.describe());
         let path = format!("{}/public-key", self.secrets_path(scope));
         let resp = self.send(reqwest::Method::GET, &path, None).await?;
         if !resp.status().is_success() {
-            return Err(self.error_from_response(resp, &context).await);
+            return Err(self.error_from_response(resp, &context, submitted).await);
         }
         let body: Value = resp.json().await.map_err(|e| {
             ProviderError::Other(format!("{context}: failed to parse GitHub response: {e}"))
@@ -487,7 +493,7 @@ impl GitHubActionsProvider {
         for page in 1..=100u32 {
             let resp = self.send_url(reqwest::Method::GET, &url, None).await?;
             if !resp.status().is_success() {
-                return Err(self.error_from_response(resp, &context).await);
+                return Err(self.error_from_response(resp, &context, None).await);
             }
             let next = resp
                 .headers()
@@ -561,7 +567,7 @@ impl SecretProvider for GitHubActionsProvider {
         if resp.status().is_success() {
             return Ok(());
         }
-        Err(self.error_from_response(resp, &context).await)
+        Err(self.error_from_response(resp, &context, None).await)
     }
 
     async fn get(&self, key: &str) -> Result<Option<SecretValue>, ProviderError> {
@@ -586,7 +592,7 @@ impl SecretProvider for GitHubActionsProvider {
                 }))
             }
             404 => Ok(None),
-            _ => Err(self.error_from_response(resp, &context).await),
+            _ => Err(self.error_from_response(resp, &context, None).await),
         }
     }
 
@@ -612,7 +618,7 @@ impl SecretProvider for GitHubActionsProvider {
         let scope = self.scope_for(key)?;
         let context = format!("set secret '{name}' in {}", scope.describe());
 
-        let (key_id, public_key) = self.public_key(&scope).await?;
+        let (key_id, public_key) = self.public_key(&scope, Some(value)).await?;
         let encrypted = encrypt_sealed_box(&public_key, value.as_bytes())?;
         let body = json!({
             "encrypted_value": STANDARD.encode(&encrypted),
@@ -623,7 +629,7 @@ impl SecretProvider for GitHubActionsProvider {
         match resp.status().as_u16() {
             201 => Ok(WriteResult::Created),
             204 => Ok(WriteResult::Updated),
-            _ => Err(self.error_from_response(resp, &context).await),
+            _ => Err(self.error_from_response(resp, &context, Some(value)).await),
         }
     }
 
@@ -636,7 +642,7 @@ impl SecretProvider for GitHubActionsProvider {
         match resp.status().as_u16() {
             204 => Ok(DeleteResult::Deleted),
             404 => Ok(DeleteResult::NotFound),
-            _ => Err(self.error_from_response(resp, &context).await),
+            _ => Err(self.error_from_response(resp, &context, None).await),
         }
     }
 
@@ -1711,7 +1717,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn unprocessable_maps_to_validation_error_quoting_github() {
+    async fn unprocessable_maps_to_validation_error_without_remote_text() {
         let server = MockServer::start().await;
         let (pk, _sk) = test_keypair();
         mock_public_key(&server, None, public_key_body(&pk)).await;
@@ -1726,7 +1732,13 @@ mod tests {
         let p = provider(&server, None, options_map(vec![("FOO", opts(None, None))])).await;
         let err = p.set("FOO", "v").await.unwrap_err();
         assert!(matches!(err, ProviderError::Validation(_)), "{err}");
-        assert!(err.to_string().contains("Invalid request body"), "{err}");
+        // SW-10: the remote `message` is never displayed.
+        assert!(!err.to_string().contains("Invalid request body"), "{err}");
+        assert!(err.to_string().contains("HTTP 422"), "{err}");
+        assert!(
+            err.to_string().contains("GitHub's rules"),
+            "hint missing: {err}"
+        );
     }
 
     #[tokio::test]
@@ -1808,5 +1820,259 @@ mod sw05_tests {
         for key in ["%41", "A B", "GITHUB_X", "github_token", "", "a:b"] {
             assert_rejected_before_any_request(key).await;
         }
+    }
+}
+
+// ─── SW-10: provider error bodies (#109) ───────────────────────────────
+#[cfg(test)]
+mod sw10_tests {
+    use super::*;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    const REPO: &str = "octocat/hello-world";
+    const TOKEN: &str = "test-token";
+
+    fn opts(scope: Option<&str>, key_name: Option<&str>) -> ProviderSecretOptions {
+        ProviderSecretOptions {
+            scope: scope.map(String::from),
+            key_name: key_name.map(String::from),
+        }
+    }
+
+    fn options_map(
+        entries: Vec<(&str, ProviderSecretOptions)>,
+    ) -> HashMap<String, ProviderSecretOptions> {
+        entries
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v))
+            .collect()
+    }
+
+    async fn provider(server: &MockServer) -> GitHubActionsProvider {
+        GitHubActionsProvider::new(REPO, None, TOKEN)
+            .unwrap()
+            .with_api_base(&server.uri())
+            .with_options(options_map(vec![("FOO", opts(None, None))]))
+            .unwrap()
+    }
+
+    /// Mock a 4xx on the public-key fetch with a JSON `message` and an
+    /// `x-github-request-id` header, both carrying whatever the test wants.
+    async fn mock_4xx(server: &MockServer, status: u16, message: &str, request_id: &str) {
+        Mock::given(method("GET"))
+            .and(path(format!("/repos/{REPO}/actions/secrets/public-key")))
+            .respond_with(
+                ResponseTemplate::new(status)
+                    .set_body_json(serde_json::json!({ "message": message }))
+                    .insert_header("x-github-request-id", request_id),
+            )
+            .mount(server)
+            .await;
+    }
+
+    /// No remote free text (raw body or `message` field) may appear in the
+    /// error; the status, the request id and the local hint remain.
+    #[tokio::test]
+    async fn provider_error_never_displays_remote_message_text() {
+        let server = MockServer::start().await;
+        mock_4xx(&server, 401, "SENTINEL_MSG_9f3a leak me", "req-1").await;
+        let p = provider(&server).await;
+        let err = p
+            .set("FOO", "SENTINEL_VALUE_7c1b")
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            !err.contains("SENTINEL_MSG_9f3a"),
+            "remote message leaked: {err}"
+        );
+        assert!(!err.contains("leak me"), "remote body text leaked: {err}");
+        assert!(err.contains("HTTP 401"), "{err}");
+        assert!(err.contains("request id req-1"), "{err}");
+        assert!(err.contains("GITHUB_TOKEN"), "hint missing: {err}");
+    }
+
+    /// The request id is response-controlled data: redacted, filtered to
+    /// `[A-Za-z0-9:_-]` and capped at 64 chars; a fully-invalid id omits
+    /// the clause entirely. (HTTP headers cannot carry raw control bytes —
+    /// the transport rejects them — so the control-byte guarantee is
+    /// asserted at the pipeline itself.)
+    #[tokio::test]
+    async fn provider_error_sanitizes_and_bounds_the_request_id() {
+        let server = MockServer::start().await;
+        let dirty = format!("id-SENTINEL_SECRET{}-tail_VALID:01", "!".repeat(300));
+        mock_4xx(&server, 404, "gone", &dirty).await;
+        let p = provider(&server).await;
+        let err = p
+            .set("FOO", "SENTINEL_SECRET")
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(!err.contains("SENTINEL_SECRET"), "secret reflected: {err}");
+        assert!(
+            err.chars().all(|c| !c.is_control()),
+            "control bytes in error: {err:?}"
+        );
+        assert!(
+            err.contains("(request id "),
+            "request-id clause missing: {err}"
+        );
+        let id = err.split("(request id ").nth(1).unwrap_or_default();
+        let id = id.split(')').next().unwrap_or_default();
+        assert!(id.len() <= 64, "request id not bounded: {id:?}");
+        assert!(
+            id.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '_' | '-' | '?')),
+            "unfiltered chars in request id: {id:?}"
+        );
+        // Control bytes at the pipeline level.
+        let out = sanitized_request_id(Some(b"id-SENTINEL_SECRET\x1b!!-end"), &["SENTINEL_SECRET"])
+            .unwrap();
+        assert!(!out.contains("SENTINEL_SECRET"), "{out}");
+        assert!(out.chars().all(|c| !c.is_control()), "{out}");
+        // A fully-invalid id omits the clause entirely.
+        let server = MockServer::start().await;
+        mock_4xx(&server, 404, "gone", "!!!").await;
+        let p = provider(&server).await;
+        let err = p
+            .set("FOO", "SENTINEL_SECRET")
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(!err.contains("request id"), "clause not omitted: {err}");
+    }
+
+    /// A long but valid id is displayed (bounded), never silently dropped:
+    /// the charset filter caps what is shown, it does not veto the clause.
+    #[tokio::test]
+    async fn a_long_valid_request_id_is_truncated_not_dropped() {
+        let server = MockServer::start().await;
+        mock_4xx(&server, 404, "gone", &"a".repeat(300)).await;
+        let p = provider(&server).await;
+        let err = p.set("FOO", "v").await.unwrap_err().to_string();
+        assert!(err.contains("request id "), "{err}");
+        let id = err.split("(request id ").nth(1).unwrap_or_default();
+        let id = id.split(')').next().unwrap_or_default();
+        assert_eq!(id.len(), 64, "valid id must be kept up to the cap: {id:?}");
+    }
+
+    /// A secret straddling the 64-char cap must still be removed in full:
+    /// redaction runs before truncation.
+    #[tokio::test]
+    async fn request_id_secret_across_the_truncation_boundary_is_redacted() {
+        let server = MockServer::start().await;
+        // 50 filler chars: the secret starts inside the cap and crosses it.
+        // Truncate-first leaves `CROSS...` visible; redact-first cannot.
+        let dirty = format!("{}CROSSBOUNDARY-SECRET{}", "A".repeat(50), "Y".repeat(14));
+        mock_4xx(&server, 404, "gone", &dirty).await;
+        let p = provider(&server).await;
+        let err = p
+            .set("FOO", "CROSSBOUNDARY-SECRET")
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(!err.contains("CROSS"), "secret fragment leaked: {err}");
+        assert!(err.contains("REDACTED"), "redaction marker missing: {err}");
+        assert!(err.contains("request id"), "{err}");
+    }
+
+    /// A secret carrying base64 `+/=` must be redacted before the charset
+    /// filter mangles it out of matchability.
+    #[tokio::test]
+    async fn request_id_redaction_precedes_filtering() {
+        let server = MockServer::start().await;
+        mock_4xx(&server, 404, "gone", "rid-b64+sec/ret=-end").await;
+        let p = provider(&server).await;
+        let err = p.set("FOO", "b64+sec/ret=").await.unwrap_err().to_string();
+        assert!(!err.contains("b64+sec/ret="), "secret leaked: {err}");
+        assert!(!err.contains("b64"), "secret fragment leaked: {err}");
+        assert!(err.contains("REDACTED"), "redaction marker missing: {err}");
+    }
+
+    /// A 403 no longer depends on remote text to choose its hint: both the
+    /// rate-limit advice and the PAT advice are always present, so a hostile
+    /// body can neither switch guidance off nor make the assertions vacuous.
+    #[tokio::test]
+    async fn forbidden_hint_is_independent_of_the_remote_body() {
+        let server = MockServer::start().await;
+        mock_4xx(&server, 403, "rate limit exceeded", "rid-403").await;
+        let p = provider(&server).await;
+        let err = p.set("FOO", "v").await.unwrap_err().to_string();
+        assert!(
+            err.contains("higher quota"),
+            "rate-limit hint missing: {err}"
+        );
+        assert!(
+            err.contains("Secrets (read and write)"),
+            "PAT hint missing: {err}"
+        );
+        assert!(!err.contains("rate limit exceeded"), "body leaked: {err}");
+    }
+
+    /// The just-submitted value must reach the PUT call site, not only the
+    /// public-key fetch: a response that reflects the value in its request id
+    /// cannot leak it. (Removing `Some(value)` from the PUT arm fails here;
+    /// no other SW-10 test covers that call site.)
+    #[tokio::test]
+    async fn submitted_value_is_redacted_from_the_write_error() {
+        use base64::Engine as _;
+        use wiremock::matchers::header;
+        let _ = sodiumoxide::init();
+        let (pk, _sk) = sodiumoxide::crypto::box_::gen_keypair();
+
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path(format!("/repos/{REPO}/actions/secrets/public-key")))
+            .and(header("authorization", "Bearer test-token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "key_id": "kid-1",
+                "key": base64::engine::general_purpose::STANDARD.encode(pk.as_ref()),
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("PUT"))
+            .and(path(format!("/repos/{REPO}/actions/secrets/FOO")))
+            .respond_with(
+                ResponseTemplate::new(500)
+                    .insert_header("x-github-request-id", "rid-evil-SUBMITTED_VALUE_9d2c"),
+            )
+            .mount(&server)
+            .await;
+
+        let p = provider(&server).await;
+        let err = p
+            .set("FOO", "SUBMITTED_VALUE_9d2c")
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            !err.contains("SUBMITTED_VALUE_9d2c"),
+            "reflected value leaked: {err}"
+        );
+        assert!(err.contains("REDACTED"), "redaction did not run: {err}");
+    }
+
+    /// The frozen shape reports status, request id and the local hint.
+    #[tokio::test]
+    async fn provider_error_reports_status_request_id_and_hint() {
+        let server = MockServer::start().await;
+        mock_4xx(
+            &server,
+            403,
+            "Resource not accessible by integration",
+            "req_abc123",
+        )
+        .await;
+        let p = provider(&server).await;
+        let err = p.set("FOO", "v").await.unwrap_err();
+        assert!(matches!(err, ProviderError::Auth(_)), "{err}");
+        let text = err.to_string();
+        assert!(text.contains("HTTP 403"), "{text}");
+        assert!(text.contains("request id req_abc123"), "{text}");
+        assert!(
+            text.contains("Secrets (read and write)"),
+            "hint missing: {text}"
+        );
     }
 }

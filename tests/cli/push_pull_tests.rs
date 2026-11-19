@@ -405,7 +405,8 @@ fn sw05_setup(env_content: &str) -> TempDir {
 
 #[test]
 fn push_refuses_undeclared_source_keys_by_default() {
-    let dir = sw05_setup("GOOD_KEY=real-secret-value-42\nZEXTRA=another-secret\nAEXTRA=third-secret\n");
+    let dir =
+        sw05_setup("GOOD_KEY=real-secret-value-42\nZEXTRA=another-secret\nAEXTRA=third-secret\n");
     let out = sw()
         .arg("push")
         .arg("--stage")
@@ -415,7 +416,11 @@ fn push_refuses_undeclared_source_keys_by_default() {
         .arg(dir.path().join("secretweaver.yaml"))
         .output()
         .unwrap();
-    assert_eq!(out.status.code(), Some(1), "undeclared keys must fail the push");
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "undeclared keys must fail the push"
+    );
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
         stderr.contains(
@@ -428,8 +433,7 @@ fn push_refuses_undeclared_source_keys_by_default() {
 #[test]
 fn push_allow_undeclared_opts_in() {
     let dir = sw05_setup("GOOD_KEY=real-secret-value-42\nZEXTRA=another-secret\n");
-    sw()
-        .arg("push")
+    sw().arg("push")
         .arg("--stage")
         .arg("local")
         .arg("--dry-run")
@@ -442,8 +446,7 @@ fn push_allow_undeclared_opts_in() {
 
 #[test]
 fn push_help_lists_allow_undeclared() {
-    sw()
-        .arg("push")
+    sw().arg("push")
         .arg("--help")
         .assert()
         .success()

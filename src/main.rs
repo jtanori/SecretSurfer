@@ -391,12 +391,7 @@ fn cmd_check(config: &str, format: &OutputFormat) -> Result<i32> {
                     println!(
                         "  Stages:   {}",
                         sanitize_display(
-                            &schema
-                                .stages
-                                .keys()
-                                .cloned()
-                                .collect::<Vec<_>>()
-                                .join(", ")
+                            &schema.stages.keys().cloned().collect::<Vec<_>>().join(", ")
                         )
                     );
                     println!("  Secrets:  {} defined", schema.secrets.len());
@@ -792,10 +787,7 @@ async fn cmd_push(
                 skipped_names.join(", ")
             );
         }
-        println!(
-            "No secrets found in {}",
-            sanitize_display(&source_path)
-        );
+        println!("No secrets found in {}", sanitize_display(&source_path));
         return Ok(0);
     }
 
@@ -924,12 +916,7 @@ async fn cmd_push(
                     failed += 1;
                     let err = sanitize_display(&e.to_string()).red();
                     if tail.is_empty() {
-                        println!(
-                            "  {} {} [{}]",
-                            "✗".red(),
-                            sanitize_display(&s.key),
-                            err
-                        );
+                        println!("  {} {} [{}]", "✗".red(), sanitize_display(&s.key), err);
                     } else {
                         println!(
                             "  {} {} {} [{}]",
@@ -1366,12 +1353,7 @@ fn cmd_info(config: &str) -> Result<i32> {
                 println!(
                     "      {} provider_options: {}",
                     "↳".dimmed(),
-                    format!(
-                        "{}({})",
-                        sanitize_display(provider),
-                        subopts.join(", ")
-                    )
-                    .dimmed()
+                    format!("{}({})", sanitize_display(provider), subopts.join(", ")).dimmed()
                 );
             }
         }

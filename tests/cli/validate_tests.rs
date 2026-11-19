@@ -372,7 +372,10 @@ fn validate_reports_the_value_length_for_a_rejected_value() {
 #[test]
 fn enum_rejection_names_allowed_values_but_not_the_value() {
     const SENTINEL: &str = "SENTINEL_BAD_ENUM_42";
-    let (stdout, stderr) = sw01_run(&format!("BAD_URL=https://ok.example\nLOG_LEVEL={SENTINEL}\n"), None);
+    let (stdout, stderr) = sw01_run(
+        &format!("BAD_URL=https://ok.example\nLOG_LEVEL={SENTINEL}\n"),
+        None,
+    );
     assert!(
         !stdout.contains(SENTINEL),
         "stdout echoed the rejected enum value: {stdout}"
