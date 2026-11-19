@@ -45,7 +45,6 @@ cargo install --path .# install the `secretweaver` binary
 ```
 
 > A `Cargo.lock` is committed; releases build `--locked`.
-> Commit it afterwards for reproducible builds.
 
 ## Quick start
 
