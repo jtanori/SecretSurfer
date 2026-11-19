@@ -53,7 +53,7 @@ impl EnvFileProvider {
         }
 
         let content = fs::read_to_string(&self.path).await?;
-        Ok(parse_entries(&content))
+        parse_entries(&content, &self.path)
     }
 
     async fn write_entries(&self, entries: &[Entry]) -> Result<(), ProviderError> {
@@ -63,16 +63,23 @@ impl EnvFileProvider {
             }
         }
 
-        let mut content = String::from("# Managed by SecretWeaver\n\n");
-        for entry in entries {
-            content.push_str(&format_line(&entry.key, &entry.value, entry.exported));
-            content.push('\n');
-        }
+        let content = if self.path.exists() {
+            let existing = fs::read_to_string(&self.path).await?;
+            merge_rewrite(&existing, entries)
+        } else {
+            let mut content = String::from("# Managed by SecretWeaver\n\n");
+            for entry in entries {
+                content.push_str(&format_line(&entry.key, &entry.value, entry.exported));
+                content.push('\n');
+            }
+            content
+        };
         write_atomic(&self.path, content.as_bytes())?;
         Ok(())
     }
 }
 
+#[derive(Debug)]
 struct Entry {
     key: String,
     value: String,
@@ -180,16 +187,61 @@ fn opening_quote_of(raw_val: &str) -> Option<char> {
     }
 }
 
-/// Parse dotenv content into ordered entries.
+/// In-place merge (SW-07): rewrite an existing file so that user comments,
+/// blank lines and any unrecognized lines keep their order; an existing
+/// key's own line is rewritten via `format_line` (preserving `export`);
+/// lines of deleted keys are removed; new keys are appended at the end;
+/// `# Managed by SecretWeaver` is first, exactly once (inserted if absent).
+fn merge_rewrite(existing: &str, entries: &[Entry]) -> String {
+    let raw: Vec<&str> = existing.lines().collect();
+    let spans = parse_spans(existing);
+    let mut out: Vec<String> = Vec::new();
+    let mut written: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut cursor = 0usize;
+    let mut si = 0usize;
+    while cursor < raw.len() {
+        if si < spans.len() && spans[si].0 == cursor {
+            let (.., end, e) = &spans[si];
+            if let Some(new_e) = entries.iter().find(|n| n.key == e.key) {
+                if written.insert(e.key.clone()) {
+                    out.push(format_line(&e.key, &new_e.value, e.exported));
+                }
+            }
+            cursor = end + 1;
+            si += 1;
+            continue;
+        }
+        let line = raw[cursor];
+        if line.trim() == "# Managed by SecretWeaver" {
+            cursor += 1;
+            continue;
+        }
+        out.push(line.to_string());
+        cursor += 1;
+    }
+    for e in entries {
+        if written.insert(e.key.clone()) {
+            out.push(format_line(&e.key, &e.value, e.exported));
+        }
+    }
+    let mut all = Vec::with_capacity(out.len() + 1);
+    all.push(String::from("# Managed by SecretWeaver"));
+    all.extend(out);
+    all.join("\n") + "\n"
+}
+
+/// Parse dotenv content into ordered (start, end, entry) spans, where the
+/// line indices are 0-based into `content.lines()` and `end` is inclusive
+/// (multi-line quoted values span several lines).
 ///
 /// Recognized constructs: `KEY=value`, `export KEY=value`, `# comments`,
 /// single/double-quoted values (spanning multiple lines, raw), inline
 /// ` # comment` after unquoted values, and `\n`-escapes inside double
 /// quotes. An unterminated quote consumes the rest of the input as the
 /// value (best effort).
-fn parse_entries(content: &str) -> Vec<Entry> {
+fn parse_spans(content: &str) -> Vec<(usize, usize, Entry)> {
     let raw: Vec<&str> = content.lines().collect();
-    let mut entries = Vec::new();
+    let mut entries: Vec<(usize, usize, Entry)> = Vec::new();
     let mut i = 0;
 
     while i < raw.len() {
@@ -250,27 +302,55 @@ fn parse_entries(content: &str) -> Vec<Entry> {
             } else {
                 buf
             };
-            entries.push(Entry {
-                key: key.to_string(),
-                value,
-                exported,
-            });
+            entries.push((
+                i,
+                j,
+                Entry {
+                    key: key.to_string(),
+                    value,
+                    exported,
+                },
+            ));
             i = j + 1;
         } else {
             // Unquoted value: a `#` preceded by whitespace starts an inline
             // comment (empty values included: `KEY= # note` → value "").
             let rhs = &body[eq + 1..];
             let value = split_inline_comment(rhs).trim().to_string();
-            entries.push(Entry {
-                key: key.to_string(),
-                value,
-                exported,
-            });
+            entries.push((
+                i,
+                i,
+                Entry {
+                    key: key.to_string(),
+                    value,
+                    exported,
+                },
+            ));
             i += 1;
         }
     }
 
     entries
+}
+
+/// Parse dotenv content into ordered entries, rejecting duplicate keys
+/// with the frozen SW-07 error (1-based line numbers).
+fn parse_entries(content: &str, path: &std::path::Path) -> Result<Vec<Entry>, ProviderError> {
+    let spans = parse_spans(content);
+    let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for (start, _end, e) in &spans {
+        if let Some(first) = seen.get(&e.key) {
+            return Err(ProviderError::Validation(format!(
+                "duplicate key '{}' in {} (lines {} and {}); remove the stale line",
+                e.key,
+                path.display(),
+                first + 1,
+                start + 1
+            )));
+        }
+        seen.insert(e.key.clone(), *start);
+    }
+    Ok(spans.into_iter().map(|(_, _, e)| e).collect())
 }
 
 /// Quote a value when it could be misparsed by a naive dotenv reader.
@@ -1155,5 +1235,75 @@ mod sw06_tests {
         write_atomic(&p, b"ONE\n").unwrap();
         write_atomic(&p, b"TWO\n").unwrap();
         assert_no_temps(d.path());
+    }
+}
+
+// ─── SW-07: comments, order, duplicates (#108) ─────────────────────────
+#[cfg(test)]
+mod sw07_tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    fn sw07_setup(content: &str) -> (TempDir, EnvFileProvider) {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join(".env.test");
+        std::fs::write(&path, content).unwrap();
+        (
+            dir,
+            EnvFileProvider::new(path.to_str().unwrap().to_string(), false),
+        )
+    }
+
+    fn read(d: &TempDir) -> String {
+        std::fs::read_to_string(d.path().join(".env.test")).unwrap()
+    }
+
+    /// Golden round-trip: a hand-maintained file with comments, blank
+    /// lines, export markers and quoting must survive parse + rewrite
+    /// byte-for-byte.
+    #[tokio::test]
+    async fn env_file_round_trip_preserves_comments_blanks_and_order() {
+        let original = "# Managed by SecretWeaver\n\n# first comment\nA=1\n\n# second comment\nexport B=2\nC=\"has space\"\nD=plain\n";
+        let (d, p) = sw07_setup(original);
+        let entries = p.read_entries().await.unwrap();
+        p.write_entries(&entries).await.unwrap();
+        assert_eq!(read(&d), original, "round trip changed the file");
+    }
+
+    /// Golden rewrite: an existing key is rewritten in place (its position
+    /// kept), a new key is appended at the end, and every comment and blank
+    /// line survives. The managed header is inserted when absent.
+    #[tokio::test]
+    async fn env_file_rewrite_updates_keys_in_place_and_appends_new_ones() {
+        let original = "# keep me\nFIRST=one\nSECOND=two\n";
+        let (d, p) = sw07_setup(original);
+        p.set("SECOND", "TWO").await.unwrap();
+        p.set("THIRD", "three").await.unwrap();
+        assert_eq!(
+            read(&d),
+            "# Managed by SecretWeaver\n# keep me\nFIRST=one\nSECOND=TWO\nTHIRD=three\n"
+        );
+    }
+
+    /// Duplicate keys are rejected at parse time with the frozen error,
+    /// naming the key, the path and both 1-based line numbers.
+    #[tokio::test]
+    async fn env_file_duplicate_keys_are_rejected_naming_both_lines() {
+        let (_d, p) = sw07_setup("# comment\nA=1\nB=2\nA=3\n");
+        let err = p.read_entries().await.unwrap_err().to_string();
+        let want = format!(
+            "duplicate key 'A' in {} (lines 2 and 4); remove the stale line",
+            p.path().display()
+        );
+        assert!(err.contains(&want), "frozen error text missing: {err}");
+    }
+
+    /// `set` updates the single occurrence of the key and nothing else.
+    #[tokio::test]
+    async fn set_still_updates_the_single_occurrence() {
+        let (d, p) = sw07_setup("# Managed by SecretWeaver\n\nA=old\nB=keep\n");
+        let r = p.set("A", "new").await.unwrap();
+        assert!(matches!(r, WriteResult::Updated));
+        assert_eq!(read(&d), "# Managed by SecretWeaver\n\nA=new\nB=keep\n");
     }
 }

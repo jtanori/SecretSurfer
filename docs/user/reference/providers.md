@@ -74,6 +74,14 @@ Behavior:
   swapping components between the check and the write is out of scope
   beyond these controls, and the component-swap guarantee does not hold
   there.
+- **Rewrite fidelity (SW-07)**: writes to an existing file are in-place
+  merges — user comments, blank lines and their order are kept; an
+  existing key's own line is rewritten in place (its `export` marker
+  preserved); lines of deleted keys are removed; new keys are appended at
+  the end; `# Managed by SecretWeaver` stays first, exactly once. New
+  files keep the header-plus-entries form. Duplicate keys are rejected at
+  parse time with `duplicate key '{key}' in {path} (lines {a} and {b});
+  remove the stale line`.
 - **Writing**: values containing whitespace, `#`, `=`, quotes or nothing are
   written double-quoted with `\\` and `\"` escapes; other values are written
   bare. Parent directories are created as needed.
