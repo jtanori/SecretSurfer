@@ -1348,12 +1348,27 @@ fn cmd_info(config: &str) -> Result<i32> {
     let mut sensitive_count = 0;
 
     for (name, def) in &schema.secrets {
-        let stages: Vec<String> = def
+        let mut stages: Vec<String> = def
             .required
             .iter()
             .cloned()
             .chain(def.optional.iter().map(|s| format!("{}?", s)))
             .collect();
+        // #119: a conditional-only secret must not render as `[]` (which
+        // reads as "belongs to no stage"). A single rule reads inline
+        // (`stage when condition`); multiple rules summarize as
+        // `conditional: N rules`, with the detail left to `check`/`validate`.
+        if stages.is_empty() && !def.required_when.is_empty() {
+            if let [rule] = def.required_when.as_slice() {
+                stages.push(format!(
+                    "{} when {}",
+                    rule.stages.join(", "),
+                    rule.condition
+                ));
+            } else {
+                stages.push(format!("conditional: {} rules", def.required_when.len()));
+            }
+        }
         let sens = if def.sensitive { " 🔒" } else { "" };
         println!(
             "    {} {:<25} {} [{}]{}",
