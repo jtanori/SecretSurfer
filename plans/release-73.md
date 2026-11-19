@@ -33,9 +33,32 @@ PR body: the Gate-D evidence for the release preparation — maintainer `scripts
 
 ## 3. Release sequence (the documented procedure, adapted; maintainer-executed)
 
+### GO-4 risk acceptance (recorded 2026-11-19, maintainer M1)
+
+> **Risk acceptance (accepted 2026-11-19; review 2027-03-01).** Server-side
+> branch protection and required status checks are not enforced on `main`.
+> Accepted by @jtanori for the v0.2.x line; the branch-protection payload
+> (`scripts/branch-protection.json`) will be applied before the first
+> production (1.0) release per ADR-0011. Review date: 2027-03-01 — at least
+> three months after acceptance, or the 1.0 release decision, whichever
+> comes first. Compensating controls: local pre-push hook, `main-guard` CI
+> tripwire, SHA-pinned actions, required review on all PRs by policy.
+
+Dates per the plan's two rules: acceptance is dated the day the maintainer
+confirmed (2026-11-19); the review date (2027-03-01) is at least three
+months after acceptance and postdates it. If 2027-03-01 passes without the
+branch-protection payload applied or the acceptance re-decided, this
+acceptance lapses.
+
 ```bash
 # 0. PR merged; main green. Release profile verified (procedure step 1):
 cargo build --release --locked && cargo test --release --locked
+
+# 0a. Release-workflow provenance (M5 — BEFORE the release commit and tag;
+#     the tag push runs this workflow, so confirm it first. If the gate
+#     reports a byte-diff, regenerate and re-commit before tagging):
+REQUIRE_DIST=1 bash scripts/tests/release-workflow-gate-test.sh
+cargo dist plan   # paste the output on #73 as SW-08 evidence
 
 # 1. Replay the billing-blocked backlog (plans/phase-2-completion.md §6 replay cmd)
 #    for every queued run; required checks green on main BEFORE tagging.

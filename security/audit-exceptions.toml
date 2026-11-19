@@ -57,6 +57,7 @@ action = "acknowledge"
 owner = "@jtanori"
 added = "2026-11-10"
 expires = "2027-02-08"
+tracking = "https://github.com/jtanori/SecretSurfer/issues/121"
 rationale = """
 `unsafe-libyaml` 0.2.11 was archived upstream on 2024-03-25 and reaches this
 crate only through `serde_yaml` 0.9.34, which is itself deprecated. The
@@ -69,10 +70,9 @@ parsing off serde_yaml) — a migration with its own compatibility risk, not a
 version bump, and not something to sneak into a dependency PR. Acknowledged
 rather than ignored: the warning stays visible in every CI log until the
 migration lands or this record expires, whichever comes first. Removal work
-not yet scheduled: the `tracking` field stays absent until the removal work
-is approved and a remediation issue exists (the advisory URL is not an
-acceptable `tracking` value); scheduling it is the renewal condition for this
-record.
+is scheduled and tracked by issue #121 (the `tracking` field, maintainer
+2026-11-19): moving schema parsing off `serde_yaml` to a maintained YAML
+stack. Landing that issue (or this record's expiry) ends the exception.
 """
 
 [[exceptions]]
