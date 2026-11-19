@@ -74,8 +74,10 @@ The GitHub Actions provider ships since Phase 2 — see
 
 Company stores secrets in an internal service. The **Shell provider**
 (#14) solves it without waiting for a native provider — the commands run
-through `sh -c` with `{{key}}`/`{{value}}` substituted as quoted shell
-words (write the placeholders bare):
+through `sh -c` with `{{key}}` substituted as a quoted shell word (write
+the placeholder bare) and the secret value delivered on the command's
+**standard input** (`{{value}}` inline substitution was removed: it would
+re-expose the secret in the command's argv):
 
 ```yaml
 stages:
@@ -83,7 +85,7 @@ stages:
     providers:
       - type: shell
         name: "internal-store"
-        push_command: "internal-secrets set {{key}} --value {{value}}"
+        push_command: "internal-secrets set-stdin {{key}}"   # reads the value from stdin
         pull_command: "internal-secrets get {{key}}"
         check_command: "internal-secrets ping"
         list_command: "internal-secrets keys"

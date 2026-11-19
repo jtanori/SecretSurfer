@@ -27,11 +27,18 @@ pub trait SecretProvider: Send + Sync {
 | `aws_secrets_manager` | 🧩 typed + factory stub | Phase 2.1 |
 | `hashicorp_vault` | 🧩 typed + factory stub    | token/approle/kubernetes auth; Phase 2.1 |
 | `vercel`          | ✅ implemented             | project env variables, `encrypted` writes, production/preview/development targets (#13); Phase 2 |
-| `shell`           | ✅ implemented             | generic escape hatch via `{{key}}`/`{{value}}` command templates (#14); Phase 2 |
+| `shell`           | ✅ implemented             | generic escape hatch via `{{key}}` command templates with the value on stdin (#14); Phase 2 |
 
 Non-implemented providers parse successfully in `secretweaver.yaml` (so
 `check` can validate forward-looking schemas) but the provider factory in
 `src/providers/mod.rs` returns `ProviderError::Unsupported` for them.
+
+**Undeclared source keys are refused by default, across providers:** a
+`push` whose source file carries keys absent from the schema fails before
+any write, naming the keys; `--allow-undeclared` deliberately opts out of
+schema enforcement (see the
+[CLI reference](cli-reference.md#push)). Sources carrying extra keys now
+fail until the keys are declared or the flag is used.
 
 ## `env_file` details
 
@@ -51,6 +58,22 @@ Behavior:
   configures an `env_file` provider.
 - **Format**: `KEY=value` per line, `#` comment lines, blank lines ignored,
   optional matching single/double quotes around values.
+- **Write safety (SW-06)**: writes are atomic (temp file + rename in the
+  target directory) and refuse to follow symlinks anywhere in the path —
+  `refusing to write {path}: path component {component} is a symbolic
+  link -> {target}; pass the real path`. **On Unix, writes are
+  component-swap resistant: a symlink planted anywhere in the path,
+  before or during the write, cannot redirect the write outside the
+  directories pinned by the fd walk** (every path component is opened
+  `O_NOFOLLOW` relative to the previous directory fd; the `renameat` into
+  the pinned directory is the commit point — a failure before it leaves
+  the file untouched, a failure after it is reported as an unconfirmed
+  durability error, never as "unchanged"). New files are `0600`;
+  overwrites keep the file's existing mode. **On non-Unix the walk
+  degrades to check-then-write with a TOCTOU residual**: a local attacker
+  swapping components between the check and the write is out of scope
+  beyond these controls, and the component-swap guarantee does not hold
+  there.
 - **Writing**: values containing whitespace, `#`, `=`, quotes or nothing are
   written double-quoted with `\\` and `\"` escapes; other values are written
   bare. Parent directories are created as needed.
@@ -152,7 +175,7 @@ SecretWeaver has no native provider for (#14, FR-PRV-1).
 ```yaml
       - type: shell
         name: "internal-store"          # display name (default "shell")
-        push_command: "internal-secrets set {{key}} --value {{value}}"
+        push_command: "internal-secrets set {{key}}"   # value arrives on stdin
         pull_command: "internal-secrets get {{key}}"
         check_command: "internal-secrets ping"   # optional
         list_command: "internal-secrets keys"    # required
@@ -173,21 +196,33 @@ SecretWeaver has no native provider for (#14, FR-PRV-1).
 provider without it would fail those commands outright, so `check` rejects the
 configuration up front instead.
 
-**Placeholders.** `{{key}}` and `{{value}}` are each replaced by one
-complete, single-quoted shell word (embedded quotes escaped), so neither
-can inject shell syntax — write templates with the placeholders **bare**
-and let the tool do the quoting. Only those two names are placeholders:
-any other `{{…}}` belongs to whatever the command pipes into (for example
-`docker ps --format '{{.Names}}'`) and is passed through unchanged:
+**Placeholders and the stdin contract.** `{{key}}` is replaced by one
+complete, single-quoted shell word (embedded quotes escaped), so it cannot
+inject shell syntax — write templates with the placeholder **bare** and
+let the tool do the quoting. Any other `{{…}}` belongs to whatever the
+command pipes into (for example `docker ps --format '{{.Names}}'`) and is
+passed through unchanged.
+
+`{{value}}` is **no longer substituted inline** — it is a configuration
+error. No expansion of the secret into the command string can keep it out
+of a forked external command's argv. Instead the secret is delivered on
+the command's **standard input** (raw bytes, EOF after), so a `push_command`
+must read it there:
 
 ```yaml
-push_command: "internal-secrets set {{key}} --value {{value}}"
+push_command: "internal-secrets set-stdin {{key}}"   # reads the value from stdin
+push_command: "sh -c 'read -r v; internal-secrets set {{key}} --value \"$v\"'"  # works, but see the warning
 ```
 
-A simple value still works inside template single quotes (e.g.
-`echo '{{key}}={{value}}' >> f`), but a value containing quotes or shell
-metacharacters then misbehaves — keep placeholders bare. Substitution is a
-single pass, so a key that itself contains `{{value}}` or `{{key}}` is
+**The secret is never placed in any process's argv or environment by
+SecretWeaver.** One deliberate exception is yours to make: a template that
+explicitly reads stdin and passes the value onward as an argument (for
+example `"$(cat)"` or `--value "$v"`) re-exposes it in *that* command's
+argv, where `ps` and process accounting can see it. That is the user's
+deliberate choice, and it is the reason the substitution itself was
+removed rather than merely quoted.
+
+Substitution is a single pass: a key whose name contains `{{key}}` is
 inserted literally and never expanded again.
 
 **Exit codes and timeouts.** `pull_command` and `exists_command` answer
@@ -206,18 +241,14 @@ output.
 newline removed: leading and trailing spaces are part of the value, and so
 are further lines (use `printf`, not `echo`, when exact bytes matter).
 A placeholder the command has no value for — `{{value}}` in
-`pull_command`/`list_command`/`exists_command` — is a configuration error
-rather than a literal `{{value}}` reaching the shell. An **empty** secret
+`pull_command`/`list_command`/`exists_command` (and in `push_command`:
+see above) — is a configuration error rather than a literal `{{value}}`
+reaching the shell. An **empty** secret
 value is not redacted from error text (there is nothing to redact).
 
 **Process cleanup.** A timed-out command is killed as a **process group**,
 so anything it started — `some-upload & wait`, a helper script — dies with
 it instead of surviving in the background.
-
-**Where the value goes.** The substituted value is part of the command
-string, so it is visible in the process table (`ps`) on a multi-user host.
-Pass it on stdin or via a file *inside* the command (the placeholder itself
-is only substituted into the template text) if that matters to you.
 
 **Values** round-trip verbatim (whitespace, `#`, `=`, quotes), and the
 conformance suite runs against whatever the provider declares
