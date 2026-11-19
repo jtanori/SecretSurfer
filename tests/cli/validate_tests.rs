@@ -436,3 +436,289 @@ secrets:
         "hostile name not displayed in sanitized form: {all:?}"
     );
 }
+
+// ─── #117: the per-key listing must report real presence ─────────────────
+// Repro from https://github.com/jtanori/SecretSurfer/issues/117: absent
+// optional secrets must not render a green `✓ … present`, and a conditional
+// secret that does not apply must render `absent (conditional)` instead of
+// being hidden or claimed present.
+
+const ISSUE_117_SCHEMA: &str = r#"
+version: "1"
+project:
+  name: "repro"
+stages:
+  local:
+    providers:
+      - type: env_file
+        path: ".env"
+secrets:
+  DATABASE_URL:
+    required: [local]
+    format: url
+  STRIPE_SECRET_KEY:
+    optional: [local]
+  CSP_MODE:
+    optional: [local]
+    format: enum
+    enum_values: [report-only, enforce]
+"#;
+
+#[test]
+fn validate_absent_optional_keys_render_absent_issue_117() {
+    let dir = setup(
+        ISSUE_117_SCHEMA,
+        ".env",
+        "DATABASE_URL=postgresql://localhost/db\n",
+    );
+
+    let out = sw()
+        .arg("validate")
+        .arg("--stage")
+        .arg("local")
+        .arg("-c")
+        .arg(dir.path().join("secretweaver.yaml"))
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+
+    // The pass/fail gate is unchanged: absent optional keys pass.
+    assert_eq!(out.status.code(), Some(0), "gate must stay green: {stdout}");
+    assert!(stdout.contains("PASS"), "missing PASS: {stdout}");
+
+    // The present key is still reported present.
+    assert!(
+        stdout.contains("DATABASE_URL") && stdout.contains("present (required)"),
+        "required present key lost: {stdout}"
+    );
+
+    // The absent optional keys must not claim presence (#117).
+    assert!(
+        !stdout.contains("present (optional)"),
+        "absent optional keys still read 'present': {stdout}"
+    );
+    assert!(
+        !stdout.contains("✓ STRIPE_SECRET_KEY"),
+        "absent optional key got a green tick: {stdout}"
+    );
+    assert!(
+        !stdout.contains("✓ CSP_MODE"),
+        "absent optional key got a green tick: {stdout}"
+    );
+    assert!(
+        stdout.contains("absent (optional)"),
+        "absent optional keys must render 'absent (optional)': {stdout}"
+    );
+}
+
+#[test]
+fn validate_absent_conditional_key_renders_absent_issue_117() {
+    // Repro shape from #119 (a `required_when`-only secret) rendered through
+    // validate's listing: the tabled `○ … absent (conditional)` case.
+    let schema = r#"
+version: "1"
+project:
+  name: "repro"
+stages:
+  local:
+    providers:
+      - type: env_file
+        path: ".env"
+secrets:
+  ALLOW_LOCAL_SEED:
+    optional: [local]
+    format: boolean
+  LOCAL_SEED_PASSWORD:
+    required_when:
+      - condition: "ALLOW_LOCAL_SEED == true"
+        stages: [local]
+    min_length: 12
+"#;
+    let dir = setup(schema, ".env", "");
+
+    let out = sw()
+        .arg("validate")
+        .arg("--stage")
+        .arg("local")
+        .arg("-c")
+        .arg(dir.path().join("secretweaver.yaml"))
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+
+    // Condition false and key absent: no issue, gate stays green.
+    assert_eq!(out.status.code(), Some(0), "gate must stay green: {stdout}");
+    assert!(
+        stdout.contains("LOCAL_SEED_PASSWORD") && stdout.contains("absent (conditional)"),
+        "conditional key must render 'absent (conditional)': {stdout}"
+    );
+    assert!(
+        !stdout.contains("present (conditional)"),
+        "absent conditional key must not read 'present': {stdout}"
+    );
+    assert!(
+        !stdout.contains("✓ LOCAL_SEED_PASSWORD"),
+        "absent conditional key got a green tick: {stdout}"
+    );
+}
+// ─── Review #122 F2: inherited conditional secrets must be listed ────────
+
+#[test]
+fn validate_lists_an_inherited_conditional_key_that_is_present() {
+    // stages: base (.env.base), prod (inherits_from base). COND_IN_BASE is
+    // required_when [base]; via the chain it applies to prod, and when it is
+    // present it must appear in the presence listing (tag `conditional`).
+    let schema = r#"
+version: "1"
+project:
+  name: "repro"
+stages:
+  base:
+    providers:
+      - type: env_file
+        path: ".env.base"
+  prod:
+    inherits_from: base
+secrets:
+  BASE_KEY:
+    required: [base]
+  COND_IN_BASE:
+    required_when:
+      - condition: "BASE_KEY == yes"
+        stages: [base]
+"#;
+    let dir = setup(schema, ".env.base", "BASE_KEY=yes\nCOND_IN_BASE=secret1\n");
+
+    let out = sw()
+        .arg("validate")
+        .arg("--stage")
+        .arg("prod")
+        .arg("-c")
+        .arg(dir.path().join("secretweaver.yaml"))
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+
+    assert_eq!(out.status.code(), Some(0), "gate must stay green: {stdout}");
+    assert!(
+        stdout.contains("COND_IN_BASE") && stdout.contains("present (conditional)"),
+        "inherited conditional key present but missing from the listing: {stdout}"
+    );
+}
+
+// ─── Review #122 F3: every issue of a secret renders, one line each ─────
+
+#[test]
+fn validate_renders_every_issue_for_a_secret() {
+    // DBL has two applicable required_when rules whose conditions both hold
+    // and the key is absent: two ConditionalMissing issues. The header count
+    // must match the number of ✗ lines and both conditions must be shown.
+    let schema = r#"
+version: "1"
+project:
+  name: "repro"
+stages:
+  local:
+    providers:
+      - type: env_file
+        path: ".env"
+secrets:
+  DEP:
+    optional: [local]
+  OTHER:
+    optional: [local]
+  DBL:
+    required_when:
+      - condition: "DEP == on"
+        stages: [local]
+      - condition: "OTHER == x"
+        stages: [local]
+"#;
+    let dir = setup(schema, ".env", "DEP=on\nOTHER=x\n");
+
+    let out = sw()
+        .arg("validate")
+        .arg("--stage")
+        .arg("local")
+        .arg("-c")
+        .arg(dir.path().join("secretweaver.yaml"))
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "two unmet rules must fail: {stdout}"
+    );
+    assert!(
+        stdout.contains("DEP == on") && stdout.contains("OTHER == x"),
+        "both conditions must be shown: {stdout}"
+    );
+    assert_eq!(
+        stdout
+            .lines()
+            .filter(|l| l.trim_start().starts_with('✗'))
+            .count(),
+        2,
+        "one ✗ line per issue so the header count matches: {stdout}"
+    );
+    assert!(
+        stdout.contains("(2 errors, 0 warnings)"),
+        "header must count both errors: {stdout}"
+    );
+}
+
+// ─── Review #122 F8: the dependency-skip warning path, end to end ───────
+
+#[test]
+fn validate_dependency_skip_renders_a_warning_not_an_error() {
+    // A is required but its dependency DB is absent: SkippedDueToDependency
+    // is a warning (is_error() == false) — the only state keeping ○ and ✗
+    // distinct. Expect a ○ line, "0 errors, 1 warnings", PASS, exit 0.
+    let schema = r#"
+version: "1"
+project:
+  name: "repro"
+stages:
+  local:
+    providers:
+      - type: env_file
+        path: ".env"
+secrets:
+  DB:
+    optional: [local]
+  A:
+    required: [local]
+    depends_on: [DB]
+"#;
+    let dir = setup(schema, ".env", "");
+
+    let out = sw()
+        .arg("validate")
+        .arg("--stage")
+        .arg("local")
+        .arg("-c")
+        .arg(dir.path().join("secretweaver.yaml"))
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "warnings pass without --strict: {stdout}"
+    );
+    assert!(
+        stdout.contains("skipped (DB not set)"),
+        "the skip must render its reason: {stdout}"
+    );
+    assert!(
+        stdout.contains('○'),
+        "a warning renders ○, never ✗ or ✓: {stdout}"
+    );
+    assert!(
+        stdout.contains("(0 errors, 1 warnings)") && stdout.contains("PASS"),
+        "must be a warning, not an error: {stdout}"
+    );
+}

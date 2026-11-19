@@ -63,7 +63,7 @@ $ secretweaver validate --stage local
 Validation Report: local
 
   ✓ DATABASE_URL        present (required)
-  ○ REDIS_URL           present (optional)
+  ○ REDIS_URL           absent (optional)
   ✓ API_SECRET_KEY      present (required)
   ✓ ENABLE_BILLING      present (required)
   ✓ LOG_LEVEL           present (required)

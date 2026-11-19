@@ -41,6 +41,13 @@ targets = [
 # Dated runner labels per target (plan §6 SW-08 round-4): never `-latest`.
 # The hosted image behind each label is identified (ImageOS/ImageVersion
 # recorded into BUILD-INPUTS-{target}.txt), not pinned.
+# Provenance of the artifact chain (PR #122 review F6): download-artifact
+# >= v8 fails closed on digest mismatch (`digest-mismatch: error`); a digest
+# failure is an infrastructure fault to investigate, not a retry-exhaustion
+# to work around -- it does not get a `||` fallback. Archives are still
+# extracted (`skip-decompress` defaults to false). Both defaults are asserted
+# by scripts/tests/release-workflow-gate-test.sh so relaxing them must be a
+# deliberate, reviewable diff.
 [dist.github-custom-runners]
 global = "ubuntu-24.04"
 x86_64-unknown-linux-musl = "ubuntu-24.04"

@@ -275,6 +275,21 @@ fn reject_unknown_fields(yaml_str: &str) -> Result<()> {
     Ok(())
 }
 
+/// Aggregated schema errors (PR #122 review F1). The human renderer prints
+/// one line per message; messages must not travel as one joined string
+/// through `sanitize_display`, which maps `\n` to `?`. `Display` joins with
+/// `\n` for the JSON and GitHub Actions sinks, which handle newlines.
+#[derive(Debug)]
+pub struct SchemaErrors(pub Vec<String>);
+
+impl std::fmt::Display for SchemaErrors {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0.join("\n"))
+    }
+}
+
+impl std::error::Error for SchemaErrors {}
+
 fn validate_schema(schema: &SecretWeaverSchema) -> Result<()> {
     if schema.version != "1" {
         anyhow::bail!(
@@ -290,42 +305,52 @@ fn validate_schema(schema: &SecretWeaverSchema) -> Result<()> {
     let known_stages =
         || -> String { schema.stages.keys().cloned().collect::<Vec<_>>().join(", ") };
 
-    // Validate stage references on secret definitions.
+    // Validate stage references on secret definitions. Every dangling
+    // (secret, stage) reference is collected so a repair is single-pass
+    // (#118); message text per item is unchanged so greps and tests keep
+    // matching.
+    let mut ref_errors: Vec<String> = Vec::new();
     for (secret_name, def) in &schema.secrets {
         for stage in def.required.iter().chain(def.optional.iter()) {
             if !schema.stages.contains_key(stage) {
-                anyhow::bail!(
+                ref_errors.push(format!(
                     "Secret '{}' references unknown stage '{}'. Available stages: {}",
                     secret_name,
                     stage,
                     known_stages()
-                );
+                ));
             }
         }
 
         for cond in &def.required_when {
             for stage in &cond.stages {
                 if !schema.stages.contains_key(stage) {
-                    anyhow::bail!(
+                    ref_errors.push(format!(
                         "Secret '{}' has required_when condition referencing unknown stage '{}'. Available stages: {}",
                         secret_name,
                         stage,
                         known_stages()
-                    );
+                    ));
                 }
             }
         }
 
         for stage in def.default.keys() {
             if !schema.stages.contains_key(stage) {
-                anyhow::bail!(
+                ref_errors.push(format!(
                     "Secret '{}' has a default for unknown stage '{}'. Available stages: {}",
                     secret_name,
                     stage,
                     known_stages()
-                );
+                ));
             }
         }
+    }
+
+    if !ref_errors.is_empty() {
+        // Typed error (review F1): the human sink renders one sanitized line
+        // per message instead of one joined blob.
+        return Err(anyhow::Error::new(SchemaErrors(ref_errors)));
     }
 
     // Validate stage inheritance targets exist and contain no cycles.

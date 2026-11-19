@@ -430,7 +430,18 @@ fn cmd_check(config: &str, format: &OutputFormat) -> Result<i32> {
                 }
                 _ => {
                     println!("{} Schema validation failed", "✗".red().bold());
-                    println!("  {}", sanitize_display(&e.to_string()));
+                    // Review F1: SchemaErrors carries one message per
+                    // problem — sanitize each on its own line (SW-03 stays
+                    // intact per message) so the separator never degrades
+                    // into a literal `?`.
+                    match e.downcast_ref::<parser::SchemaErrors>() {
+                        Some(errs) => {
+                            for msg in &errs.0 {
+                                println!("  {}", sanitize_display(msg));
+                            }
+                        }
+                        None => println!("  {}", sanitize_display(&e.to_string())),
+                    }
                 }
             }
             Ok(1)
@@ -467,6 +478,9 @@ async fn cmd_validate(
         .map(|s| s.key.clone())
         .collect();
     let present: HashMap<String, String> = secrets.into_iter().map(|s| (s.key, s.value)).collect();
+    // #117: the human renderer needs the presence set; `validate_present`
+    // takes ownership of the value map, so snapshot the keys first.
+    let present_keys: std::collections::HashSet<String> = present.keys().cloned().collect();
     let report = checker::validate_present(&schema, stage, present, &masked)?;
 
     match format {
@@ -506,6 +520,12 @@ async fn cmd_validate(
         }
         OutputFormat::Human => {
             let effective = effective_for(&schema, stage);
+            // Review F2: the presence listing and `effective_requirements`
+            // must share one inheritance chain — the checker resolves
+            // `required_when` through the chain as well, so a predicate on
+            // the requested stage alone loses inherited conditional keys.
+            let chain = resolver::inheritance_chain(&schema, stage)
+                .unwrap_or_else(|_| vec![stage.to_string()]);
 
             println!(
                 "{}",
@@ -515,30 +535,42 @@ async fn cmd_validate(
             );
             println!();
 
-            for name in schema.secrets.keys() {
+            for (name, def) in &schema.secrets {
                 let is_required = requirement_for(&effective, name)
                     .map(|r| r.is_required())
                     .unwrap_or(false);
                 let is_optional =
                     requirement_for(&effective, name) == Some(&SecretRequirement::Optional);
+                // #117: a `required_when` secret that applies to this stage
+                // belongs in the presence listing too; previously it was
+                // skipped whenever it had produced no issue. Review F2:
+                // applicability is chain-based, like `effective_for` and the
+                // checker, not a match on the requested stage alone.
+                let is_conditional = def
+                    .required_when
+                    .iter()
+                    .any(|rw| rw.stages.iter().any(|s| chain.iter().any(|c| c == s)));
 
-                let issue = report
+                let issues: Vec<&ValidationIssue> = report
                     .issues
                     .iter()
-                    .find(|i| i.secret_name() == name.as_str());
-                if !is_required && !is_optional && issue.is_none() {
+                    .filter(|i| i.secret_name() == name.as_str())
+                    .collect();
+                if !is_required && !is_optional && !is_conditional && issues.is_empty() {
                     continue;
                 }
-                match issue {
-                    Some(i) if i.is_error() => {
+                // Review F3: render every issue of the secret, one line
+                // each, so the header's error count matches the ✗ lines and
+                // no second unmet condition is silently dropped.
+                for i in &issues {
+                    if i.is_error() {
                         println!(
                             "  {} {:<25} {}",
                             "✗".red(),
                             sanitize_display(name),
                             sanitize_display(&format_issue(i))
                         );
-                    }
-                    Some(i) => {
+                    } else {
                         println!(
                             "  {} {:<25} {}",
                             "○".yellow(),
@@ -546,17 +578,31 @@ async fn cmd_validate(
                             sanitize_display(&format_issue(i))
                         );
                     }
-                    None => {
-                        let tag = if is_required {
-                            "required"
-                        } else if is_optional {
-                            "optional"
-                        } else {
-                            "conditional"
-                        };
+                }
+                if issues.is_empty() {
+                    let tag = if is_required {
+                        "required"
+                    } else if is_optional {
+                        "optional"
+                    } else {
+                        "conditional"
+                    };
+                    // #117: presence is read from the merged provider
+                    // view (`present`), not inferred from the absence of
+                    // an issue. `○` marks an absent key so an optional
+                    // secret that is not configured never reads as
+                    // "present".
+                    if present_keys.contains(name.as_str()) {
                         println!(
                             "  {} {:<25} present ({})",
                             "✓".green(),
+                            sanitize_display(name),
+                            tag
+                        );
+                    } else {
+                        println!(
+                            "  {} {:<25} absent ({})",
+                            "○".yellow(),
                             sanitize_display(name),
                             tag
                         );
@@ -1324,12 +1370,33 @@ fn cmd_info(config: &str) -> Result<i32> {
     let mut sensitive_count = 0;
 
     for (name, def) in &schema.secrets {
-        let stages: Vec<String> = def
+        let mut stages: Vec<String> = def
             .required
             .iter()
             .cloned()
             .chain(def.optional.iter().map(|s| format!("{}?", s)))
             .collect();
+        // #119: a conditional-only secret must not render as `[]` (which
+        // reads as "belongs to no stage"). A single rule reads inline
+        // (`stage when condition`); multiple rules summarize as
+        // `conditional: N rules`, with the detail left to `check`/`validate`.
+        // Review F4: a mixed secret appends `+N conditional` instead of
+        // hiding the rules behind a complete-looking stage list.
+        if !def.required_when.is_empty() {
+            if stages.is_empty() {
+                if let [rule] = def.required_when.as_slice() {
+                    stages.push(format!(
+                        "{} when {}",
+                        rule.stages.join(", "),
+                        rule.condition
+                    ));
+                } else {
+                    stages.push(format!("conditional: {} rules", def.required_when.len()));
+                }
+            } else {
+                stages.push(format!("+{} conditional", def.required_when.len()));
+            }
+        }
         let sens = if def.sensitive { " 🔒" } else { "" };
         println!(
             "    {} {:<25} {} [{}]{}",
