@@ -76,6 +76,21 @@ if [ "${VERIFY_PINS:-0}" = "1" ]; then
       say "FAIL  $file:$line_no  $repo@$ref does NOT resolve to a commit"
       FAIL=1
     fi
+    # SW-09 comment check (PR #122 review F5): the version comment is the
+    # only human-readable meaning of the SHA. When a `# v…` comment is
+    # present it must name a tag of $repo that points at the pinned ref
+    # (tags-list .commit.sha is the peeled commit), so a pin can never
+    # silently claim a version it is not.
+    comment="$(printf '%s' "${rest#*:}" | sed -n 's/.*# *\(v[^ ]*\).*/\1/p')"
+    if [ -n "$comment" ]; then
+      at_ref="$(gh api "repos/$repo/tags" --paginate --jq ".[] | select(.commit.sha==\"$ref\") | .name" 2>/dev/null || true)"
+      if printf '%s\n' "$at_ref" | grep -qx "$comment"; then
+        say "ok    $file:$line_no  comment $comment is a tag at the pinned SHA"
+      else
+        say "FAIL  $file:$line_no  comment '$comment' is not a tag of $repo pointing at $ref"
+        FAIL=1
+      fi
+    fi
   done < <(grep -rn --include='*.yml' --include='*.yaml' 'uses:' "$WF_DIR" || true)
 fi
 
