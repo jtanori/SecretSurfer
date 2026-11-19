@@ -40,7 +40,7 @@ check fail "unpinned external ref"          '- uses: some/action'
 mkdir -p "$TMP/bin"
 cat > "$TMP/bin/gh" <<'STUB'
 #!/usr/bin/env bash
-# Stub for `gh api <path> …`: answers the two queries the lint makes.
+# Stub for `gh api <path> …`: answers the three queries the lint makes.
 case "$2" in
   *'/commits/'*)
     sha="${2##*commits/}"
@@ -49,6 +49,9 @@ case "$2" in
     ;;
   *'/tags')
     cat "$STUB_TAGS_FILE"
+    ;;
+  *'/branches/'*)
+    printf '%s\n' "${STUB_BRANCH_SHA:-}"
     ;;
   *) exit 1 ;;
 esac
@@ -62,7 +65,8 @@ check_v() { # <expect: pass|fail> <label> <uses-line> <tags-at-ref...>
   printf 'on: push\njobs:\n  x:\n    runs-on: ubuntu-24.04\n    steps:\n      %s\n' "$line" > "$WF"
   shift 3
   printf '%s\n' "$@" > "$TMP/tags"
-  if STUB_OK_SHA="$SHA40" STUB_TAGS_FILE="$TMP/tags" PATH="$TMP/bin:$PATH" \
+  if STUB_OK_SHA="$SHA40" STUB_TAGS_FILE="$TMP/tags" STUB_BRANCH_SHA="${STUB_BRANCH_SHA:-}" \
+      PATH="$TMP/bin:$PATH" \
       VERIFY_PINS=1 bash "$LINT" "$TMP" >/dev/null 2>&1; then got=pass; else got=fail; fi
   if [ "$got" = "$expect" ]; then
     printf 'ok    %s (%s)\n' "$label" "$line"
@@ -78,8 +82,15 @@ check_v fail "verified: comment is a tag of the repo but NOT at the pinned SHA" 
   "- uses: some/action@$SHA40 # v4" "v7.0.2"
 check_v fail "verified: comment names no tag at the pinned SHA" \
   "- uses: some/action@$SHA40 # v7.0.2" ""
-check_v pass "verified: no version comment skips the tag check" \
+check_v fail "verified: a missing comment fails (the comment carries the meaning)" \
   "- uses: some/action@$SHA40"
+STUB_BRANCH_SHA="$SHA40"
+check_v pass "verified: branch comment matches the branch head" \
+  "- uses: some/action@$SHA40 # stable"
+STUB_BRANCH_SHA="fedcba9876543210fedcba9876543210fedcba98"
+check_v fail "verified: branch comment names a branch at a different commit" \
+  "- uses: some/action@$SHA40 # stable"
+STUB_BRANCH_SHA=""
 
 [ "$FAIL" -eq 0 ] && printf 'PASS: action-pin fixtures (incl. comment verification)\n' || printf 'FAIL: action-pin fixtures\n'
 exit "$FAIL"

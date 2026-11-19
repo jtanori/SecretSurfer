@@ -76,18 +76,32 @@ if [ "${VERIFY_PINS:-0}" = "1" ]; then
       say "FAIL  $file:$line_no  $repo@$ref does NOT resolve to a commit"
       FAIL=1
     fi
-    # SW-09 comment check (PR #122 review F5): the version comment is the
-    # only human-readable meaning of the SHA. When a `# v…` comment is
-    # present it must name a tag of $repo that points at the pinned ref
-    # (tags-list .commit.sha is the peeled commit), so a pin can never
-    # silently claim a version it is not.
-    comment="$(printf '%s' "${rest#*:}" | sed -n 's/.*# *\(v[^ ]*\).*/\1/p')"
-    if [ -n "$comment" ]; then
+    # SW-09 comment check (PR #122 review F5, round 3): the version comment
+    # is the only human-readable meaning of the SHA, so every external pin
+    # must carry one and it must name a ref of $repo that points at the
+    # pinned SHA. `v…` tokens are checked against the tags at the ref
+    # (tags-list .commit.sha is the peeled commit); any other token (e.g.
+    # dtolnay's moving `stable`/`nightly` branches) is checked against the
+    # branch head with equality — branch heads move, so membership is
+    # meaningless and a missing comment is a failure, not a skip.
+    comment="$(printf '%s' "${rest#*:}" | sed -n 's/.*# *\([^ ]*\).*/\1/p')"
+    if [ -z "$comment" ]; then
+      say "FAIL  $file:$line_no  external pin carries no version/ref comment"
+      FAIL=1
+    elif printf '%s' "$comment" | grep -qx 'v.*'; then
       at_ref="$(gh api "repos/$repo/tags" --paginate --jq ".[] | select(.commit.sha==\"$ref\") | .name" 2>/dev/null || true)"
       if printf '%s\n' "$at_ref" | grep -qx "$comment"; then
         say "ok    $file:$line_no  comment $comment is a tag at the pinned SHA"
       else
         say "FAIL  $file:$line_no  comment '$comment' is not a tag of $repo pointing at $ref"
+        FAIL=1
+      fi
+    else
+      head_sha="$(gh api "repos/$repo/branches/$comment" --jq '.commit.sha' 2>/dev/null || true)"
+      if [ -n "$head_sha" ] && [ "$head_sha" = "$ref" ]; then
+        say "ok    $file:$line_no  comment '$comment' is the branch head at the pinned SHA"
+      else
+        say "FAIL  $file:$line_no  branch '$comment' of $repo does not point at $ref (head: ${head_sha:-missing})"
         FAIL=1
       fi
     fi
