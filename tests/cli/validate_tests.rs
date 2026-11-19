@@ -606,3 +606,66 @@ secrets:
     );
 }
 
+// ─── Review #122 F3: every issue of a secret renders, one line each ─────
+
+#[test]
+fn validate_renders_every_issue_for_a_secret() {
+    // DBL has two applicable required_when rules whose conditions both hold
+    // and the key is absent: two ConditionalMissing issues. The header count
+    // must match the number of ✗ lines and both conditions must be shown.
+    let schema = r#"
+version: "1"
+project:
+  name: "repro"
+stages:
+  local:
+    providers:
+      - type: env_file
+        path: ".env"
+secrets:
+  DEP:
+    optional: [local]
+  OTHER:
+    optional: [local]
+  DBL:
+    required_when:
+      - condition: "DEP == on"
+        stages: [local]
+      - condition: "OTHER == x"
+        stages: [local]
+"#;
+    let dir = setup(schema, ".env", "DEP=on\nOTHER=x\n");
+
+    let out = sw()
+        .arg("validate")
+        .arg("--stage")
+        .arg("local")
+        .arg("-c")
+        .arg(dir.path().join("secretweaver.yaml"))
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "two unmet rules must fail: {stdout}"
+    );
+    assert!(
+        stdout.contains("DEP == on") && stdout.contains("OTHER == x"),
+        "both conditions must be shown: {stdout}"
+    );
+    assert_eq!(
+        stdout
+            .lines()
+            .filter(|l| l.trim_start().starts_with('✗'))
+            .count(),
+        2,
+        "one ✗ line per issue so the header count matches: {stdout}"
+    );
+    assert!(
+        stdout.contains("(2 errors, 0 warnings)"),
+        "header must count both errors: {stdout}"
+    );
+}
+

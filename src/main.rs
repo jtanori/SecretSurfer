@@ -551,23 +551,26 @@ async fn cmd_validate(
                     .iter()
                     .any(|rw| rw.stages.iter().any(|s| chain.iter().any(|c| c == s)));
 
-                let issue = report
+                let issues: Vec<&ValidationIssue> = report
                     .issues
                     .iter()
-                    .find(|i| i.secret_name() == name.as_str());
-                if !is_required && !is_optional && !is_conditional && issue.is_none() {
+                    .filter(|i| i.secret_name() == name.as_str())
+                    .collect();
+                if !is_required && !is_optional && !is_conditional && issues.is_empty() {
                     continue;
                 }
-                match issue {
-                    Some(i) if i.is_error() => {
+                // Review F3: render every issue of the secret, one line
+                // each, so the header's error count matches the ✗ lines and
+                // no second unmet condition is silently dropped.
+                for i in &issues {
+                    if i.is_error() {
                         println!(
                             "  {} {:<25} {}",
                             "✗".red(),
                             sanitize_display(name),
                             sanitize_display(&format_issue(i))
                         );
-                    }
-                    Some(i) => {
+                    } else {
                         println!(
                             "  {} {:<25} {}",
                             "○".yellow(),
@@ -575,34 +578,34 @@ async fn cmd_validate(
                             sanitize_display(&format_issue(i))
                         );
                     }
-                    None => {
-                        let tag = if is_required {
-                            "required"
-                        } else if is_optional {
-                            "optional"
-                        } else {
-                            "conditional"
-                        };
-                        // #117: presence is read from the merged provider
-                        // view (`present`), not inferred from the absence of
-                        // an issue. `○` marks an absent key so an optional
-                        // secret that is not configured never reads as
-                        // "present".
-                        if present_keys.contains(name.as_str()) {
-                            println!(
-                                "  {} {:<25} present ({})",
-                                "✓".green(),
-                                sanitize_display(name),
-                                tag
-                            );
-                        } else {
-                            println!(
-                                "  {} {:<25} absent ({})",
-                                "○".yellow(),
-                                sanitize_display(name),
-                                tag
-                            );
-                        }
+                }
+                if issues.is_empty() {
+                    let tag = if is_required {
+                        "required"
+                    } else if is_optional {
+                        "optional"
+                    } else {
+                        "conditional"
+                    };
+                    // #117: presence is read from the merged provider
+                    // view (`present`), not inferred from the absence of
+                    // an issue. `○` marks an absent key so an optional
+                    // secret that is not configured never reads as
+                    // "present".
+                    if present_keys.contains(name.as_str()) {
+                        println!(
+                            "  {} {:<25} present ({})",
+                            "✓".green(),
+                            sanitize_display(name),
+                            tag
+                        );
+                    } else {
+                        println!(
+                            "  {} {:<25} absent ({})",
+                            "○".yellow(),
+                            sanitize_display(name),
+                            tag
+                        );
                     }
                 }
             }
