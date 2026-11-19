@@ -467,6 +467,9 @@ async fn cmd_validate(
         .map(|s| s.key.clone())
         .collect();
     let present: HashMap<String, String> = secrets.into_iter().map(|s| (s.key, s.value)).collect();
+    // #117: the human renderer needs the presence set; `validate_present`
+    // takes ownership of the value map, so snapshot the keys first.
+    let present_keys: std::collections::HashSet<String> = present.keys().cloned().collect();
     let report = checker::validate_present(&schema, stage, present, &masked)?;
 
     match format {
@@ -515,18 +518,25 @@ async fn cmd_validate(
             );
             println!();
 
-            for name in schema.secrets.keys() {
+            for (name, def) in &schema.secrets {
                 let is_required = requirement_for(&effective, name)
                     .map(|r| r.is_required())
                     .unwrap_or(false);
                 let is_optional =
                     requirement_for(&effective, name) == Some(&SecretRequirement::Optional);
+                // #117: a `required_when` secret that applies to this stage
+                // belongs in the presence listing too; previously it was
+                // skipped whenever it had produced no issue.
+                let is_conditional = def
+                    .required_when
+                    .iter()
+                    .any(|rw| rw.stages.iter().any(|s| s == stage));
 
                 let issue = report
                     .issues
                     .iter()
                     .find(|i| i.secret_name() == name.as_str());
-                if !is_required && !is_optional && issue.is_none() {
+                if !is_required && !is_optional && !is_conditional && issue.is_none() {
                     continue;
                 }
                 match issue {
@@ -554,12 +564,26 @@ async fn cmd_validate(
                         } else {
                             "conditional"
                         };
-                        println!(
-                            "  {} {:<25} present ({})",
-                            "✓".green(),
-                            sanitize_display(name),
-                            tag
-                        );
+                        // #117: presence is read from the merged provider
+                        // view (`present`), not inferred from the absence of
+                        // an issue. `○` marks an absent key so an optional
+                        // secret that is not configured never reads as
+                        // "present".
+                        if present_keys.contains(name.as_str()) {
+                            println!(
+                                "  {} {:<25} present ({})",
+                                "✓".green(),
+                                sanitize_display(name),
+                                tag
+                            );
+                        } else {
+                            println!(
+                                "  {} {:<25} absent ({})",
+                                "○".yellow(),
+                                sanitize_display(name),
+                                tag
+                            );
+                        }
                     }
                 }
             }
