@@ -1,0 +1,69 @@
+diff --git a/src/providers/vercel.rs b/src/providers/vercel.rs
+index 53e4b2c..08e51f1 100644
+--- a/src/providers/vercel.rs
++++ b/src/providers/vercel.rs
+@@ -1236,6 +1236,64 @@ mod tests {
+         assert!(err.contains("request id"), "{err}");
+         assert!(err.contains("HTTP 404"), "{err}");
+         assert!(err.contains("prj_test"), "{err}");
++        // SW-10: the structured remote message is never displayed.
++        assert!(
++            !err.contains("Project not found"),
++            "remote message leaked: {err}"
++        );
++    }
++
++    /// SW-10 wiring for this provider: `x-vercel-id` is response-controlled
++    /// data, so a value reflected in it (here the just-submitted secret) must
++    /// be redacted, filtered and bounded before display.
++    #[tokio::test]
++    async fn vercel_request_id_is_redacted_filtered_and_bounded() {
++        let server = MockServer::start().await;
++        Mock::given(method("GET"))
++            .and(path("/v10/projects/prj_test/env"))
++            .respond_with(
++                ResponseTemplate::new(200).set_body_json(env_list(vec![record(
++                    "e1",
++                    "S",
++                    Some("plain"),
++                    "plain",
++                    &["production"],
++                )])),
++            )
++            .mount(&server)
++            .await;
++        Mock::given(method("PATCH"))
++            .and(path("/v9/projects/prj_test/env/e1"))
++            .respond_with(
++                ResponseTemplate::new(500)
++                    .insert_header(
++                        "x-vercel-id",
++                        format!("{}SEKRIT_VALUE{}", "x".repeat(40), "y".repeat(300)),
++                    )
++                    .set_body_json(json!({"error": {"message": "SENTINEL_MSG"}})),
++            )
++            .mount(&server)
++            .await;
++
++        let p = provider(&server);
++        let err = p.set("S", "SEKRIT_VALUE").await.unwrap_err().to_string();
++        assert!(
++            !err.contains("SEKRIT_VALUE"),
++            "submitted value leaked: {err}"
++        );
++        assert!(
++            !err.contains("SENTINEL_MSG"),
++            "remote message leaked: {err}"
++        );
++        assert!(err.contains("HTTP 500"), "{err}");
++        let id = err.split("(request id ").nth(1).unwrap_or_default();
++        let id = id.split(')').next().unwrap_or_default();
++        assert!(id.len() <= 64, "request id not bounded: {id:?}");
++        assert!(
++            id.chars()
++                .all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '_' | '-' | '?')),
++            "unfiltered chars: {id:?}"
++        );
+     }
+ 
+     #[tokio::test]

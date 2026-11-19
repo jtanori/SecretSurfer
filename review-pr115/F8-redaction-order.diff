@@ -1,0 +1,27 @@
+diff --git a/src/providers/traits.rs b/src/providers/traits.rs
+index 88a78a9..aaa0bd0 100644
+--- a/src/providers/traits.rs
++++ b/src/providers/traits.rs
+@@ -86,11 +86,17 @@ pub enum ProviderError {
+ /// remains, the caller omits the ` (request id …)` clause entirely.
+ pub(crate) fn sanitized_request_id(raw: Option<&[u8]>, secrets: &[&str]) -> Option<String> {
+     let mut bytes = raw?.to_vec();
+-    for s in secrets {
+-        if s.is_empty() {
+-            continue;
+-        }
+-        let pat = s.as_bytes();
++    // Longest first: when one secret is a prefix of another (a token that is
++    // a prefix of the submitted value, or vice versa), shortening the longer
++    // one first would leave a residue of the shorter match that no rule can
++    // remove afterwards.
++    let mut needles: Vec<&[u8]> = secrets
++        .iter()
++        .filter(|s| !s.is_empty())
++        .map(|s| s.as_bytes())
++        .collect();
++    needles.sort_by_key(|p| std::cmp::Reverse(p.len()));
++    for pat in needles {
+         let mut i = 0;
+         while i + pat.len() <= bytes.len() {
+             if &bytes[i..i + pat.len()] == pat {
