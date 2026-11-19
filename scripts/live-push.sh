@@ -25,6 +25,14 @@ set -euo pipefail
 
 LIVE_REPO="${LIVE_REPO:-secretweaver-gha-live-test}"
 OWNER="$(gh api user --jq .login)"
+# Run-safety (plan §6 SW-08): unique per-run secret names. GitHub never
+# returns a stored secret, so writing over a pre-existing name would destroy
+# its value irrecoverably — per-run names make that impossible. Cleanup
+# deletes only the names this run created; pre-existing GHA_LIVE_* leftovers
+# are reported and preserved, never written or deleted.
+RUNID="${GHA_LIVE_RUNID:-$(date +%Y%m%d%H%M%S)-$$}"
+REPO_KEY="GHA_LIVE_${RUNID}_REPO"
+ENV_KEY="GHA_LIVE_${RUNID}_ENV"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 if [ -z "${SW:-}" ]; then
   SW="$REPO_ROOT/target/release/secretweaver"
@@ -55,18 +63,28 @@ stages:
         environment: "sw-live-test"
         token_env_var: "GITHUB_TOKEN"
 secrets:
-  GHA_LIVE_REPO_TEST:
+  $REPO_KEY:
     required: [production]
     provider_options:
       github_actions:
         scope: repository
-  GHA_LIVE_ENV_TEST:
+  $ENV_KEY:
     required: [production]
     provider_options:
       github_actions:
         scope: environment
 YAML
-printf 'GHA_LIVE_REPO_TEST=live-test-value-repo\nGHA_LIVE_ENV_TEST=live-test-value-env\n' > "$WORK/live.env"
+printf '%s=live-test-value-repo\n%s=live-test-value-env\n' "$REPO_KEY" "$ENV_KEY" > "$WORK/live.env"
+
+echo "── 2b. run-safety: pre-existing GHA_LIVE_* names (reported, preserved) ──"
+gh api "repos/$OWNER/$LIVE_REPO/actions/secrets" --jq '.secrets[].name' 2>/dev/null \
+  | grep '^GHA_LIVE_' | grep -v -x -e "$REPO_KEY" -e "$ENV_KEY" \
+  | sed 's/^/  pre-existing (preserved): /' || true
+if gh api "repos/$OWNER/$LIVE_REPO/actions/secrets/$REPO_KEY" --jq .name >/dev/null 2>&1 \
+   || gh api "repos/$OWNER/$LIVE_REPO/environments/sw-live-test/secrets/$ENV_KEY" --jq .name >/dev/null 2>&1; then
+  echo "refusing to write: this run's secret name already exists" >&2
+  exit 2
+fi
 
 echo "── 3. dry-run plan, then push ──"
 export GITHUB_TOKEN="$(gh auth token)"
@@ -74,12 +92,12 @@ export GITHUB_TOKEN="$(gh auth token)"
 "$SW" -c "$WORK/secretweaver.yaml" push --stage production --from "$WORK/live.env"
 
 echo "── 4. verify: each scope reached exactly once (names only) ──"
-gh api "repos/$OWNER/$LIVE_REPO/actions/secrets/GHA_LIVE_REPO_TEST" --jq .name
-gh api "repos/$OWNER/$LIVE_REPO/environments/sw-live-test/secrets/GHA_LIVE_ENV_TEST" --jq .name
+gh api "repos/$OWNER/$LIVE_REPO/actions/secrets/$REPO_KEY" --jq .name
+gh api "repos/$OWNER/$LIVE_REPO/environments/sw-live-test/secrets/$ENV_KEY" --jq .name
 
-echo "── 5. cleanup: delete the two test secrets (repo kept as evidence) ──"
-gh api -X DELETE "repos/$OWNER/$LIVE_REPO/actions/secrets/GHA_LIVE_REPO_TEST"
-gh api -X DELETE "repos/$OWNER/$LIVE_REPO/environments/sw-live-test/secrets/GHA_LIVE_ENV_TEST"
+echo "── 5. cleanup: delete only this run's secrets (repo kept as evidence) ──"
+gh api -X DELETE "repos/$OWNER/$LIVE_REPO/actions/secrets/$REPO_KEY"
+gh api -X DELETE "repos/$OWNER/$LIVE_REPO/environments/sw-live-test/secrets/$ENV_KEY"
 
 echo ""
 echo "Done. Record the step-3/step-4 output on issue #8 (names only), then close #8."

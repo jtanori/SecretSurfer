@@ -16,7 +16,9 @@
 #   cargo build --release --locked
 #   VERCEL_TOKEN=... VERCEL_PROJECT_ID=prj_... [VERCEL_TEAM_ID=...] \
 #     ./vercel-live-5a-5d.sh
-# Every test key is prefixed SWLIVE_; nothing else is touched. The output
+# Every test key is prefixed SWLIVE_{RUNID}_ (unique per run); the script
+# deletes ONLY the record ids it created in this run. Pre-existing SWLIVE_
+# records are reported and preserved. The output
 # below prints names, types and statuses only — paste it on issue #8.
 set -euo pipefail
 
@@ -86,7 +88,9 @@ create_env() { # create_env <key> <value> <type> <target-json> [gitBranch] [soft
     '{key:$k, value:$v, type:$t, target:$tg} + (if $g=="" then {} else {gitBranch:$g} end)')
   vreq POST "/v10/projects/$VERCEL_PROJECT_ID/env$TEAM_P" "$body" >/dev/null
   if [ "$CODE" = 200 ] || [ "$CODE" = 201 ]; then
-    :
+    # Track the record id so cleanup deletes only what this run created.
+    _id=$(jq -r '(.created[0].id // .id // empty)' "$WORK/resp.json" 2>/dev/null || true)
+    if [ -n "$_id" ]; then CREATED_IDS+=("$_id"); fi
   elif [ "${6:-}" = "soft" ]; then
     # A rejection the runbook EXPECTS (e.g. a gitBranch record needs a
     # connected Git repository) informs the fallback — it is not a failure.
@@ -98,14 +102,27 @@ create_env() { # create_env <key> <value> <type> <target-json> [gitBranch] [soft
 
 cleanup() {
   say ""
-  say "── cleanup: deleting every SWLIVE_ record ──"
-  list_envs | jq -r '.envs[] | select(.key|startswith("SWLIVE_")) | .id' | while read -r id; do
+  say "── cleanup: deleting only the records this run created ──"
+  for id in ${CREATED_IDS[@]+"${CREATED_IDS[@]}"}; do
     vreq DELETE "/v9/projects/$VERCEL_PROJECT_ID/env/$id$TEAM_P" >/dev/null || true
     say "  deleted record $id"
   done
   rm -rf "$WORK"
 }
 trap cleanup EXIT
+
+# ── run-safety: unique per-run key prefix; delete only what we create ──
+RUNID="${SWLIVE_RUNID:-$(date +%Y%m%d%H%M%S)-$$}"
+P="SWLIVE_${RUNID}_"
+declare -a CREATED_IDS=()
+
+# ── run-safety: report (and never touch) pre-existing SWLIVE_ records ──
+PRE_EXISTING="$(list_envs | jq -r '.envs[] | select(.key|startswith("SWLIVE_")) | "\(.key) \(.id)"' 2>/dev/null || true)"
+if [ -n "$PRE_EXISTING" ]; then
+  say "pre-existing SWLIVE_ records (preserved, never deleted):"
+  printf '%s\n' "$PRE_EXISTING" | sed 's/^/  /'
+fi
+say "this run's key prefix: $P"
 
 # ── schema: 5a–5c run on `production` (vercel only); 5d on envonly/mixed ──
 TEAM_LINE=""
@@ -136,16 +153,16 @@ $TEAM_LINE
         target: ["production"]
         token_env_var: "VERCEL_TOKEN"
 secrets:
-  SWLIVE_KEY:      { required: [] }
-  SWLIVE_G1:       { required: [] }
-  SWLIVE_H1:       { required: [] }
-  SWLIVE_R:        { required: [] }
-  SWLIVE_REAL:     { required: [] }
-  SWLIVE_MREAL:    { required: [] }
-  SWLIVE_EMPTY:    { required: [] }
-  SWLIVE_W1:       { required: [] }
-  SWLIVE_MASK:     { required: [] }
-  SWLIVE_EMPTY_OK: { required: [] }
+  ${P}KEY:      { required: [] }
+  ${P}G1:       { required: [] }
+  ${P}H1:       { required: [] }
+  ${P}R:        { required: [] }
+  ${P}REAL:     { required: [] }
+  ${P}MREAL:    { required: [] }
+  ${P}EMPTY:    { required: [] }
+  ${P}W1:       { required: [] }
+  ${P}MASK:     { required: [] }
+  ${P}EMPTY_OK: { required: [] }
 YAML
 
 cd "$WORK"
@@ -154,20 +171,20 @@ say "── secretweaver Vercel live checks 5a–5d (project $VERCEL_PROJECT_ID)
 # ══ 5a — F4 type preserved on update; F5 gitBranch record never retargeted ══
 say ""
 say "── 5a: push over a sensitive record + a gitBranch twin ──"
-create_env SWLIVE_KEY "seed-5a-old" sensitive '["production"]'
+create_env ${P}KEY "seed-5a-old" sensitive '["production"]'
 BRANCH_MODE="gitBranch"
-create_env SWLIVE_KEY "seed-branch" encrypted '["preview"]' "sw-live-test" soft
-if [ -z "$(rec_id SWLIVE_KEY sw-live-test)" ]; then
+create_env ${P}KEY "seed-branch" encrypted '["preview"]' "sw-live-test" soft
+if [ -z "$(rec_id ${P}KEY sw-live-test)" ]; then
   say "  gitBranch twin rejected (reason above; likely no Git repository connected)"
   say "  falling back to a different-target twin — the branch-specific F5 rule stays unit-pinned"
   BRANCH_MODE="target"
-  create_env SWLIVE_KEY "seed-twin" encrypted '["preview"]'
+  create_env ${P}KEY "seed-twin" encrypted '["preview"]'
 fi
-SENS_ID=$(rec_id_target SWLIVE_KEY '["production"]')
+SENS_ID=$(rec_id_target ${P}KEY '["production"]')
 if [ "$BRANCH_MODE" = "gitBranch" ]; then
-  BR_ID=$(rec_id SWLIVE_KEY "sw-live-test")
+  BR_ID=$(rec_id ${P}KEY "sw-live-test")
 else
-  BR_ID=$(rec_id_target SWLIVE_KEY '["preview"]')
+  BR_ID=$(rec_id_target ${P}KEY '["preview"]')
 fi
 if [ -z "$SENS_ID" ] || [ -z "$BR_ID" ]; then
   bad "5a seed records created (see the HTTP reason above)"
@@ -177,9 +194,9 @@ if [ -z "${SKIP5AB:-}" ]; then
 BEFORE_UPD=$(rec_field "$SENS_ID" updatedAt)
 BR_BEFORE=$(list_envs | jq -c --arg id "$BR_ID" '[.envs[]|select(.id==$id)][0] | {value,type,target,gitBranch}')
 
-printf 'SWLIVE_KEY=live-test-value-5a\n' > live5a.env
+printf "${P}KEY=live-test-value-5a\n" > live5a.env
 "$SW" -c secretweaver.yaml push --stage production --from live5a.env | tee out5a.txt
-has out5a.txt "SWLIVE_KEY" "5a push reports SWLIVE_KEY"
+has out5a.txt "${P}KEY" "5a push reports ${P}KEY"
 has out5a.txt "updated"    "5a push updated the existing record (not created)"
 
 A_TYPE=$(rec_field "$SENS_ID" type)
@@ -213,11 +230,11 @@ say "── 5b: pull into a seeded output file ──"
 # `sensitive` is the withheld one (its value never comes back decrypted:
 # the list carries `""`, the decrypting read answers null); `secret` does
 # not exist in the API's enum.
-create_env SWLIVE_G1 "withheld-g1" sensitive '["production","preview","development"]'
-create_env SWLIVE_H1 "withheld-h1" sensitive '["production","preview","development"]'
-create_env SWLIVE_R  "readable-5b" encrypted '["production","preview","development"]'
-printf 'SWLIVE_G1=****\nSWLIVE_H1=real-local-value-keep\n' > out5b.env
-if [ -z "$(rec_id SWLIVE_G1 "")" ] || [ -z "$(rec_id SWLIVE_H1 "")" ]; then
+create_env ${P}G1 "withheld-g1" sensitive '["production","preview","development"]'
+create_env ${P}H1 "withheld-h1" sensitive '["production","preview","development"]'
+create_env ${P}R  "readable-5b" encrypted '["production","preview","development"]'
+printf "${P}G1=****\n${P}H1=real-local-value-keep\n" > out5b.env
+if [ -z "$(rec_id ${P}G1 "")" ] || [ -z "$(rec_id ${P}H1 "")" ]; then
   say "  sensitive seeds not accepted (reason above); skipping 5b's asserts"
   SKIP5B=1
 fi
@@ -231,9 +248,9 @@ awk -F= 'index($0,"=")==0 { next }
   else if (substr(v,1,4)=="eyJ2") print "    " $1 "=<undecrypted envelope (len " length(v) ")>";
   else print "    " $1 "=<value len " length(v) ">" }' out5b.env
 has out5b.txt "not pulled"          "5b pull warns about withheld keys"
-has out5b.txt "SWLIVE_G1 (vercel)"  "5b warning names SWLIVE_G1 (vercel)"
-has out5b.txt "SWLIVE_H1 (vercel)"  "5b warning names SWLIVE_H1 (vercel)"
-hasnt out5b.env "SWLIVE_G1"             "5b/G1 the stale **** line was deleted"
+has out5b.txt "${P}G1 (vercel)"  "5b warning names ${P}G1 (vercel)"
+has out5b.txt "${P}H1 (vercel)"  "5b warning names ${P}H1 (vercel)"
+hasnt out5b.env "${P}G1"             "5b/G1 the stale **** line was deleted"
 has out5b.env "real-local-value-keep"   "5b/G3/H1 real local value survived"
 # Frozen invariant, in either API behavior: mask text is never a value.
 if grep -qE '=(\*\*\*\*|\*\*\*)"?[[:space:]]*$' out5b.env; then
@@ -246,9 +263,9 @@ fi
 # happen is a stored form written as a value.
 if grep -qF "readable-5b" out5b.env; then
   ok "5b/R readable value written (the API returned it)"
-elif grep -qF "SWLIVE_R (vercel)" out5b.txt; then
+elif grep -qF "${P}R (vercel)" out5b.txt; then
   ok "5b/R withheld by the API — reported, never written"
-elif grep -qE '^SWLIVE_R=' out5b.env; then
+elif grep -qE "^${P}R=" out5b.env; then
   bad "5b/R value written but did not round-trip (expected readable-5b) — see the shape dump above"
 else
   bad "5b/R neither written nor reported"
@@ -262,19 +279,19 @@ fi
 # ══ 5c — I1/J1/J2 stubs never written, each skip names its reason; H2 exit 1 ══
 say ""
 say "── 5c: write guards (empty / whitespace / padded mask) ──"
-printf 'SWLIVE_REAL=real-secret-5c\nSWLIVE_EMPTY=\nSWLIVE_W1="   "\nSWLIVE_MASK=" **** "\n' > guards.env
+printf "${P}REAL=real-secret-5c\n${P}EMPTY=\n${P}W1=\"   \"\n${P}MASK=\" **** \"\n" > guards.env
 "$SW" -c secretweaver.yaml push --stage production --from guards.env | tee out5c.txt
 has out5c.txt "3 secret(s) skipped — the value is not a real secret" "5c skip line counts three stubs"
-has out5c.txt "SWLIVE_EMPTY (empty)"      "5c/I1 empty value skipped, reason named"
-has out5c.txt "SWLIVE_W1 (empty)"         "5c/J1 whitespace value skipped, reason named"
-has out5c.txt "SWLIVE_MASK (placeholder)" "5c/J2 padded mask skipped, reason named"
-has out5c.txt "SWLIVE_REAL"               "5c real value pushed"
+has out5c.txt "${P}EMPTY (empty)"      "5c/I1 empty value skipped, reason named"
+has out5c.txt "${P}W1 (empty)"         "5c/J1 whitespace value skipped, reason named"
+has out5c.txt "${P}MASK (placeholder)" "5c/J2 padded mask skipped, reason named"
+has out5c.txt "${P}REAL"               "5c real value pushed"
 has out5c.txt "created"                   "5c real value created"
-for k in SWLIVE_EMPTY SWLIVE_W1 SWLIVE_MASK; do
+for k in ${P}EMPTY ${P}W1 ${P}MASK; do
   if [ -z "$(rec_id "$k" "")" ]; then ok "5c $k was never written (no record exists)"; else bad "5c $k exists in the project"; fi
 done
 
-printf 'SWLIVE_EMPTY=\nSWLIVE_W1="   "\nSWLIVE_MASK=" **** "\n' > allstub.env
+printf "${P}EMPTY=\n${P}W1=\"   \"\n${P}MASK=\" **** \"\n" > allstub.env
 set +e
 "$SW" -c secretweaver.yaml push --stage production --from allstub.env > out5c-allstub.txt 2>&1
 RC=$?
@@ -282,21 +299,21 @@ set -e
 [ "$RC" -eq 1 ] && ok "5c/H2 all-stub source exits 1" || bad "5c/H2 all-stub source exited $RC"
 has out5c-allstub.txt "every value in"       "5c/H2 frozen error wording (part 1)"
 has out5c-allstub.txt "is not a real secret" "5c/H2 frozen error wording (part 2)"
-has out5c-allstub.txt "SWLIVE_MASK (placeholder)" "5c/H2 frozen error names reasons"
+has out5c-allstub.txt "${P}MASK (placeholder)" "5c/H2 frozen error names reasons"
 
 # ══ 5d — L2 empty written on env_file-only; refused on mixed ══
 say ""
 say "── 5d: L2 empty-value policy (env_file-only vs mixed) ──"
-printf 'SWLIVE_EMPTY_OK=\n' > empty.env
+printf "${P}EMPTY_OK=\n" > empty.env
 "$SW" -c secretweaver.yaml push --stage envonly --from empty.env | tee out5d.txt
 has out5d.txt "Pushing"                "5d env_file-only stage accepts the empty value"
-has target.env "SWLIVE_EMPTY_OK="      "5d/L2 empty value written on env_file-only stage"
+has target.env "${P}EMPTY_OK="      "5d/L2 empty value written on env_file-only stage"
 
-printf 'SWLIVE_EMPTY_OK=\nSWLIVE_MREAL=real-secret-5d\n' > mixed.env
+printf "${P}EMPTY_OK=\n${P}MREAL=real-secret-5d\n" > mixed.env
 "$SW" -c secretweaver.yaml push --stage mixed --from mixed.env | tee out5d-mixed.txt
-has out5d-mixed.txt "SWLIVE_EMPTY_OK (empty)" "5d/L2 empty value refused on the mixed stage"
-has out5d-mixed.txt "SWLIVE_MREAL"            "5d real value pushed on the mixed stage"
-if [ -z "$(rec_id SWLIVE_EMPTY_OK "")" ]; then ok "5d SWLIVE_EMPTY_OK never reached Vercel"; else bad "5d SWLIVE_EMPTY_OK exists in the project"; fi
+has out5d-mixed.txt "${P}EMPTY_OK (empty)" "5d/L2 empty value refused on the mixed stage"
+has out5d-mixed.txt "${P}MREAL"            "5d real value pushed on the mixed stage"
+if [ -z "$(rec_id ${P}EMPTY_OK "")" ]; then ok "5d ${P}EMPTY_OK never reached Vercel"; else bad "5d ${P}EMPTY_OK exists in the project"; fi
 
 # ── summary ──
 say ""
