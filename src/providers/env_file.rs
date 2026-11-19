@@ -912,7 +912,7 @@ pub(crate) fn write_atomic(path: &std::path::Path, content: &[u8]) -> Result<(),
 pub(crate) fn write_atomic(path: &std::path::Path, content: &[u8]) -> Result<(), ProviderError> {
     let path_display = path.display().to_string();
     let mut components: Vec<std::path::Component> = path.components().collect();
-    let leaf = match components.pop() {
+    let _leaf = match components.pop() {
         Some(std::path::Component::Normal(name)) => name.to_owned(),
         _ => {
             return Err(ProviderError::Validation(format!(
@@ -920,13 +920,6 @@ pub(crate) fn write_atomic(path: &std::path::Path, content: &[u8]) -> Result<(),
             )))
         }
     };
-    let mut partial = std::path::PathBuf::new();
-    for comp in &components {
-        if let std::path::Component::Normal(n) = comp {
-            partial.push(n);
-        }
-    }
-    partial.push(&leaf);
     // Check every prefix we can see for symlinks.
     let mut probe = std::path::PathBuf::new();
     for comp in path.components() {
