@@ -22,7 +22,7 @@ reasoning, and the honest limits.
 
 | Risk | Mitigation |
 |---|---|
-| Accidentally committing a value into the schema | No value fields exist; `example:`/`default:` must hold placeholders, never real secrets (and are masked for `sensitive: true` like any value at output time) — review them like code |
+| Accidentally committing a value into the schema | No value fields exist; `example:`/`default:` must hold placeholders, never real secrets. `list` masks a `sensitive: true` `default:` unless `--show-values`, but that is a *display* guarantee only: the schema file is committed in plain text, so treat both fields as public — review them like code |
 | `.env` committed to git anyway | Default `.gitignore` blocks `.env`/`.env.*`; the CI secret-scan job (M3) flags it; `secretweaver.yaml` never triggers |
 | Schema leaks sensitive *names* (e.g. `ACME_ROOT_CA_KEY`) | Usually acceptable; names alone can't be used to authenticate. If even names are sensitive for you, keep the schema in an ignored file (`.secretweaver.local.yaml`) — you lose shared review of the contract |
 | Secret *structure* aids an attacker | Marginally (they learn what integrations you use) — standard accepted trade-off, same as committing `package.json`/`Dockerfile` |
@@ -32,9 +32,10 @@ reasoning, and the honest limits.
 - Commit the schema; keep `.env*` out of git (the repo default `.gitignore` does).
 - Use `example:` with obviously fake values (`sk_test_…`, `xxxx`).
 - Prefer `default:` entries for local-only non-secret values; treat anything
-  with `sensitive: true` as never-in-git. `default:`/`example:` are masked
-  for `sensitive: true` like any value at output time, but that is a display
-  guarantee — the schema must still hold placeholders only.
+  with `sensitive: true` as never-in-git. Only `list` renders `default:` (and
+  masks it for `sensitive: true` unless `--show-values`); `example:` is never
+  rendered by any command. Either way the value sits in the committed file,
+  so the schema must still hold placeholders only.
 - If you must inline a reference to an external secret store, use the
   provider configuration (`path`, not credentials).
 

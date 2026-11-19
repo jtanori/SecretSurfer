@@ -68,7 +68,7 @@ review), **Demo** (walkthrough on a real project).
 
 | ID | Requirement | P | Phase | Verify |
 |---|---|---|---|---|
-| FR-SEC-1 | The schema format SHALL have no field capable of holding a secret value (`default:`/`example:` hold placeholders only and are masked like any value for `sensitive: true`); docs SHALL state the schema is safe to commit | P0 | 1 | Inspection |
+| FR-SEC-1 | The schema format SHALL have no field capable of holding a secret value (`default:`/`example:` hold placeholders only; a `sensitive: true` `default:` is masked in `list` output unless `--show-values`); docs SHALL state the schema is safe to commit | P0 | 1 | Inspection |
 | FR-SEC-2 | Secret values SHALL be masked in all output by default | P0 | 1 | Test |
 | FR-SEC-3 | Heuristic scanner (weak/example/JWT/localhost/test-key-in-prod) SHALL exist as a library with a 0–100 score | P1 | 3 | Test |
 | FR-SEC-4 | `validate --strict` SHALL enforce the scanner (policy-configurable threshold) | P1 | 3 | Test |
