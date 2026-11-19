@@ -74,3 +74,7 @@ wiremock = "0.6"
 # rand 0.8/0.9 and would pull a second rand tree into the dev-dependency graph,
 # so moving off ~1.12 means moving rand with it — review both together.
 proptest = "~1.12"
+
+# cargo-dist 0.22.0 invokes `cargo build --profile dist` for release artifacts.
+[profile.dist]
+inherits = "release"

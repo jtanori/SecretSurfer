@@ -288,7 +288,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
-        toolchain: stable
+          toolchain: stable
       # Reader of the `debug` snapshot: `cargo doc` builds dependency rlibs
       # exactly like `cargo build`, so it reuses build-and-test's artifacts.
       - name: Restore cargo cache (debug)
@@ -312,7 +312,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
-        toolchain: stable
+          toolchain: stable
       # Registry only: `cargo fetch` never writes to target/.
       - name: Restore cargo cache (registry only)
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -373,7 +373,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
-        toolchain: stable
+          toolchain: stable
       # Own cache: release-profile artifacts never mix with debug ones.
       - name: Restore cargo cache (release)
         id: cargo-cache
@@ -437,6 +437,8 @@ jobs:
         run: cargo dist plan
       - name: release-workflow gate test (regeneration enforced)
         run: REQUIRE_DIST=1 bash scripts/tests/release-workflow-gate-test.sh
+      - name: release integrity fixtures
+        run: python3 scripts/tests/release-integrity-test.py
       - name: action-pin lint (regex)
         run: bash scripts/check-action-pins.sh .
       # Provenance: a 40-hex string is not a commit. Resolves every pin via the

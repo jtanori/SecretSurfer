@@ -85,13 +85,16 @@ cleaned up, and a real local value is never deleted or overwritten.
 - **Audit gate: NO-GO remains in force.** Fixes have landed, but SW-08
   release-integrity controls and release-candidate evidence in
   [the audit fix plan](plans/audit-fixes-2026-11.md#7-release-sequence-updates-plansrelease-73md-3)
-  are not yet complete. The workflow exports `SOURCE_DATE_EPOCH` after the
-  builds, and does not currently ensure that `BUILD-INPUTS-*.txt` files are
-  included in `SHA256SUMS`. Fix and verify these before tagging. Workflow
-  regeneration and platform planning, blocking fuzz corpus replay,
-  live-provider re-runs, signed release artifacts, and the independent
-  same-image rebuild also remain to be verified. Record results against the
-  exact release candidate and tag on #73; do not infer GO from earlier runs.
+  are not yet complete. The workflow now sets `SOURCE_DATE_EPOCH` before
+  building and prepares a `SHA256SUMS` covering the upload set, including
+  all build-input files; the regenerated workflow and real release build
+  still require verification. Cargo-dist 0.22.0's build invocation does not
+  pass `--locked` and adds target-specific flags, so locked dependency use
+  and the effective flags also need to be established before tagging.
+  Platform planning, blocking fuzz corpus replay, live-provider re-runs,
+  signed release artifacts, and the independent same-image rebuild remain
+  to be verified. Record results against the exact release candidate and tag
+  on #73; do not infer GO from earlier runs.
 
 ### Verify the release assets
 
@@ -104,6 +107,8 @@ folder, use the commands for the selected signing method:
 ```bash
 git tag -v v0.2.0
 sha256sum -c SHA256SUMS
+# On macOS, if sha256sum is unavailable, use instead:
+# shasum -a 256 -c SHA256SUMS
 # For a GPG signature:
 gpg --verify SHA256SUMS.sig SHA256SUMS
 # Or, for an SSH signature made with namespace secretweaver-release:

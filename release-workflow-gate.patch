@@ -49,26 +49,39 @@
          with:
            pattern: artifacts-*
            path: target/distrib/
-@@ -151,13 +151,31 @@
+@@ -133,6 +133,13 @@
+       - name: Install dependencies
+         run: |
+           ${{ matrix.packages_install }}
++      - name: Set source date epoch
++        shell: bash
++        run: |
++          set -eu
++          epoch="$(git log -1 --format=%ct "$GITHUB_SHA")"
++          case "$epoch" in ''|*[!0-9]*) echo "invalid source date epoch" >&2; exit 1 ;; esac
++          echo "SOURCE_DATE_EPOCH=$epoch" >> "$GITHUB_ENV"
+       - name: Build artifacts
+         run: |
+           # Actually do builds and make zips and whatnot
+@@ -151,13 +158,30 @@
            echo "EOF" >> "$GITHUB_OUTPUT"
  
            cp dist-manifest.json "$BUILD_MANIFEST_NAME"
 +      - name: Record build inputs
 +        shell: bash
 +        run: |
-+          # Plan §6 flags/environment class. cargo-dist 0.22.0 does not set
-+          # SOURCE_DATE_EPOCH itself, so the tag commit time is resolved here
-+          # and exported for the build steps that follow.
-+          epoch="$(git log -1 --format=%ct "${{ github.sha }}")"
-+          echo "SOURCE_DATE_EPOCH=$epoch" >> "$GITHUB_ENV"
++          # Only deterministic inputs belong here: this file is also rebuilt
++          # and compared byte-for-byte with the published artifact.
++          : "${SOURCE_DATE_EPOCH:?source date epoch was not set}"
++          : "${ImageOS:?runner image OS was not identified}"
++          : "${ImageVersion:?runner image version was not identified}"
 +          {
 +            echo "target=${{ join(matrix.targets, '-') }}"
 +            echo "runner-version=${{ matrix.runner }}"
-+            echo "ImageOS=${ImageOS:-unknown}"
-+            echo "ImageVersion=${ImageVersion:-unknown}"
-+            echo "rustflags=${RUSTFLAGS:-<unset>}"
-+            echo "source-date-epoch=$epoch"
-+            echo "recorded-at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
++            echo "ImageOS=$ImageOS"
++            echo "ImageVersion=$ImageVersion"
++            echo "environment-rustflags=${RUSTFLAGS:-<unset>}"
++            echo "source-date-epoch=$SOURCE_DATE_EPOCH"
 +          } > "target/distrib/BUILD-INPUTS-${{ join(matrix.targets, '-') }}.txt"
        - name: "Upload artifacts"
 -        uses: actions/upload-artifact@v4
@@ -82,7 +95,7 @@
  
    # Build and package all the platform-agnostic(ish) things
    build-global-artifacts:
-@@ -169,18 +187,18 @@
+@@ -169,22 +193,29 @@
        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
        BUILD_MANIFEST_NAME: target/distrib/global-dist-manifest.json
      steps:
@@ -104,23 +117,34 @@
          with:
            pattern: artifacts-*
            path: target/distrib/
-@@ -197,13 +215,28 @@
+           merge-multiple: true
++      - name: Set source date epoch
++        shell: bash
++        run: |
++          set -eu
++          epoch="$(git log -1 --format=%ct "$GITHUB_SHA")"
++          case "$epoch" in ''|*[!0-9]*) echo "invalid source date epoch" >&2; exit 1 ;; esac
++          echo "SOURCE_DATE_EPOCH=$epoch" >> "$GITHUB_ENV"
+       - id: cargo-dist
+         shell: bash
+         run: |
+@@ -197,13 +228,28 @@
            echo "EOF" >> "$GITHUB_OUTPUT"
  
            cp dist-manifest.json "$BUILD_MANIFEST_NAME"
 +      - name: Record build inputs
 +        shell: bash
 +        run: |
-+          epoch="$(git log -1 --format=%ct "${{ github.sha }}")"
-+          echo "SOURCE_DATE_EPOCH=$epoch" >> "$GITHUB_ENV"
++          : "${SOURCE_DATE_EPOCH:?source date epoch was not set}"
++          : "${ImageOS:?runner image OS was not identified}"
++          : "${ImageVersion:?runner image version was not identified}"
 +          {
 +            echo "target=global"
 +            echo "runner-version=ubuntu-24.04"
-+            echo "ImageOS=${ImageOS:-unknown}"
-+            echo "ImageVersion=${ImageVersion:-unknown}"
-+            echo "rustflags=${RUSTFLAGS:-<unset>}"
-+            echo "source-date-epoch=$epoch"
-+            echo "recorded-at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
++            echo "ImageOS=$ImageOS"
++            echo "ImageVersion=$ImageVersion"
++            echo "environment-rustflags=${RUSTFLAGS:-<unset>}"
++            echo "source-date-epoch=$SOURCE_DATE_EPOCH"
 +          } > target/distrib/BUILD-INPUTS-global.txt
        - name: "Upload artifacts"
 -        uses: actions/upload-artifact@v4
@@ -134,7 +158,7 @@
    # Determines if we should publish/announce
    host:
      needs:
-@@ -218,18 +251,18 @@
+@@ -218,18 +264,18 @@
      outputs:
        val: ${{ steps.host.outputs.manifest }}
      steps:
@@ -156,7 +180,7 @@
          with:
            pattern: artifacts-*
            path: target/distrib/
-@@ -242,14 +275,14 @@
+@@ -242,14 +288,14 @@
            cat dist-manifest.json
            echo "manifest=$(jq -c "." dist-manifest.json)" >> "$GITHUB_OUTPUT"
        - name: "Upload dist-manifest.json"
@@ -173,7 +197,7 @@
          with:
            pattern: artifacts-*
            path: artifacts
-@@ -258,15 +291,15 @@
+@@ -258,15 +304,17 @@
          run: |
            # Remove the granular manifests
            rm -f artifacts/*-dist-manifest.json
@@ -181,6 +205,8 @@
 -        env:
 -          PRERELEASE_FLAG: "${{ fromJson(steps.host.outputs.manifest).announcement_is_prerelease && '--prerelease' || '' }}"
 -          RELEASE_COMMIT: "${{ github.sha }}"
++      - name: Create release checksum manifest
++        run: python3 scripts/write-release-checksums.py artifacts
 +      - name: Upload to GitHub Release (draft-only)
          run: |
 +          # Fail closed: the release must exist as a draft before we touch it.
@@ -195,7 +221,7 @@
  
  
    announce:
-@@ -281,6 +314,6 @@
+@@ -281,6 +329,6 @@
      env:
        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
      steps:

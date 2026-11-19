@@ -1,0 +1,162 @@
+#!/usr/bin/env python3
+"""Release checksum and workflow regression tests; no network or credentials."""
+
+import hashlib
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import tomllib
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+WRITER = ROOT / "scripts/write-release-checksums.py"
+WORKFLOW = ROOT / ".github/workflows/release.yml"
+
+
+class ChecksumTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.assets = self.root / "artifacts"
+        self.assets.mkdir()
+        self.config = self.root / "dist-workspace.toml"
+        self.config.write_text('[dist]\ntargets = ["target-a", "target-b"]\n')
+        for name in ("BUILD-INPUTS-global.txt", "BUILD-INPUTS-target-a.txt",
+                     "BUILD-INPUTS-target-b.txt", "secretweaver-target-a.tar.xz",
+                     "secretweaver-target-b.zip", "binary with space.tar.gz",
+                     "installer.sh", "binary.tar.gz.sha256"):
+            (self.assets / name).write_bytes(("contents:" + name).encode())
+
+    def run_writer(self):
+        return subprocess.run([sys.executable, str(WRITER), str(self.assets),
+                               "--config", str(self.config)], capture_output=True, text=True)
+
+    def test_every_asset_is_hashed_and_manifest_is_verifiable(self):
+        result = self.run_writer()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        manifest = (self.assets / "SHA256SUMS").read_text()
+        entries = manifest.splitlines()
+        names = sorted(p.name for p in self.assets.iterdir() if p.name != "SHA256SUMS")
+        self.assertEqual(len(entries), len(names))
+        for line, name in zip(entries, names):
+            self.assertEqual(line, hashlib.sha256((self.assets / name).read_bytes()).hexdigest() + "  " + name)
+        if shutil.which("sha256sum"):
+            check_command = ["sha256sum", "-c", "SHA256SUMS"]
+        elif shutil.which("shasum"):
+            check_command = ["shasum", "-a", "256", "-c", "SHA256SUMS"]
+        else:
+            self.fail("neither sha256sum nor shasum is available for verification")
+        check = subprocess.run(check_command, cwd=self.assets, capture_output=True)
+        self.assertEqual(check.returncode, 0, check.stderr)
+        (self.assets / "installer.sh").write_text("tampered")
+        check = subprocess.run(check_command, cwd=self.assets, capture_output=True)
+        self.assertNotEqual(check.returncode, 0)
+
+    def test_missing_build_input_fails_without_manifest(self):
+        (self.assets / "BUILD-INPUTS-target-a.txt").unlink()
+        result = self.run_writer()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((self.assets / "SHA256SUMS").exists())
+
+    def test_missing_or_duplicate_target_archive_fails(self):
+        archive = self.assets / "secretweaver-target-a.tar.xz"
+        archive.unlink()
+        self.assertNotEqual(self.run_writer().returncode, 0)
+        self.assertFalse((self.assets / "SHA256SUMS").exists())
+        archive.write_text("first")
+        (self.assets / "second-target-a.zip").write_text("second")
+        self.assertNotEqual(self.run_writer().returncode, 0)
+        self.assertFalse((self.assets / "SHA256SUMS").exists())
+
+    def test_stale_manifest_and_signature_rejected(self):
+        for name in ("SHA256SUMS", "SHA256SUMS.sig"):
+            with self.subTest(name=name):
+                path = self.assets / name
+                path.write_text("old")
+                self.assertNotEqual(self.run_writer().returncode, 0)
+                self.assertEqual(path.read_text(), "old")
+                path.unlink()
+
+    def test_symlink_directory_and_hidden_asset_rejected(self):
+        cases = ["link", "directory", ".hidden"]
+        for name in cases:
+            with self.subTest(name=name):
+                path = self.assets / name
+                if name == "link":
+                    path.symlink_to(self.assets / "installer.sh")
+                elif name == "directory":
+                    path.mkdir()
+                else:
+                    path.write_text("hidden")
+                self.assertNotEqual(self.run_writer().returncode, 0)
+                self.assertFalse((self.assets / "SHA256SUMS").exists())
+                if path.is_dir() and not path.is_symlink():
+                    path.rmdir()
+                else:
+                    path.unlink()
+
+    def test_newline_and_backslash_names_rejected(self):
+        for name in ("bad\nname", "bad\\name"):
+            with self.subTest(name=name):
+                path = self.assets / name
+                path.write_text("unsafe")
+                self.assertNotEqual(self.run_writer().returncode, 0)
+                self.assertFalse((self.assets / "SHA256SUMS").exists())
+                path.unlink()
+
+    def test_bad_or_duplicate_targets_fail(self):
+        for targets in ('[]', '["same", "same"]', '["../outside"]'):
+            with self.subTest(targets=targets):
+                self.config.write_text('[dist]\ntargets = ' + targets + '\n')
+                self.assertNotEqual(self.run_writer().returncode, 0)
+                self.assertFalse((self.assets / "SHA256SUMS").exists())
+
+
+class WorkflowTests(unittest.TestCase):
+    @staticmethod
+    def code(section):
+        return "\n".join(line for line in section.splitlines() if not line.lstrip().startswith("#"))
+
+    def test_epoch_export_precedes_each_build_and_records_exported_value(self):
+        text = WORKFLOW.read_text()
+        local = text.split("  build-local-artifacts:", 1)[1].split("  build-global-artifacts:", 1)[0]
+        global_job = text.split("  build-global-artifacts:", 1)[1].split("  host:", 1)[0]
+        for job in (local, global_job):
+            with self.subTest(job=job.splitlines()[0]):
+                code = self.code(job)
+                self.assertLess(code.index('echo "SOURCE_DATE_EPOCH=$epoch" >> "$GITHUB_ENV"'),
+                                code.index("cargo dist build "))
+                self.assertIn('echo "source-date-epoch=$SOURCE_DATE_EPOCH"', code)
+                self.assertIn('${ImageOS:?runner image OS was not identified}', code)
+                self.assertIn('${ImageVersion:?runner image version was not identified}', code)
+                self.assertIn('echo "environment-rustflags=${RUSTFLAGS:-<unset>}"', code)
+                self.assertNotIn("recorded-at=$(date", code)
+
+    def test_checksum_generation_after_cleanup_before_upload(self):
+        host = WORKFLOW.read_text().split("  host:", 1)[1].split("  announce:", 1)[0]
+        code = self.code(host)
+        self.assertLess(code.index("rm -f artifacts/*-dist-manifest.json"),
+                        code.index("python3 scripts/write-release-checksums.py artifacts"))
+        self.assertLess(code.index("python3 scripts/write-release-checksums.py artifacts"),
+                        code.index("gh release upload "))
+
+    def test_integrity_tests_run_in_supply_chain_ci(self):
+        ci = (ROOT / ".github/workflows/ci.yml").read_text()
+        supply_chain = ci.split("  supply-chain:", 1)[1]
+        self.assertIn("python3 scripts/tests/release-integrity-test.py", self.code(supply_chain))
+
+    def test_ci_toolchain_inputs_are_nested_under_with(self):
+        ci = (ROOT / ".github/workflows/ci.yml").read_text()
+        self.assertNotRegex(ci, r"(?m)^        with:\n        toolchain:")
+
+    def test_cargo_dist_profile_inherits_release(self):
+        with (ROOT / "Cargo.toml").open("rb") as handle:
+            manifest = tomllib.load(handle)
+        self.assertEqual(manifest.get("profile", {}).get("dist", {}).get("inherits"), "release")
+
+
+if __name__ == "__main__":
+    unittest.main()
