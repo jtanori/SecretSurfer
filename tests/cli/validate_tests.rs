@@ -561,3 +561,48 @@ secrets:
         "absent conditional key got a green tick: {stdout}"
     );
 }
+// ─── Review #122 F2: inherited conditional secrets must be listed ────────
+
+#[test]
+fn validate_lists_an_inherited_conditional_key_that_is_present() {
+    // stages: base (.env.base), prod (inherits_from base). COND_IN_BASE is
+    // required_when [base]; via the chain it applies to prod, and when it is
+    // present it must appear in the presence listing (tag `conditional`).
+    let schema = r#"
+version: "1"
+project:
+  name: "repro"
+stages:
+  base:
+    providers:
+      - type: env_file
+        path: ".env.base"
+  prod:
+    inherits_from: base
+secrets:
+  BASE_KEY:
+    required: [base]
+  COND_IN_BASE:
+    required_when:
+      - condition: "BASE_KEY == yes"
+        stages: [base]
+"#;
+    let dir = setup(schema, ".env.base", "BASE_KEY=yes\nCOND_IN_BASE=secret1\n");
+
+    let out = sw()
+        .arg("validate")
+        .arg("--stage")
+        .arg("prod")
+        .arg("-c")
+        .arg(dir.path().join("secretweaver.yaml"))
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+
+    assert_eq!(out.status.code(), Some(0), "gate must stay green: {stdout}");
+    assert!(
+        stdout.contains("COND_IN_BASE") && stdout.contains("present (conditional)"),
+        "inherited conditional key present but missing from the listing: {stdout}"
+    );
+}
+

@@ -275,6 +275,21 @@ fn reject_unknown_fields(yaml_str: &str) -> Result<()> {
     Ok(())
 }
 
+/// Aggregated schema errors (PR #122 review F1). The human renderer prints
+/// one line per message; messages must not travel as one joined string
+/// through `sanitize_display`, which maps `\n` to `?`. `Display` joins with
+/// `\n` for the JSON and GitHub Actions sinks, which handle newlines.
+#[derive(Debug)]
+pub struct SchemaErrors(pub Vec<String>);
+
+impl std::fmt::Display for SchemaErrors {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0.join("\n"))
+    }
+}
+
+impl std::error::Error for SchemaErrors {}
+
 fn validate_schema(schema: &SecretWeaverSchema) -> Result<()> {
     if schema.version != "1" {
         anyhow::bail!(
@@ -333,7 +348,9 @@ fn validate_schema(schema: &SecretWeaverSchema) -> Result<()> {
     }
 
     if !ref_errors.is_empty() {
-        anyhow::bail!("{}", ref_errors.join("\n"));
+        // Typed error (review F1): the human sink renders one sanitized line
+        // per message instead of one joined blob.
+        return Err(anyhow::Error::new(SchemaErrors(ref_errors)));
     }
 
     // Validate stage inheritance targets exist and contain no cycles.

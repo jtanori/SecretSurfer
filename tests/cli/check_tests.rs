@@ -214,4 +214,19 @@ secrets:
         stdout.contains("Secret 'APP_URL' references unknown stage 'production'"),
         "second dangling ref missing (first-error bug): {stdout}"
     );
+    // Review #122 F1: the messages must reach the human sink as separate
+    // lines — `sanitize_display` maps `\n` to `?`, so the joined-error path
+    // produced one unreadable line. Two messages, two lines.
+    assert_eq!(
+        stdout
+            .lines()
+            .filter(|l| l.contains("references unknown stage"))
+            .count(),
+        2,
+        "one line per dangling reference: {stdout}"
+    );
+    assert!(
+        !stdout.contains('?'),
+        "the separator must not leak as a literal '?': {stdout}"
+    );
 }

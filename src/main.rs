@@ -430,7 +430,18 @@ fn cmd_check(config: &str, format: &OutputFormat) -> Result<i32> {
                 }
                 _ => {
                     println!("{} Schema validation failed", "✗".red().bold());
-                    println!("  {}", sanitize_display(&e.to_string()));
+                    // Review F1: SchemaErrors carries one message per
+                    // problem — sanitize each on its own line (SW-03 stays
+                    // intact per message) so the separator never degrades
+                    // into a literal `?`.
+                    match e.downcast_ref::<parser::SchemaErrors>() {
+                        Some(errs) => {
+                            for msg in &errs.0 {
+                                println!("  {}", sanitize_display(msg));
+                            }
+                        }
+                        None => println!("  {}", sanitize_display(&e.to_string())),
+                    }
                 }
             }
             Ok(1)
@@ -509,6 +520,12 @@ async fn cmd_validate(
         }
         OutputFormat::Human => {
             let effective = effective_for(&schema, stage);
+            // Review F2: the presence listing and `effective_requirements`
+            // must share one inheritance chain — the checker resolves
+            // `required_when` through the chain as well, so a predicate on
+            // the requested stage alone loses inherited conditional keys.
+            let chain = resolver::inheritance_chain(&schema, stage)
+                .unwrap_or_else(|_| vec![stage.to_string()]);
 
             println!(
                 "{}",
@@ -526,11 +543,13 @@ async fn cmd_validate(
                     requirement_for(&effective, name) == Some(&SecretRequirement::Optional);
                 // #117: a `required_when` secret that applies to this stage
                 // belongs in the presence listing too; previously it was
-                // skipped whenever it had produced no issue.
+                // skipped whenever it had produced no issue. Review F2:
+                // applicability is chain-based, like `effective_for` and the
+                // checker, not a match on the requested stage alone.
                 let is_conditional = def
                     .required_when
                     .iter()
-                    .any(|rw| rw.stages.iter().any(|s| s == stage));
+                    .any(|rw| rw.stages.iter().any(|s| chain.iter().any(|c| c == s)));
 
                 let issue = report
                     .issues
