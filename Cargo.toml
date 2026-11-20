@@ -12,6 +12,11 @@ publish = false
 keywords = ["secrets", "env", "ci-cd", "security", "cli"]
 categories = ["command-line-utilities"]
 
+# Distribute the CLI with cargo-dist despite the crates.io publishing opt-out.
+# This does not change `publish = false` or publish the crate.
+[package.metadata.dist]
+dist = true
+
 [[bin]]
 name = "secretweaver"
 path = "src/main.rs"

@@ -124,7 +124,7 @@ if [ -n "$DIST_BIN" ]; then
   git -C "$SCRATCH" init -q
   git -C "$SCRATCH" add -A
   git -C "$SCRATCH" -c user.email=ci@example.invalid -c user.name=ci commit -qm scratch
-  if (cd "$SCRATCH" && $DIST_BIN generate-ci >/dev/null 2>&1); then
+  if generate_output=$(cd "$SCRATCH" && $DIST_BIN generate-ci 2>&1); then
     ok "cargo dist generate-ci produced output"
     if (cd "$SCRATCH" && git apply --whitespace=nowarn "$PATCH"); then
       ok "release-workflow-gate.patch applies to fresh output"
@@ -136,8 +136,12 @@ if [ -n "$DIST_BIN" ]; then
       ok "committed release.yml is byte-identical to patched generate-ci output"
     else
       bad "committed release.yml DIFFERS from patched generate-ci output (regenerate: cargo dist generate-ci && git apply release-workflow-gate.patch)"
+      say "== committed vs regenerated+patched workflow =="
+      diff -u "$RELEASE_YML" "$SCRATCH/.github/workflows/release.yml" || true
     fi
   else
+    say "cargo dist generate-ci diagnostic:"
+    printf '%s\n' "$generate_output"
     bad "cargo dist generate-ci failed"
   fi
 else

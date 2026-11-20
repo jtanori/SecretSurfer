@@ -2,6 +2,7 @@
 """Release checksum and workflow regression tests; no network or credentials."""
 
 import hashlib
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -156,6 +157,41 @@ class WorkflowTests(unittest.TestCase):
         with (ROOT / "Cargo.toml").open("rb") as handle:
             manifest = tomllib.load(handle)
         self.assertEqual(manifest.get("profile", {}).get("dist", {}).get("inherits"), "release")
+
+    def test_binary_distribution_is_opted_in_without_crates_io_publishing(self):
+        with (ROOT / "Cargo.toml").open("rb") as handle:
+            manifest = tomllib.load(handle)
+        self.assertIs(manifest["package"]["publish"], False)
+        self.assertIs(manifest["package"]["metadata"]["dist"]["dist"], True)
+        self.assertTrue(any(b.get("name") == "secretweaver" for b in manifest.get("bin", [])))
+
+    def test_regeneration_failure_includes_tool_diagnostic(self):
+        with tempfile.TemporaryDirectory() as temp:
+            fake = Path(temp) / "cargo-dist"
+            fake.write_text('#!/bin/sh\necho "simulated-dist-diagnostic" >&2\nexit 7\n')
+            fake.chmod(0o755)
+            result = subprocess.run(
+                ["bash", str(ROOT / "scripts/tests/release-workflow-gate-test.sh")],
+                cwd=ROOT, env={**os.environ, "DIST_BIN": str(fake), "REQUIRE_DIST": "1"},
+                capture_output=True, text=True,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("simulated-dist-diagnostic", result.stdout + result.stderr)
+
+    def test_regeneration_mismatch_includes_diff(self):
+        with tempfile.TemporaryDirectory() as temp:
+            fake = Path(temp) / "cargo-dist"
+            fake.write_text('#!/bin/sh\ngit apply -R release-workflow-gate.patch || exit 5\n'
+                            'printf "\\n# simulated drift\\n" >> .github/workflows/release.yml\n')
+            fake.chmod(0o755)
+            result = subprocess.run(
+                ["bash", str(ROOT / "scripts/tests/release-workflow-gate-test.sh")],
+                cwd=ROOT, env={**os.environ, "DIST_BIN": str(fake), "REQUIRE_DIST": "1"},
+                capture_output=True, text=True,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("== committed vs regenerated+patched workflow ==", result.stdout)
+            self.assertIn("+# simulated drift", result.stdout)
 
 
 if __name__ == "__main__":
