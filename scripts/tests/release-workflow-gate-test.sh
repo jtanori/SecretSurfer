@@ -11,13 +11,16 @@
 #   - Always: the upload-only / guard / ordering assertions run against the
 #     committed release.yml and against the patch file (red-first proof: on
 #     the pre-patch tree these fail — the undraft command is present).
-#   - With cargo-dist available (PATH `cargo-dist`, `cargo dist`, or $DIST_BIN):
-#     regenerate into a scratch checkout, apply the patch (failure = test
+#   - With cargo-dist available (PATH `cargo-dist`, `cargo dist`, or $DIST_BIN
+#     pointing to the cargo-dist executable): regenerate into a scratch
+#     checkout, apply the patch (failure = test
 #     failure), assert upload-only on the result, and require it byte-identical
 #     to the committed release.yml. Set REQUIRE_DIST=1 to fail when the tool
 #     is unavailable (CI does; local runs may skip).
 #
-# Regeneration procedure (documented): cargo dist generate-ci && git apply release-workflow-gate.patch
+# Regeneration: in an isolated checkout, temporarily set allow-dirty = [] in
+# dist-workspace.toml, run cargo dist generate-ci, then apply the patch. This
+# script does that in its scratch tree; it never rewrites the real config.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -104,27 +107,58 @@ else
 fi
 
 # ---- regeneration + byte-identity (needs cargo-dist) --------------------
-DIST_BIN="${DIST_BIN:-}"
-if [ -z "$DIST_BIN" ]; then
-  if command -v cargo-dist >/dev/null 2>&1; then
-    DIST_BIN=cargo-dist
-  elif command -v cargo >/dev/null 2>&1 && cargo dist --version >/dev/null 2>&1; then
-    DIST_BIN="cargo dist"
+DIST_COMMAND=()
+DIST_AVAILABLE=0
+if [ -n "${DIST_BIN:-}" ]; then
+  # A Cargo subcommand binary expects `dist` as its first argument.
+  # Keep the executable as one array element, even if its path has spaces.
+  if [ "$DIST_BIN" = "cargo dist" ]; then
+    DIST_COMMAND=(cargo dist) # backwards-compatible explicit command
+  else
+    DIST_COMMAND=("$DIST_BIN" dist)
   fi
+  DIST_AVAILABLE=1
+elif command -v cargo-dist >/dev/null 2>&1; then
+  DIST_COMMAND=(cargo-dist dist)
+  DIST_AVAILABLE=1
+elif command -v cargo >/dev/null 2>&1 && cargo dist --version >/dev/null 2>&1; then
+  DIST_COMMAND=(cargo dist)
+  DIST_AVAILABLE=1
 fi
 
-if [ -n "$DIST_BIN" ]; then
-  say "== regenerate with: $DIST_BIN =="
+if [ "$DIST_AVAILABLE" -eq 1 ]; then
+  say "== regenerate with: ${DIST_COMMAND[*]} =="
   SCRATCH="$(mktemp -d)"
   trap 'rm -rf "$SCRATCH"' EXIT
   # cargo-dist resolves the GitHub repo from git (WorkspaceGraph::find_from_git
   # -> LocalRepo); `git archive` produces a tree with no .git, so generate-ci
   # would fail there. Give the scratch tree its own repository.
-  git -C "$ROOT" archive HEAD | tar -x -C "$SCRATCH"
-  git -C "$SCRATCH" init -q
-  git -C "$SCRATCH" add -A
-  git -C "$SCRATCH" -c user.email=ci@example.invalid -c user.name=ci commit -qm scratch
-  if generate_output=$(cd "$SCRATCH" && $DIST_BIN generate-ci 2>&1); then
+  if ! git -C "$ROOT" archive HEAD | tar -x -C "$SCRATCH"; then
+    bad "could not archive HEAD for regeneration"
+    exit "$FAIL"
+  fi
+  if ! git -C "$SCRATCH" init -q || ! git -C "$SCRATCH" add -A || \
+     ! git -C "$SCRATCH" -c user.email=ci@example.invalid -c user.name=ci commit -qm scratch; then
+    bad "could not prepare scratch checkout"
+    exit "$FAIL"
+  fi
+  # The real config exempts CI from cargo-dist's unpatched-workflow check.
+  # Temporarily remove only that exemption in the scratch copy, so this gate
+  # actually regenerates CI and can verify the separately maintained patch.
+  if ! python3 - "$SCRATCH/dist-workspace.toml" <<'PY'
+import pathlib, sys
+path = pathlib.Path(sys.argv[1])
+text = path.read_text(encoding="utf-8")
+line = 'allow-dirty = ["ci"]\n'
+if text.count(line) != 1:
+    sys.exit("expected exactly one CI-only allow-dirty setting in the archived config")
+path.write_text(text.replace(line, 'allow-dirty = []\n', 1), encoding="utf-8")
+PY
+  then
+    bad "could not enable scratch CI regeneration"
+    exit "$FAIL"
+  fi
+  if generate_output=$(cd "$SCRATCH" && "${DIST_COMMAND[@]}" generate-ci 2>&1); then
     ok "cargo dist generate-ci produced output"
     if (cd "$SCRATCH" && git apply --whitespace=nowarn "$PATCH"); then
       ok "release-workflow-gate.patch applies to fresh output"
@@ -135,7 +169,7 @@ if [ -n "$DIST_BIN" ]; then
     if cmp -s "$SCRATCH/.github/workflows/release.yml" "$RELEASE_YML"; then
       ok "committed release.yml is byte-identical to patched generate-ci output"
     else
-      bad "committed release.yml DIFFERS from patched generate-ci output (regenerate: cargo dist generate-ci && git apply release-workflow-gate.patch)"
+      bad "committed release.yml DIFFERS from patched generate-ci output (inspect the scratch-generation diff)"
       say "== committed vs regenerated+patched workflow =="
       diff -u "$RELEASE_YML" "$SCRATCH/.github/workflows/release.yml" || true
     fi

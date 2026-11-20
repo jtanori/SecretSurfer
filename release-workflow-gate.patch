@@ -11,7 +11,7 @@
        - name: Install cargo-dist
 @@ -65,7 +65,7 @@
          shell: bash
-         run: curl --proto '=https' --tlsv1.2 -LsSf https://github.com/axodotdev/cargo-dist/releases/download/v0.22.0/cargo-dist-installer.sh | sh
+         run: "curl --proto '=https' --tlsv1.2 -LsSf https://github.com/axodotdev/cargo-dist/releases/download/v0.22.0/cargo-dist-installer.sh | sh"
        - name: Cache cargo-dist
 -        uses: actions/upload-artifact@v4
 +        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

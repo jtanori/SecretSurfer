@@ -11,12 +11,22 @@ members = ["cargo:."]
 # cargo-dist configuration (Phase 2 release automation).
 # Docs: docs/engineering/distribution.md
 # Release procedure: docs/engineering/development.md#release-procedure
-# Generate/refresh with: cargo dist init   (or run manually after installing cargo-dist)
-# NOTE: not exercised by CI; verify with `cargo dist plan` before relying on it.
+# The release workflow is generated in an isolated checkout with the CI-only
+# exemption temporarily removed, then release-workflow-gate.patch is applied.
+# scripts/tests/release-workflow-gate-test.sh performs the comparison; use
+# REQUIRE_DIST=1 so unavailable cargo-dist cannot silently skip it.
 
 [dist]
 cargo-dist-version = "0.22.0"
 ci = "github"
+# cargo-dist's own CI freshness check expects an unpatched workflow; our
+# security patch deliberately differs. The mandatory REQUIRE_DIST=1 release
+# workflow gate regenerates and compares the patched result byte-for-byte.
+# Only CI generation is exempted, not MSI or other generated inputs.
+allow-dirty = ["ci"]
+# The npm installer only extracts gzip archives on every target.
+unix-archive = ".tar.gz"
+windows-archive = ".tar.gz"
 # Build-and-upload-only publish flow (plan §6 SW-08): the workflow never
 # creates, publishes or undrafts a release. The maintainer creates the draft
 # with `gh release create <tag> --draft --verify-tag --notes-file ...` and

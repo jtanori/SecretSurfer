@@ -153,6 +153,15 @@ class WorkflowTests(unittest.TestCase):
         ci = (ROOT / ".github/workflows/ci.yml").read_text()
         self.assertNotRegex(ci, r"(?m)^        with:\n        toolchain:")
 
+    def test_dist_config_uses_compensating_gate_and_npm_compatible_archives(self):
+        with (ROOT / "dist-workspace.toml").open("rb") as handle:
+            config = tomllib.load(handle)["dist"]
+        self.assertEqual(config.get("allow-dirty"), ["ci"])
+        self.assertEqual(config.get("unix-archive"), ".tar.gz")
+        self.assertEqual(config.get("windows-archive"), ".tar.gz")
+        ci = (ROOT / ".github/workflows/ci.yml").read_text().split("  supply-chain:", 1)[1]
+        self.assertIn("REQUIRE_DIST=1 bash scripts/tests/release-workflow-gate-test.sh", self.code(ci))
+
     def test_cargo_dist_profile_inherits_release(self):
         with (ROOT / "Cargo.toml").open("rb") as handle:
             manifest = tomllib.load(handle)
@@ -168,7 +177,9 @@ class WorkflowTests(unittest.TestCase):
     def test_regeneration_failure_includes_tool_diagnostic(self):
         with tempfile.TemporaryDirectory() as temp:
             fake = Path(temp) / "cargo-dist"
-            fake.write_text('#!/bin/sh\necho "simulated-dist-diagnostic" >&2\nexit 7\n')
+            fake.write_text('#!/bin/sh\n[ "$1" = dist ] && [ "$2" = generate-ci ] || '
+                            '{ echo "wrong cargo-dist arguments" >&2; exit 2; }\n'
+                            'echo "simulated-dist-diagnostic" >&2\nexit 7\n')
             fake.chmod(0o755)
             result = subprocess.run(
                 ["bash", str(ROOT / "scripts/tests/release-workflow-gate-test.sh")],
@@ -178,10 +189,44 @@ class WorkflowTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("simulated-dist-diagnostic", result.stdout + result.stderr)
 
+    def test_regeneration_autodetect_invokes_dist_subcommand(self):
+        with tempfile.TemporaryDirectory() as temp:
+            fake = Path(temp) / "cargo-dist"
+            fake.write_text('#!/bin/sh\n[ "$1" = dist ] && [ "$2" = generate-ci ] || exit 2\n'
+                            'echo "autodetect-arguments-ok" >&2\nexit 7\n')
+            fake.chmod(0o755)
+            env = {**os.environ, "PATH": temp + os.pathsep + os.environ["PATH"], "REQUIRE_DIST": "1"}
+            env.pop("DIST_BIN", None)
+            result = subprocess.run(
+                ["bash", str(ROOT / "scripts/tests/release-workflow-gate-test.sh")],
+                cwd=ROOT, env=env, capture_output=True, text=True,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("autodetect-arguments-ok", result.stdout + result.stderr)
+
+    def test_regeneration_applies_patch_and_matches_with_space_in_binary_path(self):
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp) / "path with spaces"
+            directory.mkdir()
+            fake = directory / "cargo-dist"
+            fake.write_text('#!/bin/sh\n[ "$1" = dist ] && [ "$2" = generate-ci ] || exit 2\n'
+                            'grep -Fx "allow-dirty = []" dist-workspace.toml >/dev/null || exit 3\n'
+                            'git apply -R release-workflow-gate.patch || exit 5\n')
+            fake.chmod(0o755)
+            result = subprocess.run(
+                ["bash", str(ROOT / "scripts/tests/release-workflow-gate-test.sh")],
+                cwd=ROOT, env={**os.environ, "DIST_BIN": str(fake), "REQUIRE_DIST": "1"},
+                capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("byte-identical", result.stdout)
+
     def test_regeneration_mismatch_includes_diff(self):
         with tempfile.TemporaryDirectory() as temp:
             fake = Path(temp) / "cargo-dist"
-            fake.write_text('#!/bin/sh\ngit apply -R release-workflow-gate.patch || exit 5\n'
+            fake.write_text('#!/bin/sh\n[ "$1" = dist ] && [ "$2" = generate-ci ] || exit 2\n'
+                            'grep -Fx "allow-dirty = []" dist-workspace.toml >/dev/null || exit 3\n'
+                            'git apply -R release-workflow-gate.patch || exit 5\n'
                             'printf "\\n# simulated drift\\n" >> .github/workflows/release.yml\n')
             fake.chmod(0o755)
             result = subprocess.run(
