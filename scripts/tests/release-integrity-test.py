@@ -125,16 +125,19 @@ class WorkflowTests(unittest.TestCase):
         text = WORKFLOW.read_text()
         local = text.split("  build-local-artifacts:", 1)[1].split("  build-global-artifacts:", 1)[0]
         global_job = text.split("  build-global-artifacts:", 1)[1].split("  host:", 1)[0]
-        for job in (local, global_job):
-            with self.subTest(job=job.splitlines()[0]):
+        for job, build in ((local, "bash scripts/build-release-artifacts.sh"),
+                           (global_job, "cargo dist build ")):
+            with self.subTest(build=build):
                 code = self.code(job)
                 self.assertLess(code.index('echo "SOURCE_DATE_EPOCH=$epoch" >> "$GITHUB_ENV"'),
-                                code.index("cargo dist build "))
+                                code.index(build))
                 self.assertIn('echo "source-date-epoch=$SOURCE_DATE_EPOCH"', code)
                 self.assertIn('${ImageOS:?runner image OS was not identified}', code)
                 self.assertIn('${ImageVersion:?runner image version was not identified}', code)
-                self.assertIn('echo "environment-rustflags=${RUSTFLAGS:-<unset>}"', code)
                 self.assertNotIn("recorded-at=$(date", code)
+        self.assertIn('echo "incoming-rustflags=<unset>"', self.code(local))
+        self.assertIn('cat "target/distrib/.release-build-evidence-', self.code(local))
+        self.assertIn('echo "environment-rustflags=${RUSTFLAGS:-<unset>}"', self.code(global_job))
 
     def test_checksum_generation_after_cleanup_before_upload(self):
         host = WORKFLOW.read_text().split("  host:", 1)[1].split("  announce:", 1)[0]
@@ -148,6 +151,7 @@ class WorkflowTests(unittest.TestCase):
         ci = (ROOT / ".github/workflows/ci.yml").read_text()
         supply_chain = ci.split("  supply-chain:", 1)[1]
         self.assertIn("python3 scripts/tests/release-integrity-test.py", self.code(supply_chain))
+        self.assertIn("python3 scripts/tests/release-cargo-wrapper-test.py", self.code(supply_chain))
 
     def test_ci_toolchain_inputs_are_nested_under_with(self):
         ci = (ROOT / ".github/workflows/ci.yml").read_text()

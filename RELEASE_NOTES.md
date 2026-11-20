@@ -87,10 +87,12 @@ cleaned up, and a real local value is never deleted or overwritten.
   [the audit fix plan](plans/audit-fixes-2026-11.md#7-release-sequence-updates-plansrelease-73md-3)
   are not yet complete. The workflow now sets `SOURCE_DATE_EPOCH` before
   building and prepares a `SHA256SUMS` covering the upload set, including
-  all build-input files; the regenerated workflow and real release build
-  still require verification. Cargo-dist 0.22.0's build invocation does not
-  pass `--locked` and adds target-specific flags, so locked dependency use
-  and the effective flags also need to be established before tagging.
+  all build-input files. A release-build wrapper is intended to enforce
+  `--locked`, reject incoming Rust flag overrides, and record cargo-dist's
+  permitted target-specific `RUSTFLAGS`. The changed workflow, the wrapper
+  with real cargo-dist, and every platform release build still require
+  verification before tagging; local wrapper fixtures are not platform
+  release evidence.
   Platform planning, blocking fuzz corpus replay, live-provider re-runs,
   signed release artifacts, and the independent same-image rebuild remain
   to be verified. Record results against the exact release candidate and tag

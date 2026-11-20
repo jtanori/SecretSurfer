@@ -439,6 +439,8 @@ jobs:
         run: REQUIRE_DIST=1 bash scripts/tests/release-workflow-gate-test.sh
       - name: release integrity fixtures
         run: python3 scripts/tests/release-integrity-test.py
+      - name: release Cargo wrapper fixtures
+        run: python3 scripts/tests/release-cargo-wrapper-test.py
       - name: action-pin lint (regex)
         run: bash scripts/check-action-pins.sh .
       # Provenance: a 40-hex string is not a commit. Resolves every pin via the

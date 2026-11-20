@@ -141,9 +141,12 @@ jobs:
           case "$epoch" in ''|*[!0-9]*) echo "invalid source date epoch" >&2; exit 1 ;; esac
           echo "SOURCE_DATE_EPOCH=$epoch" >> "$GITHUB_ENV"
       - name: Build artifacts
+        shell: bash
         run: |
-          # Actually do builds and make zips and whatnot
-          cargo dist build ${{ needs.plan.outputs.tag-flag }} --print=linkage --output-format=json ${{ matrix.dist_args }} > dist-manifest.json
+          set -euo pipefail
+          # The wrapper enforces --locked and records the flags actually passed
+          # to Cargo; do not invoke this through `cargo dist` (see the script).
+          bash scripts/build-release-artifacts.sh '${{ join(matrix.targets, '-') }}' ${{ needs.plan.outputs.tag-flag }} --print=linkage --output-format=json ${{ matrix.dist_args }} > dist-manifest.json
           echo "cargo dist ran successfully"
       - id: cargo-dist
         name: Post-build
@@ -171,9 +174,11 @@ jobs:
             echo "runner-version=${{ matrix.runner }}"
             echo "ImageOS=$ImageOS"
             echo "ImageVersion=$ImageVersion"
-            echo "environment-rustflags=${RUSTFLAGS:-<unset>}"
+            echo "incoming-rustflags=<unset>"
             echo "source-date-epoch=$SOURCE_DATE_EPOCH"
+            cat "target/distrib/.release-build-evidence-${{ join(matrix.targets, '-') }}"
           } > "target/distrib/BUILD-INPUTS-${{ join(matrix.targets, '-') }}.txt"
+          rm "target/distrib/.release-build-evidence-${{ join(matrix.targets, '-') }}"
       - name: "Upload artifacts"
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
