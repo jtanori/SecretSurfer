@@ -221,6 +221,33 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn("byte-identical", result.stdout)
 
+    def test_patch_preimage_matches_observed_cargo_dist_footer(self):
+        # This footer was reported by the maintainer from cargo-dist 0.22.0.
+        # Real regeneration remains the release gate; this fixture specifically
+        # catches the previously guessed extra blank line before announce.
+        footer = '''      - name: Create GitHub Release
+        env:
+          PRERELEASE_FLAG: "${{ fromJson(steps.host.outputs.manifest).announcement_is_prerelease && '--prerelease' || '' }}"
+          RELEASE_COMMIT: "${{ github.sha }}"
+        run: |
+          # If we're editing a release in place, we need to upload things ahead of time
+          gh release upload "${{ needs.plan.outputs.tag }}" artifacts/*
+
+          gh release edit "${{ needs.plan.outputs.tag }}" --target "$RELEASE_COMMIT" $PRERELEASE_FLAG --draft=false
+
+  announce:
+'''
+        with tempfile.TemporaryDirectory() as temp:
+            target = Path(temp) / ".github/workflows/release.yml"
+            target.parent.mkdir(parents=True)
+            shutil.copy2(WORKFLOW, target)
+            result = subprocess.run(
+                ["git", "apply", "-R", str(ROOT / "release-workflow-gate.patch")],
+                cwd=temp, capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(footer, target.read_text())
+
     def test_regeneration_mismatch_includes_diff(self):
         with tempfile.TemporaryDirectory() as temp:
             fake = Path(temp) / "cargo-dist"

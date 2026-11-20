@@ -316,7 +316,6 @@ jobs:
           # creates, publishes or undrafts a release; publication is a manual act.
           test "$(gh release view "${{ needs.plan.outputs.tag }}" --json isDraft --jq .isDraft)" = "true" || { echo "::error::release is no longer a draft after upload; investigate before publishing"; exit 1; }
 
-
   announce:
     needs:
       - plan

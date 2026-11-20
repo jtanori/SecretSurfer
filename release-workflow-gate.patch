@@ -219,9 +219,9 @@
 +          # creates, publishes or undrafts a release; publication is a manual act.
 +          test "$(gh release view "${{ needs.plan.outputs.tag }}" --json isDraft --jq .isDraft)" = "true" || { echo "::error::release is no longer a draft after upload; investigate before publishing"; exit 1; }
  
- 
    announce:
-@@ -281,6 +329,6 @@
+     needs:
+@@ -280,6 +328,6 @@
      env:
        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
      steps:
