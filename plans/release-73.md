@@ -1,6 +1,7 @@
 # #73 Release v0.2.0 "Environment Featured" — release plan
 
 - **Status:** planned (2026-11-17). Binding inputs: issue #73 acceptance criteria, the **manual release procedure** in `docs/engineering/development.md` §Release Procedure (issue scope: "following the manual procedure"), ADR-0011/0011a (pre-production gate; `[direct-push-ok]` release pushes), and `plans/phase-2-completion.md` §6 (release gate + replay backlog).
+- **Actions-unavailable contingency:** see [release-contingency-73.md](release-contingency-73.md). It prepares alternative evidence without replacing Actions; any release-gate substitution requires a specific reviewed amendment.
 - **Baseline:** `main` at `303d0ce4`. `Cargo.toml` is **0.1.0**; `CHANGELOG.md` carries an `[Unreleased]` section; `Cargo.lock` is committed (release tags build `--locked`).
 - **Scope:** one PR (`chore(release): prepare v0.2.0 (#73)`) with the version bump, docs-status updates and release notes; then the documented direct-push release sequence. Execute **after** #13, #8 and #74 are closed.
 
