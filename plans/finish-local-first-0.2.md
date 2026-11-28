@@ -1,0 +1,296 @@
+# Finish local-first SecretWeaver workflows — v0.2.0 execution plan
+
+## Status, scope and decision boundary
+
+**Proposed implementation plan; review before treating its design details as
+frozen.** The maintainer asked for a plan for all work needed to finish the
+local-first version and for the relevant issues to be updated. The product
+scope is the existing `plans/local-first-onboarding-0.2.md`. This plan makes
+the remaining design choices explicit so they can be reviewed together, rather
+than discovered over repeated implementation/review rounds.
+
+- Work in the existing task branch `arena/4b3d851f-secretsurfer`; batch the
+  related changes into one reviewable PR once the author gate is satisfied.
+  The branch has no PR as of this plan. Do not create or switch branches.
+- This is planned for the in-progress v0.2.0, not authorization to tag,
+  publish, waive release gates, or perform live-provider writes. The separate
+  release plan and contingency still apply; final-candidate evidence must be
+  rerun. Release remains **NO-GO**.
+- Ordinary users must not need to edit YAML or remember provider protocols.
+  The experience starts with selected local files, then offers optional
+  remote discovery and a safe, explicit next action. Local-only/offline setup
+  must remain useful. Secret-injected command execution is deferred to the
+  **next iteration**, not silently added here.
+- No AWS, Vault, additional provider, Vercel branch-scoped management, or
+  implicit execution of shell adapters in this version. The existing shell
+  adapter can be used only after an explicit warning and user opt-in; its
+  arbitrary commands cannot honestly be promised read-only.
+
+## Baseline on this branch (head `4ab3b5711b5ebd2722017e5f78bad4c57b4e0f8c`)
+
+Implemented locally and pushed, **not yet merged**:
+
+- Terminal-only local `init` asks before reading selected dotenv files,
+  discovers names, previews a values-free schema and creates it only after
+  confirmation. CI/non-TTY `init` keeps the old scaffold. The wizard does not
+  connect remotes or edit an existing schema.
+- `import-env` previews or explicitly merges dotenv file/stdin content into
+  a chosen local file. It has keep/overwrite/selected-key conflict choices,
+  skips empty/masked values, preserves unrelated content, and does not update
+  schema or remote providers. It warns about Git; it does not inspect or change
+  `.gitignore`. Documented concurrent-writer and non-Unix path-race limits
+  need the security review below.
+- `example` creates only a new values-free example after `--write`, or previews
+  it; existing-file merge/overwrite choices are not implemented.
+- `doctor` checks local configuration and optionally, explicitly checks
+  GitHub/Vercel project connectivity; this does not prove secret read or write
+  permissions. Shell commands are not run. PATH, Git, MSRV and output-path
+  diagnostics are still missing from #18.
+- `diff --per-provider` reports names/presence by local/GitHub/Vercel scope;
+  remote reads are opt-in, with unknown on denial, incomplete pages and
+  ambiguity. It does **not** compare values or fulfill #16's
+  created/updated/unchanged criteria. Report-only `stage:index` identifiers
+  are positional and must not be reused as durable write routing identities.
+- No guided remote discovery, safe schema amendment, persistent per-secret
+  destination routing, or add/set/inspect/remove lifecycle exists yet.
+  Existing `push` fans out to every effective provider; inherited providers
+  are base-first. Vercel's existing single-record fallback may retarget a
+  record, and deletion may affect more targets than the selected stage.
+
+Local checks on the current branch used the unofficial isolated Rust 1.97
+repack: fmt, clippy, non-doctest unit/integration tests and mocked providers
+passed. The existing `write_atomic_is_component_swap_resistant` race test has
+failed intermittently in this environment and passed on retry; do not hide or
+waive it. No GitHub Actions, native platform matrix, rustdoc/doctest, live
+provider checks, or final release evidence is claimed.
+
+## Proposed frozen technical contracts
+
+The following are the recommended choices for review; if changed, revise the
+plan and affected issue acceptance criteria before implementing.
+
+### A. Routing and safe compatibility (dependency for guided remote writes)
+
+1. Add an explicit **versioned routing block** to the schema, plus explicit,
+   globally unique, stable IDs for provider instances. IDs are user-facing
+   labels assigned once by the tool and survive provider reorder and stage
+   inheritance; `stage:index` from today's report is **not** a routing ID.
+   Reference the exact provider instance, not its provider type. Reject
+   duplicate/missing IDs, dangling IDs, ambiguous duplicates, and targets not
+   effective for the chosen stage before any write. IDs are not secrets.
+2. Proposed representation: `routing.version: "1"` and
+   `routing.stages.<stage>.<secret>: [provider-id, ...]`. Exact serialization
+   and provider-ID field placement must be settled in the design review and
+   tested with every provider variant, including the shell provider's existing
+   `name` field. Explicit empty list means intentionally no destinations;
+   absent mapping in an explicitly routed schema is an error, **not** legacy
+   fan-out. Every stage-relevant secret, including conditional-only entries,
+   has an explicit mapping. Validate route consistency before provider
+   construction or network access.
+3. A schema with no routing block keeps the current legacy behavior exactly,
+   including inherited base-first fan-out. A routed schema never falls back
+   to that behavior. For routed schemas, reject undeclared/unrouted keys even
+   if `--allow-undeclared` is supplied, until there is a separately reviewed
+   safe explicit-routing mechanism. Clearly document this deliberate
+   mode-specific restriction; do not alter legacy `--allow-undeclared`.
+4. Older SecretWeaver versions have strict schema parsing: the new routing
+   marker must cause them to reject the schema **before provider operations**,
+   not silently ignore routes and fan out. Test the actual previous binary
+   or an equivalent pinned old-parser fixture against a routed schema, plus
+   the new binary against legacy schemas. Document upgrade/rollback and an
+   explicit, safe escape route; never suggest downgrading by simply removing
+   the routing marker.
+5. Migrate a legacy schema only through an explicit names-only plan showing
+   every inherited provider and proposed route, including any existing
+   fan-out. Let the user narrow destinations. No implicit remote read/write;
+   preserve the original and comments, and reject unrepresentable semantics.
+   Migrations must be opt-in, not a side effect of `init`, `check`, or `push`.
+6. Apply routing consistently to `push`, new single-key writes/deletes,
+   presence/drift expectations, and any pull/validation semantics that are
+   claimed to be route-aware. For every legacy CLI, keep its existing behavior
+   and exit contract unless a separately documented, reviewed change is made.
+   Plan any `pull` or `validate` routing change explicitly rather than silently
+   filtering a legacy merged view. Retain dry-run with zero provider writes.
+
+### B. Schema-preserving editing
+
+- Implement a lossless edit path that retains comments, ordering, unrelated
+  fields, YAML quoting and semantics. Existing serde deserialize/serialize is
+  not adequate. Assess a maintained parser's fidelity, dependencies, MSRV,
+  license, supply-chain and RustSec implications before choosing it; pin and
+  test `Cargo.lock` if changed. Do not assume #121 is automatically solved.
+- For unsupported YAML constructs (anchors/aliases, merge keys, tags,
+  multi-document input or any construct the editor cannot prove preserved),
+  refuse the in-place change with a clear explanation. Offer an explicitly
+  previewed guided migration/new-schema path that keeps the original safe,
+  without requiring the user to write YAML. Reject duplicate keys and ambiguous
+  schemas; never destructively normalize them.
+- Validate the fully proposed result before writing. No output, fixture, error,
+  backup, log, schema default/example, or Git artifact contains real values or
+  credentials. Use safe creation/atomic replacement, existing symlink and
+  permission protections, and a defined stale-file/concurrent-change check.
+  A protected backup is explicit and must not create a secret-bearing tracked
+  copy. Report committed-but-durability-uncertain errors accurately.
+
+### C. Discovery and local-first guided setup
+
+1. Complete `init`: project/stages → inspect only user-selected local dotenv
+   files, after showing exact paths and obtaining consent → confirm selected
+   names/requirements/formats → offer GitHub and/or Vercel, or skip. An empty
+   project works offline. Do not auto-create a dotenv file or contact a remote.
+2. For a chosen remote, select/enter account, project/repository, environment
+   and exact stage mapping; distinguish stage names from provider scopes. Show
+   the complete target and read permission requested before consent. Use
+   existing environment credential mechanisms or a hidden terminal prompt;
+   never store tokens in schema, argv, logs or previews. Do not enumerate
+   accounts/projects in the background or guess production targets.
+3. Discover supported names/metadata only. GitHub Actions returns names, not
+   values by design; Vercel returns only values it actually exposes. Explain
+   withholding as normal security behavior, do not attempt to recover stored
+   ciphertext or masked values, and offer trusted local/manual input as the
+   alternative. For 403/404, ambiguous scope, malformed or partial pages,
+   show **unknown**, not absent. In-memory API values returned by a listing
+   are discarded, not printed, cached, or written to the schema.
+4. Support a local-first **existing-project import**: selected dotenv names,
+   existing schema, and optional consented remote metadata. Present a mapping
+   of names/stages/destinations; user accepts, edits or excludes entries.
+   Existing schema is changed only after the safe editor and confirmation.
+   Discovery never implicitly pushes or pulls values.
+5. After schema creation/update, propose—not automatically execute—a safe
+   next step: supply unavailable values, generate/preview an example, run
+   doctor or validate, or preview a sync. An existing schema is never
+   overwritten by `init`.
+
+### D. Single-secret lifecycle and write safety
+
+- Provide guided add/define, set/update, inspect presence/readability, and
+  removal. Command names and flags may be finalized together with the UI,
+  but the same flows must be usable without YAML and the explicit routes from
+  A must be persisted. Schema-definition removal is separate from destructive
+  provider deletion. Unsupported operations are clearly identified.
+- Values may come from a hidden terminal prompt, stdin, or an explicit
+  generator; stdin must never double as a confirmation stream. Never accept
+  values in argv, expose them in shell history, echo them, or store them as
+  schema metadata. Optional reveal only via deliberate, warned opt-in when
+  the provider actually returns a value. Refuse empty/masked values where they
+  could destroy an existing secret; preserve existing guards.
+- Show a **names-only plan** listing each exact provider instance, account,
+  project/repository, scope/target, effective provider key and action before
+  writes. Include inherited providers only if explicitly routed. A TTY must
+  confirm; noninteractive execution requires explicit target selection and
+  confirmation flags. A missing terminal never implies consent. Preview and
+  cancellation perform no writes.
+- Avoid Vercel's single-record retarget fallback silently changing other
+  environments: inspect actual target impact, refuse ambiguous/incomplete
+  records, and require an explicit, separate confirmation for any target-set
+  change. A Vercel delete removes an entire record; show **all** affected
+  targets and refuse if its impact cannot be established or would exceed the
+  user's confirmed scope. Revalidate before the mutation; document races
+  rather than promising a cross-provider transaction.
+- Report per-destination successes and failures, exit nonzero for a partial
+  failure, offer safe retry/reconciliation, and never claim rollback or
+  unchanged for a write-only value. Live-provider writes/deletes are not
+  authorized by this plan; request explicit permission and a named test target
+  before each live run.
+
+### E. Finish the four essentials and existing issues
+
+- **Examples:** retain values-free generation including inherited and
+  conditional names. Add a safe, explicitly previewed choice for an existing
+  `.env.example` (keep, merge or overwrite), avoiding real values/defaults,
+  provider dotenv files, path/symlink hazards and unexpected tracked backups.
+- **Doctor (#18):** retain local-only default; add actionable checks for PATH,
+  Git, Rust/MSRV where applicable, and output-path safety/writability without
+  creating secret-bearing files or running shell adapters. Opt-in remote
+  project connectivity must be clearly limited: it does not prove secret
+  permission, retrieval, equality or write capability. JSON + exit semantics,
+  unknown vs fail, remediation, Windows/macOS and offline cases are tested.
+- **Drift (#16):** build on scoped presence, not the provider union. Add the
+  issue's created/updated/unchanged human and JSON arrays **only when a
+  specifically selected, readable local source and destination allow a real
+  value comparison**. Withheld/write-only or unverified values are `unknown`,
+  never `unchanged` or recoverable; no values or value-derived fingerprints
+  in reports. Classify missing/extras by actual scope and declared routing;
+  do not silently drop conditional keys, partial pages, or Vercel branch
+  limitations. Default legacy `diff` behavior/exit code stays unchanged;
+  any CI-failing drift mode is explicit and documented.
+- **Policies (#75):** preserve the issue's existing per-provider policy and
+  readable-provider conflict criteria. Integrate with explicit routing; do not
+  substitute a report for enforcement. Conflict errors contain no values or
+  verification hashes. Keep legacy default for legacy schemas. Avoid scope
+  creep into other policy/security roadmap issues.
+- **Dotenv import:** keep current behavior; add any guided destination/conflict
+  choice needed for usability, confirm supported CLI output is actually dotenv,
+  and test stdin, CRLF, quoting/multiline, duplicates, no-final-newline,
+  invalid UTF-8/control bytes, placeholders, tracked files, symlinks, unsafe
+  paths, and failed/cancelled writes. Warning about Git is not an automatic
+  ignore/tracking check; improve it or clearly preserve the current warning.
+  Do not promise atomicity across separate operations or remote destinations.
+
+## Delivery sequence, tests and review
+
+Batch implementation on the current branch. The order is dependency-driven;
+these are milestones, not requests for new branches or multiple review rounds.
+
+1. **Freeze contracts** above in one review: routing syntax/version and old
+   binary fail-closed behavior; YAML editor choice and fallback; exact guided
+   and noninteractive flags, prompt/TTY/stdin behavior; Vercel target impact;
+   partial failure and JSON/exit contracts. Resolve known design conflicts
+   against issue text; don't silently narrow #16/#18/#75.
+2. **Shared safety core:** stable provider IDs and route resolution, explicit
+   version/migration guard, lossless editing with refusal fallback, plans for
+   reads and writes, redaction, scope-aware provider operations. Add focused
+   negative tests before enabling any write entry point.
+3. **User flows:** local-first setup + optional remote discovery, existing
+   project import, single-secret lifecycle, route-aware sync, and safe example
+   handling. Finish issue-specific doctor/drift/policy work and documentation
+   in the same batch. Use fakes and local fixtures only until live permission.
+4. **Review and verify:** fresh full-diff self-review (independent review if
+   available), issue acceptance matrix, release and security review, and one
+   consolidated fix batch. Update CLI help, tutorial, reference, schema
+   migration, providers, changelog and release notes together. File a draft PR
+   only if early visibility is useful; ready status requires the author gates.
+
+Required evidence on the final candidate:
+
+- Regression tests for legacy schemas, old CLI noninteractive/CI behavior,
+  old-parser rejection of routed schemas, duplicate/reordered/inherited
+  provider IDs, multiple same-type instances, invalid/unrouted keys and
+  accidental fan-out. Verify no network on previews, cancellation, offline
+  setup, or before remote consent.
+- Terminal and non-TTY workflows; piped stdin; hidden value prompts;
+  cancellation/EOF; Windows, Intel macOS, Apple Silicon and Linux. No tokens,
+  actual values, ciphertext or placeholders leaked in output, schema,
+  temporary files, snapshots, CI or test logs. Use synthetic values only.
+- Mock GitHub repository and environment scopes/name overrides, pagination,
+  403/404, malformed responses, write-only status and partial writes. Mock
+  Vercel project/team and every target, withheld/undecrypted values,
+  ambiguous records, retarget and delete impact, pagination and partial
+  failures. Shell adapter commands are never executed without explicit opt-in.
+- Lossless schema comment/quoting/anchor refusal and stale-file cases;
+  dotenv multiline/CRLF/duplicates/unsafe paths; symlink race, file mode,
+  failure-injection and no-op tests. Test the documented non-Unix residual;
+  fix or explicitly review any remaining platform-specific risk rather than
+  presenting it as a Unix-equivalent guarantee.
+- Full applicable CI and release gates on the final commit, including locked
+  builds, doctests/rustdoc, fuzz replay, real cargo-dist regeneration,
+  artifact integrity and platform builds. The isolated unofficial sandbox is
+  useful evidence, **not** a replacement for native matrix, CI or the release
+  gate. GitHub Actions remains normal; alternatives require the separate
+  reviewed contingency amendment. Resolve/document the flaky swap-race test
+  before treating the relevant gate as green.
+
+## Explicit review decisions / external blockers
+
+- Approve or revise routing representation, missing-route behavior,
+  per-provider policy interaction, Vercel retarget/deletion controls, and the
+  proposed lossless-editor/refusal approach. Do not implement a weaker silent
+  fallback to avoid older-client/schema compatibility problems.
+- Confirm exact user-facing names, TTY versus CI opt-ins and how a user sees
+  target IDs without memorizing them; default is guided and values remain
+  hidden. Ensure any standalone selected-target flag binds a concrete target,
+  not just a mutable positional index.
+- Decide actual builders for Linux, Windows 10, Intel macOS and native Apple
+  Silicon, and Docker availability. An Intel Mac cross-build alone is not
+  native Apple Silicon runtime evidence. No waiver of existing release gates
+  is implied; no live-provider write is authorized.

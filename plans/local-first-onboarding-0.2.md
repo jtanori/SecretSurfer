@@ -229,9 +229,13 @@ Vault, or Vercel branch-scoped support under cover of onboarding.
 
 ## Batched execution and acceptance
 
-Keep the existing draft PR/branch and batch work to minimize review rounds;
-these are internal milestones, not instructions to open new branches or
-PRs. First review this proposal and settle the decisions below. Then:
+See [`finish-local-first-0.2.md`](finish-local-first-0.2.md) for the current
+branch baseline, detailed proposed decisions, remaining work, issue links and
+verification requirements. Continue on the current task branch and batch work
+to minimize review rounds; there is no PR for this branch yet. These are
+internal milestones, not instructions to open new branches or PRs. Review the
+finish plan and settle its decisions before treating its design as frozen.
+Then:
 
 1. **Freeze the design and test contracts:** UI flows, routing/schema
    compatibility, destination identities, prompting and non-TTY behavior,
