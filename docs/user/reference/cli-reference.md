@@ -96,18 +96,24 @@ recover values the provider refuses to return.
 
 ```bash
 secretweaver doctor --stage local
-secretweaver doctor --stage local --format json
+secretweaver doctor --stage production --check-remotes --format json
 ```
 
-Runs **local-only** schema, dependency, stage and configured dotenv-path
-checks. A missing dotenv file is a warning when configured to be created
-later, otherwise a failure. Provider connectivity and permissions are
-**unknown**, not verified: GitHub, Vercel and shell adapters are not
-contacted or executed. This initial local-only diagnostic does not check
-remote access, PATH, Rust/MSRV, Git, or output-directory writability. JSON
-contains `passed` and `checks` with `check`, `status`, and `detail`; warnings
-and unknown checks do not fail the command. Failures exit 1. Human and JSON
-formats are supported; GitHub Actions format is not yet supported.
+By default, checks only local schema, dependencies, stage and configured
+dotenv paths and lists configured provider targets (including inherited
+ones). A missing dotenv file is a warning when configured to be created later,
+otherwise a failure. `--check-remotes` explicitly opts in to read-only
+project/repository connectivity checks for **all** listed GitHub and Vercel
+providers in the stage's inheritance chain. Check the default report before
+opting in. A reachable project does not establish secret read or write
+permissions; they remain unknown. A failed or unavailable requested check
+exits 1. Shell adapters are never executed by doctor, even with this flag.
+
+PATH, Rust/MSRV, Git, and output-directory writability are not checked. JSON
+contains `passed`, `checks`, `configured_providers`, and `remote_checks`;
+warnings and unknown checks not explicitly requested do not fail the command.
+Human and JSON formats are supported; GitHub Actions format is not yet
+supported.
 
 ### `check`
 
@@ -234,12 +240,36 @@ token=$(secretweaver generate --key API_SECRET_KEY --stdout)
 
 ```bash
 secretweaver diff --stage <STAGE>
+secretweaver diff --stage <STAGE> --per-provider
+secretweaver diff --stage <STAGE> --per-provider --include-remote --format json
 ```
 
-Compares schema ↔ providers (union of the keys across the stage's
-providers): lists `MISSING` (required/optional) and
-`NOT IN SCHEMA` keys, or `Everything is in sync!`. A skipped provider
-fails the command instead of comparing against part of the stage.
+Without the new flags, compares schema ↔ providers (union of the keys across
+the stage's providers): lists `MISSING` (required/optional) and
+`NOT IN SCHEMA` keys, or `Everything is in sync!`. A skipped provider fails
+the command instead of comparing against part of the stage; this legacy
+behavior and its exit codes are unchanged.
+
+`--per-provider` instead reports each effective provider instance and scope,
+including inherited instances, with names and `present`, `missing`, or
+`unknown`—never values or value equality. Instance IDs are `stage:index`
+(one-based declaration order), useful for reading this report but **not**
+stable routing identifiers. Remote providers are unknown by default;
+`--include-remote` explicitly opts in to read-only presence checks for **all**
+GitHub and Vercel instances inherited by the stage. Review the provider list
+first using `doctor`. Shell adapters are never executed in this mode. Missing
+credentials, denied access, invalid/incomplete pages, and ambiguous scopes
+are unknown and make the report incomplete (exit 1); missing keys alone do
+not change the legacy success exit convention. Empty requirement sets are
+also unknown rather than proof of access. JSON contains `complete`,
+`values_compared`, and per-provider entries and scopes. Human and JSON formats
+are supported; GitHub Actions format is not supported in this mode.
+
+GitHub returns Actions secret names, **not values**. Vercel presence is per
+configured deployment target and excludes branch-scoped records; its API may
+withhold secret values. Presence does not establish equal values, write
+permissions, or that the provider can uniquely manage the record. The report
+covers declared stage-relevant names, not undeclared remote extras.
 
 ### `info`
 

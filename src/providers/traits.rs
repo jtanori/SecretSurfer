@@ -32,6 +32,24 @@ pub struct ProviderCapabilities {
     pub supports_scoping: bool,
 }
 
+/// Names-only presence for an individual provider scope. No value comparison
+/// or recovery is implied by `Present`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Presence {
+    Present,
+    Missing,
+    Unknown,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ScopedPresence {
+    pub scope: String,
+    pub presence: Presence,
+    /// Describes only known provider disclosure limits, never the value.
+    pub value_status: &'static str,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WriteResult {
     Created,
@@ -158,6 +176,14 @@ pub trait SecretProvider: Send + Sync {
 
     /// List all keys (never values).
     async fn list_keys(&self) -> Result<Vec<String>, ProviderError>;
+
+    /// Report a name's presence per scope without exposing or comparing values.
+    /// Providers must explicitly implement this; the default executes nothing.
+    async fn inspect_presence(&self, _key: &str) -> Result<Vec<ScopedPresence>, ProviderError> {
+        Err(ProviderError::Unsupported(
+            "scoped presence inspection is unavailable".into(),
+        ))
+    }
 
     /// Batch set. Providers may override to optimize; the default
     /// implementation sets keys sequentially.

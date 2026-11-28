@@ -86,7 +86,7 @@ secretweaver validate --stage local -c secretweaver.yaml
 | `init`     | Guided local setup, or a starter template in CI      | ✅  |
 | `example`  | Preview or create an empty-value dotenv example      | ✅  |
 | `import-env` | Preview or merge dotenv content into a local file   | ✅  |
-| `doctor`   | Check local setup; report remote checks as unknown   | ✅  |
+| `doctor`   | Check local setup and optionally remote connectivity | ✅  |
 | `check`    | Validate the schema file itself (types, refs, cycles)| ✅  |
 | `validate` | Validate a stage's secrets against the schema        | ✅  |
 | `push`     | Push secrets from a `.env` file to the stage provider| ✅  |

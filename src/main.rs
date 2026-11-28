@@ -130,6 +130,12 @@ enum Commands {
         /// Stage to diff.
         #[arg(short, long)]
         stage: String,
+        /// Report names separately for each configured provider and scope.
+        #[arg(long)]
+        per_provider: bool,
+        /// Explicitly permit remote reads for every remote provider inherited by this stage.
+        #[arg(long, requires = "per_provider")]
+        include_remote: bool,
     },
     /// Preview or create a values-free dotenv example for a stage.
     Example {
@@ -161,11 +167,14 @@ enum Commands {
         #[arg(long)]
         write: bool,
     },
-    /// Diagnose a local configuration without contacting providers.
+    /// Diagnose local configuration, optionally contacting configured remotes.
     Doctor {
-        /// Stage whose local setup should be checked.
+        /// Stage whose setup should be checked.
         #[arg(short, long)]
         stage: String,
+        /// Explicitly check project/repository connectivity for all remotes inherited by the stage.
+        #[arg(long)]
+        check_remotes: bool,
     },
     /// Show schema metadata (project, stages, secrets, groups).
     Info,
@@ -235,7 +244,17 @@ async fn run(cli: Cli) -> Result<i32> {
         Commands::Pull { stage, output } => cmd_pull(&cli.config, &stage, output).await,
         Commands::List { stage, show_values } => cmd_list(&cli.config, &stage, show_values).await,
         Commands::Generate { key, stdout } => cmd_generate(&cli.config, &key, stdout),
-        Commands::Diff { stage } => cmd_diff(&cli.config, &stage).await,
+        Commands::Diff {
+            stage,
+            per_provider,
+            include_remote,
+        } => {
+            if per_provider {
+                onboarding::provider_status(&cli.config, &stage, &cli.format, include_remote).await
+            } else {
+                cmd_diff(&cli.config, &stage).await
+            }
+        }
         Commands::Example {
             stage,
             output,
@@ -255,7 +274,10 @@ async fn run(cli: Cli) -> Result<i32> {
             &overwrite_key,
             write,
         ),
-        Commands::Doctor { stage } => onboarding::doctor(&cli.config, &stage, &cli.format),
+        Commands::Doctor {
+            stage,
+            check_remotes,
+        } => onboarding::doctor(&cli.config, &stage, &cli.format, check_remotes).await,
         Commands::Info => cmd_info(&cli.config),
         Commands::Completions { shell } => cmd_completions(shell),
     }

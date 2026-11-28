@@ -492,13 +492,194 @@ pub(crate) fn example(config: &str, stage: &str, output: &Path, write: bool) -> 
     Ok(0)
 }
 
-pub(crate) fn doctor(config: &str, stage: &str, format: &OutputFormat) -> Result<i32> {
+fn provider_label(cfg: &ProviderConfig) -> String {
+    let label = match cfg {
+        ProviderConfig::Vercel {
+            project_id,
+            team_id,
+            target,
+            ..
+        } => format!(
+            "vercel project {} team {} targets {}",
+            project_id,
+            team_id.as_deref().unwrap_or("personal"),
+            if target.is_empty() {
+                "production,preview,development".to_string()
+            } else {
+                target.join(",")
+            }
+        ),
+        _ => cfg.display_name(),
+    };
+    sanitize_display(&label)
+}
+
+/// Names-only status; a stage's inherited provider instances are kept separate.
+/// Remote reads are opt-in and shell adapters are never executed here.
+pub(crate) async fn provider_status(
+    config: &str,
+    stage: &str,
+    format: &OutputFormat,
+    include_remote: bool,
+) -> Result<i32> {
+    use secretweaver::providers::traits::Presence;
+    if matches!(format, OutputFormat::GithubActions) {
+        bail!("per-provider diff supports human and json output");
+    }
+    let schema = parser::load_schema(Path::new(config))
+        .map_err(|_| anyhow::anyhow!("Cannot read or validate the schema"))?;
+    let chain = resolver::inheritance_chain(&schema, stage)?;
+    let requirements = resolver::effective_requirements(&schema, stage)?;
+    let relevant: Vec<_> = schema
+        .secrets
+        .iter()
+        .filter_map(|(name, def)| {
+            let kind = if requirements.get(name).is_some_and(|r| r.is_required()) {
+                "required"
+            } else if requirements.contains_key(name) {
+                "optional"
+            } else if def
+                .required_when
+                .iter()
+                .any(|rule| rule.stages.iter().any(|s| chain.contains(s)))
+            {
+                "conditional"
+            } else {
+                return None;
+            };
+            Some((name, kind))
+        })
+        .collect();
+    let schema_dir = providers::schema_dir_of(Path::new(config));
+    let mut rows: Vec<serde_json::Value> = Vec::new();
+    let mut incomplete = false;
+    for owner in &chain {
+        for (index, cfg) in schema.stages[owner].providers.iter().enumerate() {
+            let label = provider_label(cfg);
+            let id = format!("{}:{}", sanitize_display(owner), index + 1);
+            let remote = matches!(
+                cfg,
+                ProviderConfig::GitHubActions { .. } | ProviderConfig::Vercel { .. }
+            );
+            let supported = matches!(
+                cfg,
+                ProviderConfig::EnvFile { .. }
+                    | ProviderConfig::GitHubActions { .. }
+                    | ProviderConfig::Vercel { .. }
+            );
+            let unavailable = if !supported {
+                Some("unsupported; shell commands are never run")
+            } else if remote && !include_remote {
+                Some("remote not checked; pass --include-remote to opt in")
+            } else {
+                None
+            };
+            if remote && include_remote {
+                eprintln!("Read-only presence check: {} [{}]", label, id);
+            }
+            let resolved = providers::resolve_against_schema_dir(&schema_dir, cfg);
+            let provider = if unavailable.is_none() {
+                providers::create_provider(&resolved, &schema.secrets).ok()
+            } else {
+                None
+            };
+            let mut provider_incomplete = provider.is_none() || relevant.is_empty();
+            let mut entries = Vec::new();
+            for (name, requirement) in &relevant {
+                let scopes = if let Some(provider) = &provider {
+                    match provider.inspect_presence(name).await {
+                        Ok(scopes) if !scopes.is_empty() => {
+                            if scopes
+                                .iter()
+                                .any(|scope| scope.presence == Presence::Unknown)
+                            {
+                                provider_incomplete = true;
+                            }
+                            scopes.into_iter().map(|scope| serde_json::json!({"scope":sanitize_display(&scope.scope),"presence":scope.presence,"value_status":scope.value_status})).collect::<Vec<_>>()
+                        }
+                        _ => {
+                            provider_incomplete = true;
+                            vec![
+                                serde_json::json!({"scope":"unknown","presence":"unknown","value_status":"inspection failed or was incomplete"}),
+                            ]
+                        }
+                    }
+                } else {
+                    provider_incomplete = true;
+                    vec![
+                        serde_json::json!({"scope":"unknown","presence":"unknown","value_status":unavailable.unwrap_or("provider unavailable; check credentials and configuration")}),
+                    ]
+                };
+                entries.push(serde_json::json!({"key":sanitize_display(name),"requirement":requirement,"scopes":scopes}));
+            }
+            // Even a provider with no relevant keys must not be misrepresented
+            // as verified if it could not be inspected.
+            let provider_state = if provider_incomplete {
+                incomplete = true;
+                "unknown"
+            } else {
+                "inspected"
+            };
+            rows.push(serde_json::json!({"id":id,"provider":label,"state":provider_state,"entries":entries}));
+        }
+    }
+    if rows.is_empty() {
+        bail!("Stage has no configured providers");
+    }
+    if matches!(format, OutputFormat::Json) {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(
+                &serde_json::json!({"stage":sanitize_display(stage), "complete":!incomplete, "values_compared":false, "vercel_branch_scoped_excluded":true, "providers":rows})
+            )?
+        );
+    } else {
+        println!(
+            "Per-provider presence for stage {} (values are not compared):",
+            sanitize_display(stage)
+        );
+        for row in &rows {
+            println!(
+                "  {} [{}] ({})",
+                row["provider"].as_str().unwrap_or("?"),
+                row["id"].as_str().unwrap_or("?"),
+                row["state"].as_str().unwrap_or("?")
+            );
+            for entry in row["entries"].as_array().unwrap() {
+                for scope in entry["scopes"].as_array().unwrap() {
+                    println!(
+                        "    {} [{}] {}: {} — {}",
+                        entry["key"].as_str().unwrap_or("?"),
+                        entry["requirement"].as_str().unwrap_or("?"),
+                        scope["scope"].as_str().unwrap_or("?"),
+                        scope["presence"].as_str().unwrap_or("unknown"),
+                        scope["value_status"].as_str().unwrap_or("unknown")
+                    );
+                }
+            }
+        }
+        println!("Vercel branch-scoped records are excluded; presence does not prove equal values, write access, or a uniquely manageable record.");
+        if incomplete {
+            println!("Report incomplete: at least one provider or scope is unknown.");
+        }
+    }
+    Ok(if incomplete { 1 } else { 0 })
+}
+
+pub(crate) async fn doctor(
+    config: &str,
+    stage: &str,
+    format: &OutputFormat,
+    check_remotes: bool,
+) -> Result<i32> {
     if matches!(format, OutputFormat::GithubActions) {
         bail!("doctor supports human and json output");
     }
     // Deliberately use static messages: malformed schemas and provider errors
     // may contain literal values or credentials, which must not be echoed.
     let mut checks: Vec<(&str, &str, &str)> = Vec::new();
+    let mut targets: Vec<serde_json::Value> = Vec::new();
+    let mut remote_checks: Vec<serde_json::Value> = Vec::new();
     let mut failed = false;
     match parser::load_schema(Path::new(config)) {
         Err(_) => {
@@ -533,6 +714,42 @@ pub(crate) fn doctor(config: &str, stage: &str, format: &OutputFormat) -> Result
                         "Stage and its provider configuration exist.",
                     ));
                     let schema_dir = providers::schema_dir_of(Path::new(config));
+                    // First collect every target; the local report is a preview
+                    // of what an explicitly opted-in remote check will touch.
+                    for owner in resolver::inheritance_chain(&schema, stage)? {
+                        for (index, cfg) in schema.stages[&owner].providers.iter().enumerate() {
+                            let id = format!("{}:{}", sanitize_display(&owner), index + 1);
+                            let label = provider_label(cfg);
+                            targets.push(serde_json::json!({"id":id,"provider":label}));
+                        }
+                    }
+                    if check_remotes {
+                        for owner in resolver::inheritance_chain(&schema, stage)? {
+                            for (index, cfg) in schema.stages[&owner].providers.iter().enumerate() {
+                                if !matches!(
+                                    cfg,
+                                    ProviderConfig::GitHubActions { .. }
+                                        | ProviderConfig::Vercel { .. }
+                                ) {
+                                    continue;
+                                }
+                                let id = format!("{}:{}", sanitize_display(&owner), index + 1);
+                                let label = provider_label(cfg);
+                                eprintln!("Read-only connectivity check: {} [{}]", label, id);
+                                let resolved =
+                                    providers::resolve_against_schema_dir(&schema_dir, cfg);
+                                let result =
+                                    match providers::create_provider(&resolved, &schema.secrets) {
+                                        Ok(provider) => provider.health_check().await.is_ok(),
+                                        Err(_) => false,
+                                    };
+                                if !result {
+                                    failed = true;
+                                }
+                                remote_checks.push(serde_json::json!({"id":id,"provider":label,"status":if result { "reachable" } else { "unknown" }, "detail":if result { "Project/repository was reachable; secret read and write permissions remain unknown." } else { "Connectivity or authentication could not be verified; check credentials and target." }}));
+                            }
+                        }
+                    }
                     for cfg in configs {
                         match providers::resolve_against_schema_dir(&schema_dir, &cfg) {
                             ProviderConfig::EnvFile { path, create_if_missing } => {
@@ -548,8 +765,8 @@ pub(crate) fn doctor(config: &str, stage: &str, format: &OutputFormat) -> Result
                                 }
                             }
                             ProviderConfig::Shell { .. } => checks.push(("shell provider", "unknown", "Not executed: shell adapters can run arbitrary commands.")),
-                            ProviderConfig::GitHubActions { .. } => checks.push(("GitHub Actions", "unknown", "Not contacted. GitHub exposes secret names but not values.")),
-                            ProviderConfig::Vercel { .. } => checks.push(("Vercel", "unknown", "Not contacted. Some Vercel secret values may be withheld.")),
+                            ProviderConfig::GitHubActions { .. } => checks.push(("GitHub Actions", "unknown", "Secret permissions are not verified. GitHub exposes secret names but not values.")),
+                            ProviderConfig::Vercel { .. } => checks.push(("Vercel", "unknown", "Secret permissions are not verified. Some Vercel secret values may be withheld.")),
                             _ => checks.push(("provider", "unknown", "This provider is not implemented in this build.")),
                         }
                     }
@@ -561,16 +778,38 @@ pub(crate) fn doctor(config: &str, stage: &str, format: &OutputFormat) -> Result
         let rows: Vec<_> = checks.iter().map(|(name, status, detail)| serde_json::json!({"check":name,"status":status,"detail":detail})).collect();
         println!(
             "{}",
-            serde_json::to_string_pretty(&serde_json::json!({"passed":!failed,"checks":rows}))?
+            serde_json::to_string_pretty(
+                &serde_json::json!({"passed":!failed,"checks":rows,"configured_providers":targets,"remote_checks":remote_checks})
+            )?
         );
     } else {
-        println!("Local setup diagnostics (no remote checks):");
+        println!("Setup diagnostics:");
         for (name, status, detail) in checks {
             println!("[{status}] {name}: {detail}");
         }
-        println!(
-            "Remote availability, permissions, value equality and write access were not checked."
-        );
+        for target in &targets {
+            println!(
+                "  provider {}: {}",
+                target["id"].as_str().unwrap_or("?"),
+                target["provider"].as_str().unwrap_or("?")
+            );
+        }
+        if check_remotes {
+            for result in &remote_checks {
+                println!(
+                    "  remote {} [{}]: {}",
+                    result["id"].as_str().unwrap_or("?"),
+                    result["status"].as_str().unwrap_or("unknown"),
+                    result["detail"].as_str().unwrap_or("unknown")
+                );
+            }
+            if remote_checks.is_empty() {
+                println!("No supported remote providers were configured for this stage.");
+            }
+        } else {
+            println!("Remote connectivity was not checked; pass --check-remotes to opt in to all listed remote targets.");
+        }
+        println!("Secret read/write permissions and value equality were not checked.");
     }
     Ok(if failed { 1 } else { 0 })
 }

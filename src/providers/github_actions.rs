@@ -79,8 +79,8 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use super::traits::{
-    sanitized_request_id, DeleteResult, ProviderCapabilities, ProviderError, SecretProvider,
-    SecretValue, WriteResult,
+    sanitized_request_id, DeleteResult, Presence, ProviderCapabilities, ProviderError,
+    ScopedPresence, SecretProvider, SecretValue, WriteResult,
 };
 use super::MASKED;
 use crate::schema::types::ProviderSecretOptions;
@@ -485,6 +485,7 @@ impl GitHubActionsProvider {
     async fn list_scope_names(&self, scope: &Scope) -> Result<Vec<String>, ProviderError> {
         let context = format!("list secrets in {}", scope.describe());
         let mut names = Vec::new();
+        let mut expected_total = None;
         let mut url = format!(
             "{}{}?per_page=100&page=1",
             self.api_base,
@@ -495,11 +496,23 @@ impl GitHubActionsProvider {
             if !resp.status().is_success() {
                 return Err(self.error_from_response(resp, &context, None).await);
             }
-            let next = resp
+            let link = resp
                 .headers()
                 .get(reqwest::header::LINK)
-                .and_then(|v| v.to_str().ok())
-                .and_then(next_page_link);
+                .map(|v| {
+                    v.to_str().map_err(|_| {
+                        ProviderError::Other(format!("{context}: invalid pagination header"))
+                    })
+                })
+                .transpose()?;
+            let next = link.and_then(next_page_link);
+            if link.is_some_and(|value| value.to_ascii_lowercase().contains("next"))
+                && next.is_none()
+            {
+                return Err(ProviderError::Other(format!(
+                    "{context}: could not interpret pagination header"
+                )));
+            }
             let body: Value = resp.json().await.map_err(|e| {
                 ProviderError::Other(format!(
                     "{context}: failed to parse GitHub response (page {page}): {e}"
@@ -513,14 +526,46 @@ impl GitHubActionsProvider {
                         "{context}: response missing 'secrets' array (page {page})"
                     ))
                 })?;
-            names.extend(
-                secrets
-                    .iter()
-                    .filter_map(|s| s.get("name").and_then(|n| n.as_str()).map(String::from)),
-            );
+            if let Some(raw_total) = body.get("total_count") {
+                let total = raw_total.as_u64().ok_or_else(|| {
+                    ProviderError::Other(format!("{context}: invalid total count"))
+                })?;
+                if expected_total.is_some_and(|previous| previous != total) {
+                    return Err(ProviderError::Other(format!(
+                        "{context}: listing changed during pagination"
+                    )));
+                }
+                expected_total = Some(total);
+            }
+            for record in secrets {
+                let name = record
+                    .get("name")
+                    .and_then(|n| n.as_str())
+                    .filter(|n| !n.is_empty())
+                    .ok_or_else(|| {
+                        ProviderError::Other(format!("{context}: secret record missing a name"))
+                    })?;
+                names.push(name.to_string());
+            }
             match next {
                 Some(n) => url = n,
-                None => return Ok(names),
+                None => {
+                    if expected_total.is_some_and(|total| total != names.len() as u64)
+                        || (expected_total.is_none() && secrets.len() == 100)
+                    {
+                        return Err(ProviderError::Other(format!(
+                            "{context}: incomplete listing"
+                        )));
+                    }
+                    let unique: std::collections::HashSet<_> =
+                        names.iter().map(|name| name.to_ascii_uppercase()).collect();
+                    if unique.len() != names.len() {
+                        return Err(ProviderError::Other(format!(
+                            "{context}: duplicate names in listing"
+                        )));
+                    }
+                    return Ok(names);
+                }
             }
         }
         Err(ProviderError::Other(format!(
@@ -652,6 +697,25 @@ impl SecretProvider for GitHubActionsProvider {
 
     async fn list_keys(&self) -> Result<Vec<String>, ProviderError> {
         self.list_schema_keys().await
+    }
+
+    async fn inspect_presence(&self, key: &str) -> Result<Vec<ScopedPresence>, ProviderError> {
+        self.guard_request_key(key)?;
+        let scope = self.scope_for(key)?;
+        let name = self.effective_name(key);
+        let names = self.list_scope_names(&scope).await?;
+        Ok(vec![ScopedPresence {
+            scope: scope.describe(),
+            presence: if names
+                .iter()
+                .any(|candidate| candidate.eq_ignore_ascii_case(&name))
+            {
+                Presence::Present
+            } else {
+                Presence::Missing
+            },
+            value_status: "GitHub does not return Actions secret values",
+        }])
     }
 }
 

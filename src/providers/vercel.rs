@@ -47,8 +47,8 @@ use async_trait::async_trait;
 use serde_json::{json, Value};
 
 use super::traits::{
-    sanitized_request_id, DeleteResult, ProviderCapabilities, ProviderError, SecretProvider,
-    SecretValue, WriteResult,
+    sanitized_request_id, DeleteResult, Presence, ProviderCapabilities, ProviderError,
+    ScopedPresence, SecretProvider, SecretValue, WriteResult,
 };
 use super::MASKED;
 
@@ -280,17 +280,34 @@ impl VercelProvider {
         let body: Value = resp.json().await.map_err(|e| {
             ProviderError::Other(format!("Vercel env list response unreadable: {e}"))
         })?;
+        // Malformed pagination metadata must not turn a partial listing into
+        // a false absence claim.
+        if let Some(pagination) = body.get("pagination").filter(|v| !v.is_null()) {
+            if !pagination.is_object() {
+                return Err(ProviderError::Other(
+                    "Vercel returned invalid pagination metadata".into(),
+                ));
+            }
+        }
+        for key in ["has_next_page", "hasNextPage"] {
+            if body
+                .get(key)
+                .is_some_and(|v| !v.is_null() && !v.is_boolean())
+            {
+                return Err(ProviderError::Other(
+                    "Vercel returned invalid pagination metadata".into(),
+                ));
+            }
+        }
         // Vercel flags a partial page with a non-null `pagination.next`
         // cursor; `has_next_page`/`hasNextPage` are accepted too (F6).
         let truncated = body
             .pointer("/pagination/next")
             .map(|v| !v.is_null())
             .unwrap_or(false)
-            || body
-                .get("has_next_page")
-                .or_else(|| body.get("hasNextPage"))
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
+            || ["has_next_page", "hasNextPage"]
+                .iter()
+                .any(|key| body.get(*key).and_then(|v| v.as_bool()) == Some(true));
         if truncated {
             return Err(ProviderError::Other(format!(
                 "Vercel returned a truncated environment list for project '{}'{}, so keys would \
@@ -312,6 +329,23 @@ impl VercelProvider {
                     return Err(ProviderError::Other(
                         "Vercel returned an environment record without an id or key.".to_string(),
                     ));
+                }
+                if let Some(targets) = e.get("target").filter(|value| !value.is_null()) {
+                    if !targets
+                        .as_array()
+                        .is_some_and(|a| a.iter().all(|v| v.as_str().is_some()))
+                    {
+                        return Err(ProviderError::Other(
+                            "Vercel returned invalid target metadata".into(),
+                        ));
+                    }
+                }
+                if let Some(branch) = e.get("gitBranch").filter(|value| !value.is_null()) {
+                    if !branch.is_string() {
+                        return Err(ProviderError::Other(
+                            "Vercel returned invalid branch metadata".into(),
+                        ));
+                    }
                 }
                 Ok(EnvRecord {
                     id: id.to_string(),
@@ -695,6 +729,41 @@ impl SecretProvider for VercelProvider {
         keys.sort();
         keys.dedup();
         Ok(keys)
+    }
+
+    async fn inspect_presence(&self, key: &str) -> Result<Vec<ScopedPresence>, ProviderError> {
+        let records = self.list_envs().await?;
+        let relevant: Vec<_> = records
+            .iter()
+            .filter(|r| r.key == key && r.git_branch.is_none())
+            .collect();
+        let unknown_target = relevant.iter().any(|r| {
+            r.target.is_empty()
+                || r.target
+                    .iter()
+                    .any(|t| !VALID_TARGETS.contains(&t.as_str()))
+        });
+        Ok(self
+            .target
+            .iter()
+            .map(|target| {
+                let count = relevant
+                    .iter()
+                    .filter(|r| r.target.contains(target))
+                    .count();
+                ScopedPresence {
+                    scope: target.clone(),
+                    presence: if unknown_target || count > 1 {
+                        Presence::Unknown
+                    } else if count == 1 {
+                        Presence::Present
+                    } else {
+                        Presence::Missing
+                    },
+                    value_status: "not compared; Vercel may withhold values",
+                }
+            })
+            .collect())
     }
 }
 

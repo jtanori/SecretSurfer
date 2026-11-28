@@ -756,6 +756,29 @@ impl SecretProvider for EnvFileProvider {
         let entries = self.read_entries().await?;
         Ok(entries.into_iter().map(|e| e.key).collect())
     }
+
+    async fn inspect_presence(&self, key: &str) -> Result<Vec<ScopedPresence>, ProviderError> {
+        match std::fs::symlink_metadata(&self.path) {
+            Ok(metadata) if !metadata.file_type().is_file() => {
+                return Err(ProviderError::Validation(
+                    "dotenv path is not a regular file".into(),
+                ))
+            }
+            Ok(_) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound && self.create_if_missing => {}
+            Err(err) => return Err(err.into()),
+        }
+        let entries = self.read_entries().await?;
+        Ok(vec![ScopedPresence {
+            scope: "local file".into(),
+            presence: if entries.iter().any(|entry| entry.key == key) {
+                Presence::Present
+            } else {
+                Presence::Missing
+            },
+            value_status: "not compared",
+        }])
+    }
 }
 
 #[cfg(test)]

@@ -18,9 +18,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   protection; it never contacts providers or changes the schema.
 - `example --stage` previews a values-free dotenv example; `--write` creates
   a new file without overwriting an existing one or a configured secret file.
-- `doctor --stage` provides local-only schema, dependency and dotenv-path
-  checks. Remote connectivity and permissions remain unknown, and configured
-  shell commands are not run. JSON output is available.
+- `doctor --stage` checks local setup and optionally checks configured GitHub
+  and Vercel project connectivity with `--check-remotes`. Secret permissions
+  remain unknown; shell commands are never run. JSON output is available.
+- `diff --per-provider` reports stage-relevant names per provider and scope;
+  remote reads require `--include-remote`, unknown states fail the report,
+  and values are never compared.
 
 ### Fixed
 
