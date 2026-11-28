@@ -10,7 +10,7 @@ Usable before **or** after the subcommand.
 |---|---|---|
 | `-c`, `--config <PATH>` | `secretweaver.yaml` | Path to the schema file. Relative `env_file` provider paths are resolved against the schema file's directory, not the CWD. |
 | `-f`, `--format <FMT>` | `human` | Output format: `human`, `json`, `github-actions` (workflow commands `::error`/`::warning`) |
-| `--ci` | off (can also be set by the `CI` env var) | Accepted for compatibility; the CLI is always non-interactive (currently no effect) |
+| `--ci` | off (can also be set by the `CI` env var) | Disable interactive setup; `init` uses the existing noninteractive starter template |
 | `-v`, `--verbose` | off | Log resolved config to stderr |
 | `-h`, `--help` | | Print help |
 | `-V`, `--version` | | Print version |
@@ -30,8 +30,21 @@ Usable before **or** after the subcommand.
 secretweaver init
 ```
 
-Writes a starter `secretweaver.yaml`. Refuses to overwrite an existing file
-(exits 1 with a message). The generated schema passes `secretweaver check`.
+With a terminal on stdin and stdout, human output and no `--ci`, starts a
+local-only guided setup. Choose a project and stages, optionally inspect each
+selected dotenv file after confirming its path, and choose which discovered
+names to include and where they are required. Input files are limited to
+1 MiB of UTF-8; invalid or duplicate dotenv entries and symlink paths are
+refused. Values are not displayed or copied into the schema. The proposed
+schema is shown before confirmation. It does not create dotenv files or
+contact a remote provider. Remote setup through the wizard is not yet
+implemented. Parent components (`..`) and symlink components are refused for
+input and output paths; on non-Unix systems, an ancestor-swap race remains.
+
+Without a terminal, with `--ci`, or with a non-human output format, writes the
+existing starter template without prompting, preserving scripted behavior.
+Both paths refuse to overwrite an existing schema. The generated schema passes
+`secretweaver check`.
 
 ### `example`
 

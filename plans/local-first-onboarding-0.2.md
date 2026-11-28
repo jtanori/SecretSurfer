@@ -26,19 +26,22 @@ proposes a safe next action and explains what it will do.
 
 ## Implementation progress
 
-The first implementation slice adds a preview/create-only `example` command
-and a **local-only** `doctor` with JSON output; remote diagnostic checks are
-not implemented. Guided local-first setup, setup/schema import, dotenv merge,
-single-secret operations, routing and per-provider drift remain to be built.
-The existing GitHub and Vercel `list_keys` implementations aggregate scopes
-or targets, so a per-provider report must not infer precise scoped presence
-from those lists without additional capability-aware design and tests.
-The acceptance criteria below are not yet met. `init` remains unchanged.
+The implementation currently includes a preview/create-only `example`, a
+**local-only** `doctor` with JSON output, and a local-only guided `init` for
+terminal users. `init` keeps its starter template in CI and other nonterminal
+contexts; its wizard does not connect remotes. Remote discovery/diagnostics,
+existing-schema import, dotenv merge, single-secret operations, routing and
+per-provider drift remain to be built. The existing GitHub and Vercel
+`list_keys` implementations aggregate scopes or targets, so a per-provider
+report must not infer precise scoped presence from those lists without
+additional capability-aware design and tests. The acceptance criteria below
+are not yet met.
 
 ## Current state and constraints
 
-- `init` emits a fixed starter YAML; it does not guide, discover, or import.
-  Existing schema files are not overwritten.
+- `init` now guides local terminal setup; CI/nonterminal use still emits a
+  fixed starter YAML. Existing schema files are not overwritten. Remote setup
+  and editing/importing an existing schema are not yet implemented.
 - Native remote providers are GitHub Actions and Vercel; local `env_file`
   and the configurable shell provider are also implemented. AWS and Vault
   are not implemented and remain out of scope. Shell commands are arbitrary

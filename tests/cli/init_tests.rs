@@ -25,6 +25,21 @@ fn init_creates_schema() {
 }
 
 #[test]
+fn ci_init_stays_noninteractive_and_keeps_the_template() {
+    let dir = TempDir::new().unwrap();
+    let config = dir.path().join("secretweaver.yaml");
+    sw().args(["--ci", "init", "-c"])
+        .arg(&config)
+        .write_stdin("")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Created"))
+        .stdout(predicate::str::contains("Project name").not());
+    let schema = std::fs::read_to_string(config).unwrap();
+    assert!(schema.contains("DATABASE_URL"));
+}
+
+#[test]
 fn init_refuses_overwrite() {
     let dir = TempDir::new().unwrap();
     let config = dir.path().join("secretweaver.yaml");

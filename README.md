@@ -83,7 +83,7 @@ secretweaver validate --stage local -c secretweaver.yaml
 
 | Command    | Purpose                                              | MVP |
 |------------|------------------------------------------------------|-----|
-| `init`     | Scaffold a starter `secretweaver.yaml`               | ✅  |
+| `init`     | Guided local setup, or a starter template in CI      | ✅  |
 | `example`  | Preview or create an empty-value dotenv example      | ✅  |
 | `doctor`   | Check local setup; report remote checks as unknown   | ✅  |
 | `check`    | Validate the schema file itself (types, refs, cycles)| ✅  |
@@ -96,7 +96,7 @@ secretweaver validate --stage local -c secretweaver.yaml
 | `info`     | Print schema metadata                                | ✅  |
 | `completions` | Print shell completions (bash/zsh/fish/pwsh/elvish) | ✅  |
 
-Global flags (usable before or after the subcommand): `-c/--config` (schema path, default `secretweaver.yaml`), `-f/--format` (`human` | `json` | `github-actions`), `--ci`, `-v/--verbose`. `--ci` is accepted for compatibility; the CLI is always non-interactive (currently no effect).
+Global flags (usable before or after the subcommand): `-c/--config` (schema path, default `secretweaver.yaml`), `-f/--format` (`human` | `json` | `github-actions`), `--ci`, `-v/--verbose`. Interactive `init` is local-only; `--ci` or a non-terminal keeps the noninteractive starter template.
 
 Shell completions: `source <(secretweaver completions bash)` (or `zsh`, `fish`,
 `powershell`, `elvish`) — generated at runtime from the CLI definition, so they

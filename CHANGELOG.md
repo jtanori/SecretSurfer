@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Interactive `init` provides local-only guided setup, optional selected dotenv
+  name discovery, and a values-free schema preview; nonterminal and `--ci`
+  invocations continue to create the existing starter template. Remote setup
+  and existing-schema editing in the wizard are not implemented yet.
 - `example --stage` previews a values-free dotenv example; `--write` creates
   a new file without overwriting an existing one or a configured secret file.
 - `doctor --stage` provides local-only schema, dependency and dotenv-path

@@ -9,7 +9,7 @@ use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
 use clap_complete::Shell;
 use colored::*;
 use std::collections::HashMap;
-use std::io;
+use std::io::{self, IsTerminal};
 use std::path::{Path, PathBuf};
 
 use secretweaver::engine::checker;
@@ -42,7 +42,7 @@ struct Cli {
     #[arg(short, long, default_value = "human", global = true)]
     format: OutputFormat,
 
-    /// Accepted for compatibility; the CLI is always non-interactive (currently no effect).
+    /// Disable interactive setup, preserving non-interactive scaffold behavior.
     #[arg(long, env = "CI", global = true)]
     ci: bool,
 
@@ -183,7 +183,21 @@ async fn run(cli: Cli) -> Result<i32> {
     }
 
     match cli.command {
-        Commands::Init => cmd_init(&cli.config),
+        Commands::Init => {
+            if !cli.ci
+                && matches!(cli.format, OutputFormat::Human)
+                && io::stdin().is_terminal()
+                && io::stdout().is_terminal()
+            {
+                onboarding::guided_init(
+                    &cli.config,
+                    &mut io::stdin().lock(),
+                    &mut io::stdout().lock(),
+                )
+            } else {
+                cmd_init(&cli.config)
+            }
+        }
         Commands::Check => cmd_check(&cli.config, &cli.format),
         Commands::Validate { stage, strict } => {
             cmd_validate(&cli.config, &stage, strict, &cli.format).await

@@ -427,6 +427,65 @@ fn parse_entries(content: &str, path: &std::path::Path) -> Result<Vec<Entry>, Pr
     Ok(spans.into_iter().map(|(_, _, e)| e).collect())
 }
 
+/// Extract names for an onboarding preview, rejecting malformed or ambiguous
+/// input rather than silently ignoring CLI progress output or broken quotes.
+/// Values are parsed only to recognize multiline spans and are never returned.
+pub fn inspect_dotenv_names(content: &str) -> Result<Vec<String>, ProviderError> {
+    let spans = parse_spans(content);
+    let raw: Vec<&str> = content.lines().collect();
+    reject_duplicates(&spans, std::path::Path::new("<selected dotenv>"))?;
+    let mut covered = vec![false; raw.len()];
+    let mut names = Vec::new();
+    for (start, end, entry) in &spans {
+        if *end >= raw.len() {
+            return Err(ProviderError::Validation(
+                "unterminated quoted value".into(),
+            ));
+        }
+        let mut chars = entry.key.chars();
+        if !matches!(chars.next(), Some(c) if c.is_ascii_alphabetic() || c == '_')
+            || !chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+        {
+            return Err(ProviderError::Validation(
+                "invalid dotenv identifier".into(),
+            ));
+        }
+        for line in &mut covered[*start..=*end] {
+            *line = true;
+        }
+        let mut body = raw[*start].trim();
+        if let Some(rest) = strip_export_prefix(body) {
+            body = rest;
+        }
+        let rhs = body
+            .split_once('=')
+            .expect("span has equals")
+            .1
+            .trim_start();
+        if let Some(quote) = opening_quote_of(rhs) {
+            let last = if start == end { &rhs[1..] } else { raw[*end] };
+            let pos = find_closing_quote(last, quote, quote == '"')
+                .ok_or_else(|| ProviderError::Validation("unterminated quoted value".into()))?;
+            let tail = last[pos + 1..].trim();
+            if !tail.is_empty() && !tail.starts_with('#') {
+                return Err(ProviderError::Validation(
+                    "unexpected text after quoted value".into(),
+                ));
+            }
+        }
+        names.push(entry.key.clone());
+    }
+    for (line, covered) in raw.iter().zip(covered) {
+        let text = line.trim();
+        if !covered && !text.is_empty() && !text.starts_with('#') {
+            return Err(ProviderError::Validation(
+                "unexpected non-dotenv input".into(),
+            ));
+        }
+    }
+    Ok(names)
+}
+
 /// Quote a value when it could be misparsed by a naive dotenv reader.
 fn format_line(key: &str, value: &str, exported: bool) -> String {
     let needs_quotes = value.is_empty()
