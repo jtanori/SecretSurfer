@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   name discovery, and a values-free schema preview; nonterminal and `--ci`
   invocations continue to create the existing starter template. Remote setup
   and existing-schema editing in the wizard are not implemented yet.
+- `import-env` previews or explicitly merges a file or stdin containing dotenv
+  data into a selected local file, with explicit conflict handling and mask
+  protection; it never contacts providers or changes the schema.
 - `example --stage` previews a values-free dotenv example; `--write` creates
   a new file without overwriting an existing one or a configured secret file.
 - `doctor --stage` provides local-only schema, dependency and dotenv-path

@@ -431,6 +431,11 @@ fn parse_entries(content: &str, path: &std::path::Path) -> Result<Vec<Entry>, Pr
 /// input rather than silently ignoring CLI progress output or broken quotes.
 /// Values are parsed only to recognize multiline spans and are never returned.
 pub fn inspect_dotenv_names(content: &str) -> Result<Vec<String>, ProviderError> {
+    if content.contains('\0') {
+        return Err(ProviderError::Validation(
+            "dotenv input contains a NUL byte".into(),
+        ));
+    }
     let spans = parse_spans(content);
     let raw: Vec<&str> = content.lines().collect();
     reject_duplicates(&spans, std::path::Path::new("<selected dotenv>"))?;
@@ -484,6 +489,152 @@ pub fn inspect_dotenv_names(content: &str) -> Result<Vec<String>, ProviderError>
         }
     }
     Ok(names)
+}
+
+/// The names-only action for one entry in a prepared dotenv import.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportAction {
+    pub name: String,
+    pub action: &'static str,
+}
+
+/// A prepared merge. `content` can contain secrets; callers must never log it.
+pub struct DotenvImportPlan {
+    pub actions: Vec<ImportAction>,
+    pub content: String,
+    pub changed: bool,
+}
+
+/// Prepare a strict dotenv merge in memory. Unrecognized input, duplicate
+/// names and incomplete quoted values fail before any writes. Empty and mask
+/// placeholders are always skipped rather than replacing a real value.
+pub fn plan_dotenv_import(
+    source: &str,
+    destination: &str,
+    overwrite: bool,
+    overwrite_keys: &[String],
+) -> Result<DotenvImportPlan, ProviderError> {
+    inspect_dotenv_names(source)?;
+    inspect_dotenv_names(destination)?;
+    let incoming = parse_entries(source, std::path::Path::new("<source>"))?;
+    if overwrite_keys
+        .iter()
+        .any(|key| !incoming.iter().any(|entry| &entry.key == key))
+    {
+        return Err(ProviderError::Validation(
+            "selected overwrite key is absent from the source".into(),
+        ));
+    }
+    let existing = parse_spans(destination);
+    let lookup: HashMap<&str, &Entry> = existing
+        .iter()
+        .map(|(_, _, e)| (e.key.as_str(), e))
+        .collect();
+    let mut changes = HashMap::new();
+    let mut additions = Vec::new();
+    let mut actions = Vec::new();
+    for entry in &incoming {
+        let action = if super::is_unwritable_value(&entry.value) {
+            "skipped empty or masked"
+        } else if let Some(old) = lookup.get(entry.key.as_str()) {
+            if old.value == entry.value {
+                "unchanged"
+            } else if overwrite || overwrite_keys.contains(&entry.key) {
+                changes.insert(entry.key.as_str(), entry.value.as_str());
+                "update"
+            } else {
+                "keep existing"
+            }
+        } else {
+            additions.push(entry);
+            "add"
+        };
+        actions.push(ImportAction {
+            name: entry.key.clone(),
+            action,
+        });
+    }
+    let changed = !changes.is_empty() || !additions.is_empty();
+    if !changed {
+        return Ok(DotenvImportPlan {
+            actions,
+            content: destination.to_string(),
+            changed,
+        });
+    }
+
+    let raw: Vec<&str> = destination.split_inclusive('\n').collect();
+    let lines: Vec<&str> = destination.lines().collect();
+    let eol = if destination.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let mut content = String::new();
+    let mut cursor = 0;
+    for (start, end, entry) in &existing {
+        if let Some(value) = changes.get(entry.key.as_str()) {
+            for line in &raw[cursor..*start] {
+                content.push_str(line);
+            }
+            content.push_str(&format_line(&entry.key, value, entry.exported));
+            // Retain a trailing comment even after a multiline quoted value.
+            let start_line = lines[*start].trim_start();
+            let body = strip_export_prefix(start_line).unwrap_or(start_line);
+            let rhs = body
+                .split_once('=')
+                .expect("span has equals")
+                .1
+                .trim_start();
+            if let Some(quote) = opening_quote_of(rhs) {
+                let last = if start == end { &rhs[1..] } else { lines[*end] };
+                if let Some(pos) = find_closing_quote(last, quote, quote == '"') {
+                    let tail = &last[pos + 1..];
+                    if tail.trim_start().starts_with('#') {
+                        // Without a separator, an unquoted replacement would
+                        // absorb the comment into the new value.
+                        if !tail.starts_with(char::is_whitespace) {
+                            content.push(' ');
+                        }
+                        content.push_str(tail);
+                    }
+                }
+            } else if let Some(comment) = trailing_comment(lines[*start]) {
+                content.push(' ');
+                content.push_str(comment);
+            }
+            if raw[*end].ends_with('\n') {
+                content.push_str(if raw[*end].ends_with("\r\n") {
+                    "\r\n"
+                } else {
+                    "\n"
+                });
+            }
+            cursor = end + 1;
+        }
+    }
+    for line in &raw[cursor..] {
+        content.push_str(line);
+    }
+    for entry in additions {
+        if !content.is_empty() && !content.ends_with('\n') {
+            content.push_str(eol);
+        }
+        content.push_str(&format_line(&entry.key, &entry.value, entry.exported));
+        content.push_str(eol);
+    }
+    Ok(DotenvImportPlan {
+        actions,
+        content,
+        changed,
+    })
+}
+
+/// Replace an existing dotenv file using the env-file provider's protected
+/// write path. The caller must coordinate concurrent writers and verify the
+/// intended target before calling; this is not an atomic compare-and-swap.
+pub fn replace_existing_dotenv(path: &std::path::Path, content: &str) -> Result<(), ProviderError> {
+    write_atomic(path, content.as_bytes())
 }
 
 /// Quote a value when it could be misparsed by a naive dotenv reader.

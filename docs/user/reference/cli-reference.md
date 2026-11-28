@@ -66,6 +66,32 @@ components and the new file is mode 0600. On other platforms, symlinks are
 checked before creation, but an ancestor-swap race remains. A write error may
 leave an incomplete new file. Invalid dotenv key names fail the command.
 
+### `import-env`
+
+```bash
+secretweaver import-env --from exported.env --output .env.local
+secretweaver import-env --from vercel-export.env --output .env.local --write
+cat exported.env | secretweaver import-env --from - --output .env.local --conflict overwrite --write
+```
+
+Imports **dotenv data**, not arbitrary provider CLI status output. `--from -`
+reads stdin; the command never prompts, so it cannot consume piped secrets as
+answers. The default is a names-only preview and `--conflict keep`. `--write`
+explicitly applies it; `--conflict overwrite` opts into replacing differing
+values; repeat `--overwrite-key NAME` to overwrite only selected keys instead.
+A selected key absent from the input is an error. Empty or masked (`***`/`****`) input values are always skipped,
+including on overwrite. The command rejects malformed, duplicate, NUL-containing,
+non-UTF-8 or over-1-MiB input and does not edit the schema or contact providers.
+It preserves unrelated lines and comments; existing destinations use the
+provider's atomic replacement, while new files are exclusively created. Input
+and output symlink components and `..` are refused. On non-Unix systems an
+ancestor-swap race remains. A concurrent writer can still race the change check;
+coordinate concurrent writers. A new-file write error can leave a partial file,
+and a replacement may report uncertain durability after the commit point.
+The destination contains secrets: check Git tracking and ignore status before
+committing; the command does not modify `.gitignore`. A provider CLI cannot
+recover values the provider refuses to return.
+
 ### `doctor`
 
 ```bash

@@ -62,6 +62,12 @@ enum OutputFormat {
     GithubActions,
 }
 
+#[derive(Clone, Copy, Debug, ValueEnum)]
+enum ImportConflict {
+    Keep,
+    Overwrite,
+}
+
 #[derive(Subcommand)]
 enum Commands {
     /// Initialize a new secretweaver.yaml schema file.
@@ -134,6 +140,24 @@ enum Commands {
         #[arg(short, long, default_value = ".env.example")]
         output: PathBuf,
         /// Create the file; never overwrite an existing path. Without this, only preview.
+        #[arg(long)]
+        write: bool,
+    },
+    /// Preview or merge dotenv content into a chosen local file.
+    ImportEnv {
+        /// Dotenv input file, or - to read stdin.
+        #[arg(long)]
+        from: String,
+        /// Destination dotenv file, relative to the current directory.
+        #[arg(short, long)]
+        output: PathBuf,
+        /// What to do when a destination key already has a different value.
+        #[arg(long, value_enum, default_value = "keep")]
+        conflict: ImportConflict,
+        /// Allow overwriting this specific key (repeatable).
+        #[arg(long)]
+        overwrite_key: Vec<String>,
+        /// Apply the preview; without this flag no file is changed.
         #[arg(long)]
         write: bool,
     },
@@ -217,6 +241,20 @@ async fn run(cli: Cli) -> Result<i32> {
             output,
             write,
         } => onboarding::example(&cli.config, &stage, &output, write),
+        Commands::ImportEnv {
+            from,
+            output,
+            conflict,
+            overwrite_key,
+            write,
+        } => onboarding::import_env(
+            &cli.config,
+            &from,
+            &output,
+            matches!(conflict, ImportConflict::Overwrite),
+            &overwrite_key,
+            write,
+        ),
         Commands::Doctor { stage } => onboarding::doctor(&cli.config, &stage, &cli.format),
         Commands::Info => cmd_info(&cli.config),
         Commands::Completions { shell } => cmd_completions(shell),

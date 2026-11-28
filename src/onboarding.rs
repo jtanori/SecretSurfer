@@ -332,6 +332,99 @@ pub(crate) fn guided_init(
     Ok(0)
 }
 
+const MAX_DOTENV_BYTES: u64 = 1_048_576;
+
+fn read_bounded(reader: impl Read) -> Result<String> {
+    let mut bytes = Vec::new();
+    reader.take(MAX_DOTENV_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_DOTENV_BYTES {
+        bail!("Dotenv input exceeds 1 MiB");
+    }
+    String::from_utf8(bytes).map_err(|_| anyhow::anyhow!("Dotenv input is not UTF-8"))
+}
+
+/// Import is local-only. `--write` is the explicit confirmation; stdin is never
+/// also used for prompts, and neither provider access nor schema edits occur.
+pub(crate) fn import_env(
+    config: &str,
+    from: &str,
+    output: &Path,
+    overwrite: bool,
+    overwrite_keys: &[String],
+    write: bool,
+) -> Result<i32> {
+    let source = if from == "-" {
+        read_bounded(std::io::stdin().lock())?
+    } else {
+        let f = open_input_file(Path::new(from))
+            .map_err(|_| anyhow::anyhow!("Cannot safely open the selected input file"))?;
+        read_bounded(f)?
+    };
+    let dest_path = intended_path(output)?;
+    if let Ok(schema_path) = intended_path(Path::new(config)) {
+        if dest_path == schema_path {
+            bail!("The destination is the schema file; choose a dotenv file instead");
+        }
+    }
+    let existed = match std::fs::symlink_metadata(output) {
+        Ok(_) => true,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(_) => bail!("Cannot inspect the destination path"),
+    };
+    let original = if existed {
+        read_bounded(
+            open_input_file(output)
+                .map_err(|_| anyhow::anyhow!("Cannot safely open the destination file"))?,
+        )?
+    } else {
+        String::new()
+    };
+    let plan =
+        providers::env_file::plan_dotenv_import(&source, &original, overwrite, overwrite_keys).map_err(|_| {
+            anyhow::anyhow!(
+                "Invalid or ambiguous dotenv content, or an overwrite key is absent from the source; nothing was written"
+            )
+        })?;
+    println!(
+        "Import preview for {} (no values shown):",
+        sanitize_display(&output.display().to_string())
+    );
+    for action in &plan.actions {
+        println!("  {}: {}", sanitize_display(&action.name), action.action);
+    }
+    eprintln!("This destination contains secrets. Verify it is ignored by Git and not already tracked; SecretWeaver will not change .gitignore.");
+    if !write {
+        println!("Preview only; pass --write to apply this plan.");
+        return Ok(0);
+    }
+    if !plan.changed {
+        println!("No changes needed.");
+        return Ok(0);
+    }
+    if existed {
+        // Guard stale previews; a non-cooperating writer can still race this
+        // check, so this is not advertised as a compare-and-swap transaction.
+        let current = read_bounded(open_input_file(output).map_err(|_| {
+            anyhow::anyhow!("Destination changed or became inaccessible; refusing to write")
+        })?)?;
+        if current != original {
+            bail!("Destination changed since preview; retry the import");
+        }
+        providers::env_file::replace_existing_dotenv(output, &plan.content)
+            .map_err(|_| anyhow::anyhow!("Could not replace destination; it may have changed, or durability may be uncertain"))?;
+    } else {
+        let mut file = create_new_file(output)
+            .context("Cannot create destination; an existing path is never overwritten")?;
+        file.write_all(plan.content.as_bytes())
+            .context("Destination creation failed; a partial new file may remain")?;
+    }
+    println!(
+        "Import applied to {}.",
+        sanitize_display(&output.display().to_string())
+    );
+    Ok(0)
+}
+
 pub(crate) fn example(config: &str, stage: &str, output: &Path, write: bool) -> Result<i32> {
     let schema = parser::load_schema(Path::new(config)).map_err(|_| {
         anyhow::anyhow!(

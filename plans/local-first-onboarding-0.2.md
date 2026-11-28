@@ -27,11 +27,12 @@ proposes a safe next action and explains what it will do.
 ## Implementation progress
 
 The implementation currently includes a preview/create-only `example`, a
-**local-only** `doctor` with JSON output, and a local-only guided `init` for
-terminal users. `init` keeps its starter template in CI and other nonterminal
-contexts; its wizard does not connect remotes. Remote discovery/diagnostics,
-existing-schema import, dotenv merge, single-secret operations, routing and
-per-provider drift remain to be built. The existing GitHub and Vercel
+**local-only** `doctor` with JSON output, a local-only guided `init` for
+terminal users, and `import-env` for previewing or explicitly merging dotenv
+file/stdin input into a local file. `init` keeps its starter template in CI and
+other nonterminal contexts; its wizard does not connect remotes. Remote
+discovery/diagnostics, existing-schema import, single-secret operations,
+routing and per-provider drift remain to be built. The existing GitHub and Vercel
 `list_keys` implementations aggregate scopes or targets, so a per-provider
 report must not infer precise scoped presence from those lists without
 additional capability-aware design and tests. The acceptance criteria below
