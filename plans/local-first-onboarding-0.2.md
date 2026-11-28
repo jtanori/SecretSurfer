@@ -2,7 +2,7 @@
 
 ## Status and product direction
 
-**Proposal for review; no implementation or release authorization.** The
+**Implementation in progress; no release authorization.** The
 maintainer wants the currently planned v0.2.0 release to include the four
 onboarding/management workflows below and the first four essentials from the
 product review. `secretweaver run -- <command>` with an injected environment
@@ -23,6 +23,17 @@ setup without remotes, credentials or network access, and connect later.
 No remote read occurs before the user chooses a target and consents; no
 secret is uploaded and no remote write occurs automatically. The tool
 proposes a safe next action and explains what it will do.
+
+## Implementation progress
+
+The first implementation slice adds a preview/create-only `example` command
+and a **local-only** `doctor` with JSON output; remote diagnostic checks are
+not implemented. Guided local-first setup, setup/schema import, dotenv merge,
+single-secret operations, routing and per-provider drift remain to be built.
+The existing GitHub and Vercel `list_keys` implementations aggregate scopes
+or targets, so a per-provider report must not infer precise scoped presence
+from those lists without additional capability-aware design and tests.
+The acceptance criteria below are not yet met. `init` remains unchanged.
 
 ## Current state and constraints
 

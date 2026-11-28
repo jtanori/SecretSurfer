@@ -21,6 +21,8 @@ use secretweaver::schema::parser;
 use secretweaver::schema::types::{ProviderConfig, SecretDefinition, SecretWeaverSchema};
 use secretweaver::stage::resolver::{self, SecretRequirement};
 
+mod onboarding;
+
 // ─── CLI Definition ──────────────────────────────────────────
 
 #[derive(Parser)]
@@ -123,6 +125,24 @@ enum Commands {
         #[arg(short, long)]
         stage: String,
     },
+    /// Preview or create a values-free dotenv example for a stage.
+    Example {
+        /// Stage to generate an example for.
+        #[arg(short, long)]
+        stage: String,
+        /// Destination, relative to the current directory.
+        #[arg(short, long, default_value = ".env.example")]
+        output: PathBuf,
+        /// Create the file; never overwrite an existing path. Without this, only preview.
+        #[arg(long)]
+        write: bool,
+    },
+    /// Diagnose a local configuration without contacting providers.
+    Doctor {
+        /// Stage whose local setup should be checked.
+        #[arg(short, long)]
+        stage: String,
+    },
     /// Show schema metadata (project, stages, secrets, groups).
     Info,
     /// Print a shell completion script to stdout (bash, zsh, fish, powershell, elvish).
@@ -178,6 +198,12 @@ async fn run(cli: Cli) -> Result<i32> {
         Commands::List { stage, show_values } => cmd_list(&cli.config, &stage, show_values).await,
         Commands::Generate { key, stdout } => cmd_generate(&cli.config, &key, stdout),
         Commands::Diff { stage } => cmd_diff(&cli.config, &stage).await,
+        Commands::Example {
+            stage,
+            output,
+            write,
+        } => onboarding::example(&cli.config, &stage, &output, write),
+        Commands::Doctor { stage } => onboarding::doctor(&cli.config, &stage, &cli.format),
         Commands::Info => cmd_info(&cli.config),
         Commands::Completions { shell } => cmd_completions(shell),
     }

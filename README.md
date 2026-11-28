@@ -84,6 +84,8 @@ secretweaver validate --stage local -c secretweaver.yaml
 | Command    | Purpose                                              | MVP |
 |------------|------------------------------------------------------|-----|
 | `init`     | Scaffold a starter `secretweaver.yaml`               | ✅  |
+| `example`  | Preview or create an empty-value dotenv example      | ✅  |
+| `doctor`   | Check local setup; report remote checks as unknown   | ✅  |
 | `check`    | Validate the schema file itself (types, refs, cycles)| ✅  |
 | `validate` | Validate a stage's secrets against the schema        | ✅  |
 | `push`     | Push secrets from a `.env` file to the stage provider| ✅  |

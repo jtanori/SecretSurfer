@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `example --stage` previews a values-free dotenv example; `--write` creates
+  a new file without overwriting an existing one or a configured secret file.
+- `doctor --stage` provides local-only schema, dependency and dotenv-path
+  checks. Remote connectivity and permissions remain unknown, and configured
+  shell commands are not run. JSON output is available.
+
 ### Fixed
 
 - **Release workflow provenance and CI configuration** (#73): set the

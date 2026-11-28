@@ -33,6 +33,43 @@ secretweaver init
 Writes a starter `secretweaver.yaml`. Refuses to overwrite an existing file
 (exits 1 with a message). The generated schema passes `secretweaver check`.
 
+### `example`
+
+```bash
+secretweaver example --stage local                         # preview on stdout
+secretweaver example --stage local --write                 # create .env.example
+secretweaver example --stage local --output path --write   # create another file
+```
+
+Includes required, optional and conditionally required keys for the selected
+stage and its inheritance chain, with empty values. It never reads providers
+or copies schema defaults, examples, descriptions, or secret values. The
+preview makes no changes. `--write` is explicit, creates a new file only, and
+refuses existing paths and configured dotenv secret-file destinations; it does
+not merge or overwrite. The output path is relative to the current directory
+and its parent must already exist. Destination paths containing `..` are
+refused; use a direct path instead. On Unix, the directory walk refuses symlink
+components and the new file is mode 0600. On other platforms, symlinks are
+checked before creation, but an ancestor-swap race remains. A write error may
+leave an incomplete new file. Invalid dotenv key names fail the command.
+
+### `doctor`
+
+```bash
+secretweaver doctor --stage local
+secretweaver doctor --stage local --format json
+```
+
+Runs **local-only** schema, dependency, stage and configured dotenv-path
+checks. A missing dotenv file is a warning when configured to be created
+later, otherwise a failure. Provider connectivity and permissions are
+**unknown**, not verified: GitHub, Vercel and shell adapters are not
+contacted or executed. This initial local-only diagnostic does not check
+remote access, PATH, Rust/MSRV, Git, or output-directory writability. JSON
+contains `passed` and `checks` with `check`, `status`, and `detail`; warnings
+and unknown checks do not fail the command. Failures exit 1. Human and JSON
+formats are supported; GitHub Actions format is not yet supported.
+
 ### `check`
 
 ```bash
