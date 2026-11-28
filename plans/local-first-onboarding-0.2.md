@@ -1,4 +1,4 @@
-# Remote-first onboarding and everyday workflows — v0.2.0 proposal
+# Local-first onboarding and everyday workflows — v0.2.0 proposal
 
 ## Status and product direction
 
@@ -15,12 +15,14 @@ changes without learning or editing YAML. The YAML remains a supported,
 reviewable machine-readable contract; it is not the primary user interface.
 A person can still choose to edit it manually.
 
-**Remote first** means the guided experience begins by asking which supported
-remote services and projects the user wants to connect, then discovers what
-is available after consent. It does **not** mean uploading a secret or making
-any other remote write automatically. A user with no remotes, no credentials,
-or an unavailable service can choose a local/manual path and connect later.
-The tool proposes a safe next action and explains what it will do.
+**Local first** means guided setup starts with the project, its stages, and
+existing local dotenv files the user chooses to inspect—or a fresh setup
+when there are none. Only after that does it offer optional remote connection
+and discovery, with explicit consent. A user can complete useful local
+setup without remotes, credentials or network access, and connect later.
+No remote read occurs before the user chooses a target and consents; no
+secret is uploaded and no remote write occurs automatically. The tool
+proposes a safe next action and explains what it will do.
 
 ## Current state and constraints
 
@@ -47,39 +49,43 @@ The tool proposes a safe next action and explains what it will do.
 
 ## User journey and scope
 
-### 1. Guided init: remote first, safe next steps
+### 1. Guided init: local first, safe next steps
 
 `secretweaver init` in a terminal starts a guided setup when no schema
 exists. Proposed interaction:
 
-1. Ask which supported remote to connect (GitHub Actions, Vercel, another
-   configured shell adapter), or choose no remote. Explain permissions and
-   whether the service can return values. Authenticate using existing
-   credential sources or a hidden prompt; never ask for tokens in command
-   arguments, store them in YAML, or print them.
-2. Let the user select or enter a project/repository, environment/target
-   and stage mapping. Separate SecretWeaver stages from provider scopes;
-   never guess that `preview` automatically means `staging`. Preview the
-   selected account/project/targets before any read. On consent, discover
-   supported secret **names and metadata** and present absent, present,
-   withheld, and unknown/incomplete states separately. A provider API may
-   return values in a listing even when discovery only needs names; discard
-   those values, do not display, log, cache, or write them into the schema.
-3. Offer to inspect user-selected local dotenv files, including when a remote
-   is empty or unavailable. Show file paths before reading; do not recurse
-   through the project or read arbitrary files silently. Compare names and
-   presence across sources; existing values remain local and are not copied
-   into YAML, defaults, examples, command output, or remote providers.
-4. Guide stage/secret requirements, provider destinations and optional format
-   hints in plain language. Treat suggestions as suggestions, not facts
-   inferred from a key name or a value. Let the user add names manually or
-   finish with none when starting from scratch.
-5. Show a names-only summary and the generated schema changes. Write the
-   new schema only after confirmation; fail rather than overwrite an existing
-   schema. Then propose the appropriate next steps: supply unavailable
-   values, generate an example, run diagnostics/validation, or preview a
-   sync. **Do not perform these actions or remote writes merely because
-   setup completed.**
+1. Ask about the project and the stages the user wants. Offer to inspect
+   selected local dotenv files; show candidate paths before reading and ask
+   for consent. Do not recurse through the project or read arbitrary files
+   silently. If there are no files, guide the user through a fresh setup;
+   do not require values or create a dotenv file automatically.
+2. Compare discovered names and presence across the selected files and
+   guide the user through secret names, stage requirements and optional
+   format hints in plain language. Treat suggestions as suggestions, not
+   facts inferred from a key name or a value. Let the user add names
+   manually or finish with none. Existing values stay local and are not
+   copied into YAML, defaults, examples, command output, or remote providers.
+3. Once the local setup is understood, offer to connect a supported remote
+   (GitHub Actions, Vercel, or a configured shell adapter), or skip and do it
+   later. Local-only setup must work without credentials or network access.
+   Explain permissions and whether the service can return values. Authenticate
+   using existing credential sources or a hidden prompt; never ask for tokens
+   in command arguments, store them in YAML, or print them.
+4. For each opted-in remote, let the user select or enter the project or
+   repository, environment/target and stage mapping. Separate SecretWeaver
+   stages from provider scopes; never guess that `preview` automatically means
+   `staging`. Preview the selected account/project/targets before any read.
+   On consent, discover supported secret **names and metadata**, compare
+   them with the local setup, and distinguish absent, present, withheld and
+   unknown/incomplete states. A provider API may return values in a listing
+   even when discovery only needs names; discard those values and do not
+   display, log, cache, or write them into the schema.
+5. Guide the user through explicit destination choices, then show a
+   names-only summary and the generated schema changes. Write the new schema
+   only after confirmation; fail rather than overwrite an existing schema.
+   Propose appropriate next steps: supply unavailable values, generate an
+   example, run diagnostics/validation, or preview a sync. **Do not perform
+   these actions or remote writes merely because setup completed.**
 
 When a schema already exists, `init` must not overwrite it; explain the
 available guided add/import/manage paths. For a non-TTY or `--ci`, no prompt
@@ -89,9 +95,10 @@ flags for deterministic automation. No command may hang waiting for a TTY.
 
 ### 2. Import an existing setup
 
-Provide a guided import into a new or existing schema from selected local
-files and supported provider metadata. Show a proposed names/stages/
-destinations mapping and let the user accept, edit or exclude entries.
+Provide a guided import into a new or existing schema, starting with
+selected local files and then optionally adding supported provider metadata
+with consent. Show a proposed names/stages/destinations mapping and let the
+user accept, edit or exclude entries.
 Never invent values for write-only/withheld records. Handle duplicate names,
 differing scopes, partial permissions and provider conflicts explicitly.
 A schema change is opt-in and previewed; no remote write is implied.
@@ -219,7 +226,7 @@ PRs. First review this proposal and settle the decisions below. Then:
 2. **Build the shared safe core:** discovery adapters, names-only plan,
    schema-preserving editing, explicit routing and safe dotenv merge. Test
    legacy-schema compatibility before wiring all user interfaces.
-3. **Implement guided flows and essentials together:** remote-first init,
+3. **Implement guided flows and essentials together:** local-first init,
    existing-setup import, single-secret lifecycle, file/stdin import,
    example generation, doctor, and per-provider drift. Update CLI help,
    tutorials, reference docs and changelog in the same reviewable batch.
@@ -238,8 +245,22 @@ all four essentials work; a user can retain an existing schema and comments;
 no values or credentials leak; destination scope is explicit; denied or
 withheld access is represented truthfully; no remote changes occur without
 confirmation; legacy automation still works; and the full applicable
-release evidence is recorded for the final candidate. Until then, release
-remains **NO-GO**.
+release evidence is recorded for the final candidate. Local-first regression
+coverage must include:
+
+- an empty project completes local setup without credentials, network calls,
+  automatic dotenv creation, or any YAML editing by the user;
+- selected existing dotenv files are read only after the user sees and
+  approves their paths; names/stages are suggested without exposing or
+  copying values into the schema;
+- remote connection is offered **after** local setup and can be skipped;
+  no remote discovery occurs without an explicitly selected target and
+  consent, and no remote writes happen merely from finishing setup;
+- when a remote is connected, withheld, denied and incomplete results are
+  explained without being mistaken for empty or readable values; and
+- CI/non-TTY behavior stays compatible and never waits for user input.
+
+Until all applicable gates are met, release remains **NO-GO**.
 
 ## Decisions to settle before implementation
 
