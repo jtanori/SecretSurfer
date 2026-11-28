@@ -7,10 +7,16 @@ description = "Schema-driven development secrets management"
 license = "MIT"
 readme = "README.md"
 repository = "https://github.com/jtanori/SecretSurfer"
+homepage = "https://github.com/jtanori/SecretSurfer"
 # Publishing to crates.io is an explicit v1.0.0 decision (see docs/engineering/decisions.md ADR-0008).
 publish = false
 keywords = ["secrets", "env", "ci-cd", "security", "cli"]
 categories = ["command-line-utilities"]
+
+# Distribute the CLI with cargo-dist despite the crates.io publishing opt-out.
+# This does not change `publish = false` or publish the crate.
+[package.metadata.dist]
+dist = true
 
 [[bin]]
 name = "secretweaver"
@@ -74,3 +80,7 @@ wiremock = "0.6"
 # rand 0.8/0.9 and would pull a second rand tree into the dev-dependency graph,
 # so moving off ~1.12 means moving rand with it — review both together.
 proptest = "~1.12"
+
+# cargo-dist 0.22.0 invokes `cargo build --profile dist` for release artifacts.
+[profile.dist]
+inherits = "release"

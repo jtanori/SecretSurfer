@@ -15,7 +15,7 @@
 
 name: Release
 permissions:
-  contents: write
+  "contents": "write"
 
 # This task will run whenever you push a git tag that looks like a version
 # like "1.0.0", "v0.1.0-prerelease.1", "my-app/0.1.0", "releases/v1.0.0", etc.
@@ -47,7 +47,7 @@ on:
 jobs:
   # Run 'cargo dist plan' (or host) to determine what tasks we need to do
   plan:
-    runs-on: ubuntu-24.04
+    runs-on: "ubuntu-24.04"
     outputs:
       val: ${{ steps.plan.outputs.manifest }}
       tag: ${{ !github.event.pull_request && github.ref_name || '' }}
@@ -63,7 +63,7 @@ jobs:
         # we specify bash to get pipefail; it guards against the `curl` command
         # failing. otherwise `sh` won't catch that `curl` returned non-0
         shell: bash
-        run: curl --proto '=https' --tlsv1.2 -LsSf https://github.com/axodotdev/cargo-dist/releases/download/v0.22.0/cargo-dist-installer.sh | sh
+        run: "curl --proto '=https' --tlsv1.2 -LsSf https://github.com/axodotdev/cargo-dist/releases/download/v0.22.0/cargo-dist-installer.sh | sh"
       - name: Cache cargo-dist
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -133,10 +133,20 @@ jobs:
       - name: Install dependencies
         run: |
           ${{ matrix.packages_install }}
-      - name: Build artifacts
+      - name: Set source date epoch
+        shell: bash
         run: |
-          # Actually do builds and make zips and whatnot
-          cargo dist build ${{ needs.plan.outputs.tag-flag }} --print=linkage --output-format=json ${{ matrix.dist_args }} > dist-manifest.json
+          set -eu
+          epoch="$(git log -1 --format=%ct "$GITHUB_SHA")"
+          case "$epoch" in ''|*[!0-9]*) echo "invalid source date epoch" >&2; exit 1 ;; esac
+          echo "SOURCE_DATE_EPOCH=$epoch" >> "$GITHUB_ENV"
+      - name: Build artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The wrapper enforces --locked and records the flags actually passed
+          # to Cargo; do not invoke this through `cargo dist` (see the script).
+          bash scripts/build-release-artifacts.sh '${{ join(matrix.targets, '-') }}' ${{ needs.plan.outputs.tag-flag }} --print=linkage --output-format=json ${{ matrix.dist_args }} > dist-manifest.json
           echo "cargo dist ran successfully"
       - id: cargo-dist
         name: Post-build
@@ -154,20 +164,21 @@ jobs:
       - name: Record build inputs
         shell: bash
         run: |
-          # Plan §6 flags/environment class. cargo-dist 0.22.0 does not set
-          # SOURCE_DATE_EPOCH itself, so the tag commit time is resolved here
-          # and exported for the build steps that follow.
-          epoch="$(git log -1 --format=%ct "${{ github.sha }}")"
-          echo "SOURCE_DATE_EPOCH=$epoch" >> "$GITHUB_ENV"
+          # Only deterministic inputs belong here: this file is also rebuilt
+          # and compared byte-for-byte with the published artifact.
+          : "${SOURCE_DATE_EPOCH:?source date epoch was not set}"
+          : "${ImageOS:?runner image OS was not identified}"
+          : "${ImageVersion:?runner image version was not identified}"
           {
             echo "target=${{ join(matrix.targets, '-') }}"
             echo "runner-version=${{ matrix.runner }}"
-            echo "ImageOS=${ImageOS:-unknown}"
-            echo "ImageVersion=${ImageVersion:-unknown}"
-            echo "rustflags=${RUSTFLAGS:-<unset>}"
-            echo "source-date-epoch=$epoch"
-            echo "recorded-at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "ImageOS=$ImageOS"
+            echo "ImageVersion=$ImageVersion"
+            echo "incoming-rustflags=<unset>"
+            echo "source-date-epoch=$SOURCE_DATE_EPOCH"
+            cat "target/distrib/.release-build-evidence-${{ join(matrix.targets, '-') }}"
           } > "target/distrib/BUILD-INPUTS-${{ join(matrix.targets, '-') }}.txt"
+          rm "target/distrib/.release-build-evidence-${{ join(matrix.targets, '-') }}"
       - name: "Upload artifacts"
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -182,7 +193,7 @@ jobs:
     needs:
       - plan
       - build-local-artifacts
-    runs-on: ubuntu-24.04
+    runs-on: "ubuntu-24.04"
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       BUILD_MANIFEST_NAME: target/distrib/global-dist-manifest.json
@@ -203,10 +214,17 @@ jobs:
           pattern: artifacts-*
           path: target/distrib/
           merge-multiple: true
+      - name: Set source date epoch
+        shell: bash
+        run: |
+          set -eu
+          epoch="$(git log -1 --format=%ct "$GITHUB_SHA")"
+          case "$epoch" in ''|*[!0-9]*) echo "invalid source date epoch" >&2; exit 1 ;; esac
+          echo "SOURCE_DATE_EPOCH=$epoch" >> "$GITHUB_ENV"
       - id: cargo-dist
         shell: bash
         run: |
-          cargo dist build ${{ needs.plan.outputs.tag-flag }} --output-format=json --artifacts=global > dist-manifest.json
+          cargo dist build ${{ needs.plan.outputs.tag-flag }} --output-format=json "--artifacts=global" > dist-manifest.json
           echo "cargo dist ran successfully"
 
           # Parse out what we just built and upload it to scratch storage
@@ -218,16 +236,16 @@ jobs:
       - name: Record build inputs
         shell: bash
         run: |
-          epoch="$(git log -1 --format=%ct "${{ github.sha }}")"
-          echo "SOURCE_DATE_EPOCH=$epoch" >> "$GITHUB_ENV"
+          : "${SOURCE_DATE_EPOCH:?source date epoch was not set}"
+          : "${ImageOS:?runner image OS was not identified}"
+          : "${ImageVersion:?runner image version was not identified}"
           {
             echo "target=global"
             echo "runner-version=ubuntu-24.04"
-            echo "ImageOS=${ImageOS:-unknown}"
-            echo "ImageVersion=${ImageVersion:-unknown}"
-            echo "rustflags=${RUSTFLAGS:-<unset>}"
-            echo "source-date-epoch=$epoch"
-            echo "recorded-at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "ImageOS=$ImageOS"
+            echo "ImageVersion=$ImageVersion"
+            echo "environment-rustflags=${RUSTFLAGS:-<unset>}"
+            echo "source-date-epoch=$SOURCE_DATE_EPOCH"
           } > target/distrib/BUILD-INPUTS-global.txt
       - name: "Upload artifacts"
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -247,7 +265,7 @@ jobs:
     if: ${{ always() && needs.plan.outputs.publishing == 'true' && (needs.build-global-artifacts.result == 'skipped' || needs.build-global-artifacts.result == 'success') && (needs.build-local-artifacts.result == 'skipped' || needs.build-local-artifacts.result == 'success') }}
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-    runs-on: ubuntu-24.04
+    runs-on: "ubuntu-24.04"
     outputs:
       val: ${{ steps.host.outputs.manifest }}
     steps:
@@ -291,6 +309,8 @@ jobs:
         run: |
           # Remove the granular manifests
           rm -f artifacts/*-dist-manifest.json
+      - name: Create release checksum manifest
+        run: python3 scripts/write-release-checksums.py artifacts
       - name: Upload to GitHub Release (draft-only)
         run: |
           # Fail closed: the release must exist as a draft before we touch it.
@@ -301,7 +321,6 @@ jobs:
           # creates, publishes or undrafts a release; publication is a manual act.
           test "$(gh release view "${{ needs.plan.outputs.tag }}" --json isDraft --jq .isDraft)" = "true" || { echo "::error::release is no longer a draft after upload; investigate before publishing"; exit 1; }
 
-
   announce:
     needs:
       - plan
@@ -310,7 +329,7 @@ jobs:
     # still allowing individual publish jobs to skip themselves (for prereleases).
     # "host" however must run to completion, no skipping allowed!
     if: ${{ always() && needs.host.result == 'success' }}
-    runs-on: ubuntu-24.04
+    runs-on: "ubuntu-24.04"
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:

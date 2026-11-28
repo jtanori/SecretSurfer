@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Release workflow provenance and CI configuration** (#73): set the
+  source-date epoch before building, include every uploaded asset and each
+  target's build-input record in `SHA256SUMS`, and define the release-derived
+  `dist` Cargo profile. Opt the CLI into cargo-dist without enabling crates.io
+  publishing, use npm-compatible gzip archives on every platform, and correct
+  misplaced toolchain inputs in the CI workflow. The isolated regeneration
+  gate checks the patched workflow even though cargo-dist's raw CI freshness
+  check is disabled. These changes do not by themselves satisfy the remaining
+  release gates.
+
 - **A stored form returned by a provider is never treated as a value** (#8
   live findings): Vercel serves each record's *stored form* — `****` mask
   text under value-masking, an empty string for `sensitive` values it will

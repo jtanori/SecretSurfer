@@ -490,10 +490,15 @@ recorded patch:
     (round-5). Controlled immutable
     images (self-hosted) are the future hardening path; until then the
     release notes state this narrowed claim exactly.
-  - **Flags/environment:** `cargo dist` 0.22.0 (pinned in
-    `dist-workspace.toml`), `--locked`, release profile, `RUSTFLAGS`
-    unset (recorded as empty), `SOURCE_DATE_EPOCH` set to the tag commit
-    time.
+  - **Flags/environment (maintainer clarification):** `cargo dist` 0.22.0
+    (pinned in `dist-workspace.toml`), `--locked`, release-derived dist
+    profile, incoming `RUSTFLAGS` unset, and `SOURCE_DATE_EPOCH` set to the
+    tag commit time. Cargo-dist 0.22.0 itself sets per-target `RUSTFLAGS`;
+    those pinned target-specific values are permitted and the effective
+    value passed to Cargo is recorded per target. Unexpected environment
+    flag overrides are rejected; Brewfile-derived flags are disabled. This
+    clarifies the earlier unset-flags wording, not the same-image rebuild
+    or other release prerequisites.
   All four input classes (tag SHA · toolchain · image per target ·
   flags/env) are recorded in the comparison-table header on #73.
   **Every artifact listed in `SHA256SUMS`** — all five target archives and

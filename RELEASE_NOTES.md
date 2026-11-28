@@ -3,9 +3,9 @@
 The second milestone release: three providers beyond local `.env` files
 (GitHub Actions, Vercel, Shell), multi-provider stage orchestration, stage
 inheritance for requirements and providers, a provider capability contract,
-and a hard "a value is a real secret" write guard — verified by 364
-automated tests and live-provider test runs against real GitHub and Vercel
-projects.
+and a hard "a value is a real secret" write guard. Earlier testing included
+automated checks and live-provider runs against real GitHub and Vercel
+projects; release-candidate verification is tracked separately below.
 
 > **Pre-1.0 milestone release.** Per ADR-0011, the server-side branch
 > protection gate binds the first *production* release (1.0); v0.2.0 keeps
@@ -76,31 +76,77 @@ cleaned up, and a real local value is never deleted or overwritten.
 
 ## Verification
 
-- 364 automated tests (unit, CLI end to end, e2e, fixtures, property)
-  green; fmt and clippy (`-D warnings`) clean.
-- GitHub Actions live push: repeated runs against a throwaway repository —
-  each secret reached exactly one scope (repository / environment).
-- Vercel live checks 5a–5d: 30/30 green (type preservation, never-retarget,
-  withheld-value pull semantics, write guards, the L2 empty-value policy).
+- The #122 pre-merge checks reported 374 automated tests passing, with fmt
+  and clippy (`-D warnings`) clean. This is prior-candidate evidence, not a
+  substitute for checks on the final release commit.
+- Earlier GitHub Actions live push runs used a throwaway repository; earlier
+  Vercel checks 5a–5d reported 30/30 green. These are not the required
+  release-candidate live re-runs.
+- **Audit gate: NO-GO remains in force.** Fixes have landed, but SW-08
+  release-integrity controls and release-candidate evidence in
+  [the audit fix plan](plans/audit-fixes-2026-11.md#7-release-sequence-updates-plansrelease-73md-3)
+  are not yet complete. The workflow now sets `SOURCE_DATE_EPOCH` before
+  building and prepares a `SHA256SUMS` covering the upload set, including
+  all build-input files. A release-build wrapper is intended to enforce
+  `--locked`, reject incoming Rust flag overrides, and record cargo-dist's
+  permitted target-specific `RUSTFLAGS`. The changed workflow, the wrapper
+  with real cargo-dist, and every platform release build still require
+  verification before tagging; local wrapper fixtures are not platform
+  release evidence.
+  Platform planning, blocking fuzz corpus replay, live-provider re-runs,
+  signed release artifacts, and the independent same-image rebuild remain
+  to be verified. Record results against the exact release candidate and tag
+  on #73; do not infer GO from earlier runs.
 
-## Security hardening (v0.2.0 audit)
+### Verify the release assets
 
-An independent security and release-readiness audit of this release
+Before publication, obtain all draft assets and the signed tag on a clean
+machine. Authenticate the maintainer's signing identity independently;
+verify that the tag and manifest were signed by that same identity. With
+`SHA256SUMS`, `SHA256SUMS.sig`, and the listed assets in the current
+folder, use the commands for the selected signing method:
+
+```bash
+git tag -v v0.2.0
+sha256sum -c SHA256SUMS
+# On macOS, if sha256sum is unavailable, use instead:
+# shasum -a 256 -c SHA256SUMS
+# For a GPG signature:
+gpg --verify SHA256SUMS.sig SHA256SUMS
+# Or, for an SSH signature made with namespace secretweaver-release:
+ssh-keygen -Y verify -f "$ALLOWED_SIGNERS" -I "$SIGNER_ID" \
+  -n secretweaver-release -s SHA256SUMS.sig < SHA256SUMS
+```
+
+For SSH, `ALLOWED_SIGNERS` is a trusted allowed-signers file and
+`SIGNER_ID` is the authenticated principal. Compare the release asset list
+with the manifest (including every `BUILD-INPUTS-*.txt`), inspect the build
+inputs against the workflow records, and verify the same-`ImageVersion`
+independent rebuild hash-by-hash. A valid checksum alone does not
+authenticate the manifest. Record the commands, signing identity and results
+on #73 before publication.
+
+## Security hardening (2026-11 audit)
+
+The security and release-readiness audit
 (`docs/engineering/security-audit-2026-11-v0.2.0.md`) raised a NO-GO at
-`9f0edbe` with eleven findings. All are fixed in this release:
+`9f0edbe` with eleven findings. The fixes include:
 
-- **No secret value reaches output or a child process (#102, #104, #105).**
-  `validate` no longer echoes the value it rejected (a length only); every
-  user-controlled string is sanitized before terminal and
-  workflow-command output, so escapes and newlines cannot inject a workflow
-  command; and the shell provider delivers the value on **stdin** — inline
-  `{{value}}` substitution was removed because it put the secret in the
-  child's argv.
-- **Nothing already on disk is lost (#103, #107, #108).** `list` masks a
-  `sensitive: true` `default:`; `env_file` writes are atomic and refuse to
-  follow symlinks out of the trusted directory; rewrites merge in place,
-  keeping your comments, blank lines and order; duplicate keys are an error
-  that names both lines.
+- **Fix default-path secret disclosure (SW-01 and SW-02, #102 and #103).**
+  `validate` no longer echoes rejected secret values in human, JSON or
+  GitHub Actions output; it reports a length instead. `list` masks a
+  `sensitive: true` schema `default:` unless `--show-values` is explicitly
+  requested.
+- **Harden output and child-process boundaries (#104, #105).** User-controlled
+  strings are sanitized in terminal and workflow-command output to prevent
+  escapes or newlines from injecting workflow commands. The shell provider
+  delivers the value on **stdin**; inline `{{value}}` substitution was
+  removed because it put the secret in the child's argv.
+- **Protect local files (#107, #108).** `env_file` writes are atomic and
+  refuse symlinks in the path; rewrites merge in place, keeping comments,
+  blank lines and order. Duplicate keys are an error naming both lines. On
+  non-Unix platforms the symlink checks have a TOCTOU limitation; see the
+  [provider reference](docs/user/reference/providers.md#env_file-details).
 - **Provider boundaries are enforced (#106, #109).** `github_actions`
   validates and percent-encodes every runtime key before building a URL;
   `push` refuses source keys absent from the schema unless
@@ -117,6 +163,9 @@ An independent security and release-readiness audit of this release
 
 - RUSTSEC-2021-0137 (`sodiumoxide` 0.2.0): accepted per ADR-0019, tracked
   by #74, expires 2027-05-15.
+- RUSTSEC-2024-0449 (`unsafe-libyaml` via `serde_yaml`): acknowledged,
+  replacement tracked by #121, expires 2027-02-08. See the exception
+  registry for the current status.
 - Server-side branch protection (ADR-0011): binds the first production
   release; see the note above.
 
