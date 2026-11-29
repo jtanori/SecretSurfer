@@ -2,12 +2,12 @@
 
 ## Status, scope and decision boundary
 
-**Proposed implementation plan; review before treating its design details as
-frozen.** The maintainer asked for a plan for all work needed to finish the
-local-first version and for the relevant issues to be updated. The product
-scope is the existing `plans/local-first-onboarding-0.2.md`. This plan makes
-the remaining design choices explicit so they can be reviewed together, rather
-than discovered over repeated implementation/review rounds.
+**Implementation baseline approved.** The maintainer approved using the
+proposed fail-closed routing, migration and Vercel safety contracts as the
+implementation baseline. The product scope is the existing
+`plans/local-first-onboarding-0.2.md`. Exact UI and editor choices, platform
+risks and release evidence still need review; approval does not authorize a
+release, a gate waiver or live-provider writes.
 
 - Work in the existing task branch `arena/4b3d851f-secretsurfer`; batch the
   related changes into one reviewable PR once the author gate is satisfied.
@@ -53,6 +53,10 @@ incremental changes noted below. Implemented on this branch, **not yet merged**:
   ambiguity. It does **not** compare values or fulfill #16's
   created/updated/unchanged criteria. Report-only `stage:index` identifiers
   are positional and must not be reused as durable write routing identities.
+- A separate draft-only routing validator checks stable IDs and per-stage
+  routes without provider construction or I/O. The normal schema parser still
+  rejects routing and IDs: no CLI command accepts routed schemas until their
+  write paths enforce routes. This is not persistent routing or migration.
 - No guided remote discovery, safe schema amendment, persistent per-secret
   destination routing, or add/set/inspect/remove lifecycle exists yet.
   Existing `push` fans out to every effective provider; inherited providers
@@ -66,10 +70,11 @@ failed intermittently in this environment and passed on retry; do not hide or
 waive it. No GitHub Actions, native platform matrix, rustdoc/doctest, live
 provider checks, or final release evidence is claimed.
 
-## Proposed frozen technical contracts
+## Technical contracts
 
-The following are the recommended choices for review; if changed, revise the
-plan and affected issue acceptance criteria before implementing.
+The routing, migration and Vercel safety contracts below are the approved
+baseline. Record implementation choices and revise the plan if they change;
+other unresolved UI, editor, platform and release decisions remain open.
 
 ### A. Routing and safe compatibility (dependency for guided remote writes)
 
@@ -81,10 +86,13 @@ plan and affected issue acceptance criteria before implementing.
    duplicate/missing IDs, dangling IDs, ambiguous duplicates, and targets not
    effective for the chosen stage before any write. IDs are not secrets.
 2. Proposed representation: `routing.version: "1"` and
-   `routing.stages.<stage>.<secret>: [provider-id, ...]`. Exact serialization
-   and provider-ID field placement must be settled in the design review and
-   tested with every provider variant, including the shell provider's existing
-   `name` field. Explicit empty list means intentionally no destinations;
+   `routing.stages.<stage>.<secret>: [provider-id, ...]`. The draft validator
+   uses an `id` field on each provider, distinct from shell's existing `name`.
+   IDs contain 1–64 ASCII letters, digits, underscores or hyphens. Each stage
+   has an explicit map, including an empty one if no secrets apply. Maps may
+   also explicitly route declared secrets that are not stage-relevant; unknown
+   secret names are rejected. These choices are not yet exposed by the CLI.
+   Explicit empty list means intentionally no destinations;
    absent mapping in an explicitly routed schema is an error, **not** legacy
    fan-out. Every stage-relevant secret, including conditional-only entries,
    has an explicit mapping. Validate route consistency before provider
@@ -284,10 +292,10 @@ Required evidence on the final candidate:
 
 ## Explicit review decisions / external blockers
 
-- Approve or revise routing representation, missing-route behavior,
-  per-provider policy interaction, Vercel retarget/deletion controls, and the
-  proposed lossless-editor/refusal approach. Do not implement a weaker silent
-  fallback to avoid older-client/schema compatibility problems.
+- Review the final per-provider policy interaction and lossless-editor choice.
+  The routing, migration and Vercel safety contracts are approved as the
+  baseline; do not implement a weaker silent fallback to avoid older-client
+  or schema compatibility problems.
 - Confirm exact user-facing names, TTY versus CI opt-ins and how a user sees
   target IDs without memorizing them; default is guided and values remain
   hidden. Ensure any standalone selected-target flag binds a concrete target,

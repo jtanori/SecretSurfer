@@ -2,4 +2,5 @@
 
 pub mod dependency;
 pub mod parser;
+pub mod routing;
 pub mod types;
