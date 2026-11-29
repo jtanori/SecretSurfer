@@ -1,4 +1,4 @@
-//! Early, local-only onboarding helpers. None of these commands contacts a provider.
+//! Onboarding helpers. Remote diagnostics are explicitly opt-in.
 
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
@@ -666,6 +666,78 @@ pub(crate) async fn provider_status(
     Ok(if incomplete { 1 } else { 0 })
 }
 
+// Inspect PATH without executing anything found there. This is only a hint:
+// aliases, shell functions, Windows extensions, ACLs and filesystem races can
+// make a shell resolve or execute a different command.
+fn path_candidate(name: &str, path: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
+    let path = path?;
+    std::env::split_paths(path).find_map(|directory| {
+        let directory = if directory.as_os_str().is_empty() {
+            PathBuf::from(".")
+        } else {
+            directory
+        };
+        let candidate = directory.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+        let metadata = std::fs::metadata(&candidate).ok()?;
+        if !metadata.is_file() {
+            return None;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if metadata.permissions().mode() & 0o111 == 0 {
+                return None;
+            }
+        }
+        Some(candidate)
+    })
+}
+
+fn environment_checks() -> Vec<(&'static str, &'static str, &'static str)> {
+    let path = std::env::var_os("PATH");
+    let path = path.as_deref();
+    let executable = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.canonicalize().ok());
+    let candidate = path_candidate("secretweaver", path).and_then(|p| p.canonicalize().ok());
+    let binary = match (executable, candidate) {
+        (Some(current), Some(found)) if current == found => (
+            "PATH",
+            "pass",
+            "The first executable candidate on PATH matches this binary; shell resolution can differ.",
+        ),
+        (Some(_), Some(_)) => (
+            "PATH",
+            "warning",
+            "A different SecretWeaver binary appears first on PATH; check your installation and shell resolution.",
+        ),
+        _ => (
+            "PATH",
+            "warning",
+            "Could not match this binary to a PATH candidate; check PATH or use its explicit path.",
+        ),
+    };
+    let git = if path_candidate("git", path).is_some() {
+        (
+            "Git",
+            "pass",
+            "A Git executable candidate was found on PATH; it was not run.",
+        )
+    } else {
+        (
+            "Git",
+            "warning",
+            "No Git executable candidate was found on PATH; install Git if needed.",
+        )
+    };
+    let rust = if path_candidate("rustc", path).is_some() {
+        ("Rust/MSRV", "unknown", "A rustc candidate was found, but its version and MSRV were not checked. Run rustc --version if building from source; Rust 1.89 or later is required.")
+    } else {
+        ("Rust/MSRV", "unknown", "No rustc candidate was found on PATH; Rust 1.89 or later is needed only when building from source.")
+    };
+    vec![binary, git, rust]
+}
+
 pub(crate) async fn doctor(
     config: &str,
     stage: &str,
@@ -677,7 +749,7 @@ pub(crate) async fn doctor(
     }
     // Deliberately use static messages: malformed schemas and provider errors
     // may contain literal values or credentials, which must not be echoed.
-    let mut checks: Vec<(&str, &str, &str)> = Vec::new();
+    let mut checks = environment_checks();
     let mut targets: Vec<serde_json::Value> = Vec::new();
     let mut remote_checks: Vec<serde_json::Value> = Vec::new();
     let mut failed = false;

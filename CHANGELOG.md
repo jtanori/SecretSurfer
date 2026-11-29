@@ -20,7 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a new file without overwriting an existing one or a configured secret file.
 - `doctor --stage` checks local setup and optionally checks configured GitHub
   and Vercel project connectivity with `--check-remotes`. Secret permissions
-  remain unknown; shell commands are never run. JSON output is available.
+  remain unknown; shell commands are never run. It also inspects PATH for
+  SecretWeaver, Git and Rust candidates without executing them; Rust version
+  and output-directory writability are not yet checked. JSON is available.
 - `diff --per-provider` reports stage-relevant names per provider and scope;
   remote reads require `--include-remote`, unknown states fail the report,
   and values are never compared.

@@ -99,18 +99,25 @@ secretweaver doctor --stage local
 secretweaver doctor --stage production --check-remotes --format json
 ```
 
-By default, checks only local schema, dependencies, stage and configured
-dotenv paths and lists configured provider targets (including inherited
-ones). A missing dotenv file is a warning when configured to be created later,
-otherwise a failure. `--check-remotes` explicitly opts in to read-only
+By default, checks the local schema, dependencies, stage, configured dotenv
+paths and PATH candidates, and lists configured provider targets (including
+inherited ones). A missing dotenv file is a warning when configured to be
+created later, otherwise a failure. `--check-remotes` explicitly opts in to read-only
 project/repository connectivity checks for **all** listed GitHub and Vercel
 providers in the stage's inheritance chain. Check the default report before
 opting in. A reachable project does not establish secret read or write
 permissions; they remain unknown. A failed or unavailable requested check
 exits 1. Shell adapters are never executed by doctor, even with this flag.
 
-PATH, Rust/MSRV, Git, and output-directory writability are not checked. JSON
-contains `passed`, `checks`, `configured_providers`, and `remote_checks`;
+Doctor inspects PATH for the first SecretWeaver executable candidate and for
+Git and Rust compiler candidates, without running any of them. Missing tools or
+a different SecretWeaver candidate are warnings; a Rust candidate's version
+and MSRV remain unknown. Rust 1.89 or later is needed to build from source,
+not to run the installed binary. These are hints, not proof of shell resolution,
+identity or executability: aliases, shell functions, platform extensions, ACLs
+and races can change the result. Output-directory writability is not checked.
+
+JSON contains `passed`, `checks`, `configured_providers`, and `remote_checks`;
 warnings and unknown checks not explicitly requested do not fail the command.
 Human and JSON formats are supported; GitHub Actions format is not yet
 supported.

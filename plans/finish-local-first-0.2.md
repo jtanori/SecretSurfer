@@ -26,9 +26,10 @@ than discovered over repeated implementation/review rounds.
   adapter can be used only after an explicit warning and user opt-in; its
   arbitrary commands cannot honestly be promised read-only.
 
-## Baseline on this branch (head `4ab3b5711b5ebd2722017e5f78bad4c57b4e0f8c`)
+## Baseline on this branch
 
-Implemented locally and pushed, **not yet merged**:
+Feature baseline `4ab3b5711b5ebd2722017e5f78bad4c57b4e0f8c`, with subsequent
+incremental changes noted below. Implemented on this branch, **not yet merged**:
 
 - Terminal-only local `init` asks before reading selected dotenv files,
   discovers names, previews a values-free schema and creates it only after
@@ -44,8 +45,9 @@ Implemented locally and pushed, **not yet merged**:
   it; existing-file merge/overwrite choices are not implemented.
 - `doctor` checks local configuration and optionally, explicitly checks
   GitHub/Vercel project connectivity; this does not prove secret read or write
-  permissions. Shell commands are not run. PATH, Git, MSRV and output-path
-  diagnostics are still missing from #18.
+  permissions. Shell commands are not run. PATH hints for the running binary,
+  Git and rustc are inspected without executing them; actual shell resolution,
+  Rust/MSRV and output-path writability remain unverified for #18.
 - `diff --per-provider` reports names/presence by local/GitHub/Vercel scope;
   remote reads are opt-in, with unknown on denial, incomplete pages and
   ambiguity. It does **not** compare values or fulfill #16's

@@ -209,6 +209,103 @@ fn doctor_is_local_only_and_reports_remote_as_unknown() {
 }
 
 #[test]
+fn doctor_reports_missing_path_tools_without_requiring_them() {
+    let dir = fixture();
+    let empty_path = dir.path().join("empty-path");
+    fs::create_dir(&empty_path).unwrap();
+    let output = sw(&dir)
+        .env("PATH", &empty_path)
+        .args(["doctor", "--stage", "local", "--format", "json"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let json: serde_json::Value = serde_json::from_slice(&output).unwrap();
+    let checks = json["checks"].as_array().unwrap();
+    for (name, status) in [
+        ("PATH", "warning"),
+        ("Git", "warning"),
+        ("Rust/MSRV", "unknown"),
+    ] {
+        assert!(checks
+            .iter()
+            .any(|c| c["check"] == name && c["status"] == status));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn doctor_inspects_path_without_running_tools() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = fixture();
+    let tools = dir.path().join("tools");
+    fs::create_dir(&tools).unwrap();
+    for name in ["secretweaver", "git", "rustc"] {
+        let file = tools.join(name);
+        fs::write(&file, "#!/bin/sh\n/usr/bin/touch executed\n").unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let output = sw(&dir)
+        .env("PATH", &tools)
+        .args(["doctor", "--stage", "local", "--format", "json"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let json: serde_json::Value = serde_json::from_slice(&output).unwrap();
+    let checks = json["checks"].as_array().unwrap();
+    for (name, status) in [
+        ("PATH", "warning"),
+        ("Git", "pass"),
+        ("Rust/MSRV", "unknown"),
+    ] {
+        assert!(checks
+            .iter()
+            .any(|c| c["check"] == name && c["status"] == status));
+    }
+    assert!(!dir.path().join("executed").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn doctor_finds_the_running_binary_after_non_executable_candidates() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    let dir = fixture();
+    let first = dir.path().join("first");
+    let second = dir.path().join("second");
+    fs::create_dir(&first).unwrap();
+    fs::create_dir(&second).unwrap();
+    fs::write(first.join("secretweaver"), "not executable").unwrap();
+    fs::set_permissions(
+        first.join("secretweaver"),
+        fs::Permissions::from_mode(0o644),
+    )
+    .unwrap();
+    symlink(
+        env!("CARGO_BIN_EXE_secretweaver"),
+        second.join("secretweaver"),
+    )
+    .unwrap();
+    let path = std::env::join_paths([&first, &second]).unwrap();
+    let output = sw(&dir)
+        .env("PATH", path)
+        .args(["doctor", "--stage", "local", "--format", "json"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let json: serde_json::Value = serde_json::from_slice(&output).unwrap();
+    assert!(json["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|c| c["check"] == "PATH" && c["status"] == "pass"));
+}
+
+#[test]
 fn doctor_reports_bad_stage_and_bad_schema_as_failure_in_json() {
     let dir = fixture();
     let output = sw(&dir)
