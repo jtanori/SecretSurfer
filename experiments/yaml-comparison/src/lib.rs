@@ -14,6 +14,7 @@ mod tests {
     fn saneyaml_candidate(source: &str) -> Result<String, String> {
         let plan = propose(source).map_err(|_| "legacy parse failed")?;
         let mut edit = saneyaml::edit(source).map_err(|_| "edit parse failed")?;
+        let before_provider = edit.as_source().to_owned();
         edit.insert(
             ConfigPath::new([
                 PathSegment::from("stages"),
@@ -25,16 +26,40 @@ mod tests {
             "provider-1",
         )
         .map_err(|_| "provider insertion failed")?;
+        require_single_insertion(&before_provider, edit.as_source())?;
+        let before_routing = edit.as_source().to_owned();
         edit.insert(
             ConfigPath::root(),
             "routing",
             json!({"version": "1", "stages": {"local": {"API_KEY": ["provider-1"]}}}),
         )
         .map_err(|_| "routing insertion failed")?;
+        require_single_insertion(&before_routing, edit.as_source())?;
         let candidate = edit.finish().map_err(|_| "finish failed")?;
         plan.verify_candidate_semantics(&candidate)
             .map_err(|_| "candidate semantics differ")?;
         Ok(candidate)
+    }
+
+    // An insertion-only check on each operation, not a comment safety proof
+    // or a substitute for the original-offset witness used by the other probe.
+    fn require_single_insertion(before: &str, after: &str) -> Result<(), String> {
+        let inserted = after
+            .len()
+            .checked_sub(before.len())
+            .ok_or("removed bytes")?;
+        if inserted == 0 {
+            return Err("did not insert bytes".into());
+        }
+        let prefix = before
+            .bytes()
+            .zip(after.bytes())
+            .take_while(|(a, b)| a == b)
+            .count();
+        if before.as_bytes()[prefix..] != after.as_bytes()[prefix + inserted..] {
+            return Err("changed original bytes".into());
+        }
+        Ok(())
     }
 
     #[test]
@@ -79,6 +104,13 @@ mod tests {
         assert!(out.contains("# tail\n"));
         let comment = out.find("# tail").unwrap();
         let routing = out.find("routing:").unwrap();
-        assert!(comment < routing, "tail placement changed; re-review this case");
+        println!("Synthetic tail candidate:\n{out}");
+        // Upstream 0.3.1 currently puts the new routing block *before* the
+        // old trailing comment. The comment can consequently appear attached
+        // to the newly inserted block; semantic equality does not detect this.
+        assert!(
+            routing < comment,
+            "tail placement changed; re-review this case"
+        );
     }
 }

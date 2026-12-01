@@ -15,6 +15,8 @@ jobs:
   published-crates:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      CARGO_TARGET_DIR: ${{ runner.temp }}/yaml-research-target
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -57,3 +59,64 @@ jobs:
         if: always()
         shell: bash
         run: python3 scripts/yaml-comparison-evidence.py
+  msrv-comparison:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      RUSTUP_TOOLCHAIN: '1.89.0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: '1.89.0'
+      - name: Test locked comparison at MSRV
+        shell: bash
+        run: |
+          set +e
+          cargo test --locked --manifest-path experiments/yaml-comparison/Cargo.toml > "$RUNNER_TEMP/msrv-test.log" 2>&1
+          code=$?
+          cat "$RUNNER_TEMP/msrv-test.log"
+          python3 - <<'PY'
+          import base64, gzip, os
+          from pathlib import Path
+          data = (Path(os.environ['RUNNER_TEMP']) / 'msrv-test.log').read_bytes()[-12000:]
+          print('::notice title=RESEARCH_TEST_MSRV::' + base64.b64encode(gzip.compress(data, mtime=0)).decode())
+          PY
+          exit "$code"
+  audit-comparison:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_AUDIT_VERSION: '0.22.2'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Restore cargo-audit cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: audit
+          cache-targets: 'false'
+          save-if: 'false'
+      - name: Install cargo-audit if needed
+        run: |
+          set -eu
+          if ! command -v cargo-audit >/dev/null 2>&1 || ! cargo audit --version | grep -q "cargo-audit ${CARGO_AUDIT_VERSION}"; then
+            cargo install cargo-audit --locked --quiet --version "${CARGO_AUDIT_VERSION}"
+          fi
+      - name: Audit the locked research graph
+        shell: bash
+        run: |
+          set +e
+          cargo audit --file experiments/yaml-comparison/Cargo.lock > "$RUNNER_TEMP/research-audit.log" 2>&1
+          code=$?
+          cat "$RUNNER_TEMP/research-audit.log"
+          python3 - <<'PY'
+          import base64, gzip, os
+          from pathlib import Path
+          data = (Path(os.environ['RUNNER_TEMP']) / 'research-audit.log').read_bytes()[-12000:]
+          print('::notice title=RESEARCH_AUDIT::' + base64.b64encode(gzip.compress(data, mtime=0)).decode())
+          PY
+          exit "$code"
