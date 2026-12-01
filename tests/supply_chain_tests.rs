@@ -79,3 +79,62 @@ fn artifact_actions_are_pinned_as_a_matched_pair() {
         "upload v{u} / download v{d} is not the matched pair (same-day joint releases)"
     );
 }
+
+/// The root toolchain overrides rustup's default. Installing a component for
+/// stable does not install it for the pinned toolchain actually running cargo.
+#[test]
+fn ci_formatter_and_clippy_install_components_for_the_pinned_toolchain() {
+    let toolchain = std::fs::read_to_string("rust-toolchain.toml").unwrap();
+    let channel = toolchain
+        .lines()
+        .find_map(|line| {
+            let (key, value) = line.trim().split_once('=')?;
+            (key.trim() == "channel").then(|| value.trim().trim_matches('"').to_string())
+        })
+        .expect("pinned channel is missing");
+    let workflow: serde_yaml::Value =
+        serde_yaml::from_str(&std::fs::read_to_string(".github/workflows/ci.yml").unwrap())
+            .unwrap();
+    assert!(
+        workflow["env"]["RUSTUP_TOOLCHAIN"].is_null(),
+        "workflow overrides the pinned toolchain"
+    );
+    for (job, component) in [
+        ("fmt", "rustfmt"),
+        ("fmt-fix", "rustfmt"),
+        ("clippy", "clippy"),
+    ] {
+        let job_config = &workflow["jobs"][job];
+        assert!(
+            job_config["env"]["RUSTUP_TOOLCHAIN"].is_null(),
+            "{job} overrides the pinned toolchain"
+        );
+        let steps = job_config["steps"]
+            .as_sequence()
+            .expect("job steps missing");
+        let installs: Vec<_> = steps
+            .iter()
+            .filter(|step| {
+                step["uses"]
+                    .as_str()
+                    .is_some_and(|action| action.starts_with("dtolnay/rust-toolchain@"))
+            })
+            .collect();
+        assert_eq!(installs.len(), 1, "{job} needs one toolchain installer");
+        assert_eq!(
+            installs[0]["with"]["toolchain"].as_str(),
+            Some(channel.as_str()),
+            "{job} must install the root-pinned toolchain"
+        );
+        let components = installs[0]["with"]["components"]
+            .as_str()
+            .expect("component missing");
+        assert!(
+            components
+                .split(',')
+                .map(str::trim)
+                .any(|name| name == component),
+            "{job} does not install {component}"
+        );
+    }
+}

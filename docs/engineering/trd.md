@@ -78,8 +78,10 @@ changes the behavior of legacy operations that relied on redirects or oversized
 listings. API-base credentials, queries and fragments are not accepted in
 discovery; non-loopback cleartext is refused.
 
-Doctor's explicit `--example-output` check reports protected or unsafe path
-preflights without reading the output or writing a probe. Unix asks the OS for
+Doctor's explicit `--example-output` and `--import-output` checks report unsafe
+path preflights without reading the output or writing a probe. The example check
+protects configured secret files as well as the schema; the import check allows
+configured dotenv files but protects the schema. Unix asks the OS for
 effective-user directory write/search access, which is advisory rather than a
 safe-write guarantee; non-Unix access is unknown, with hard-link and path-race
 limitations. See the CLI reference for precise exit and platform behavior.

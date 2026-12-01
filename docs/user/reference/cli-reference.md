@@ -184,6 +184,7 @@ independently verified. Discovery output is human-only after selection.
 ```bash
 secretweaver doctor --stage local
 secretweaver doctor --stage local --example-output .env.example
+secretweaver doctor --stage local --import-output .env.local
 secretweaver doctor --stage production --check-remotes --format json
 ```
 
@@ -214,8 +215,17 @@ platforms this check is unknown. An access pass is only a point-in-time hint,
 not proof of a safe or successful write: filesystem restrictions, race
 conditions, quotas and existing contents still matter. Non-Unix hard-link
 aliases cannot be reliably identified by this check. A detected unsafe path or
-denied Unix directory access exits 1. Without this option output paths and
-writability are not checked.
+denied Unix directory access exits 1.
+
+`--import-output PATH` performs the same advisory path and parent-access checks
+for a prospective `import-env` destination, without reading it or creating a
+probe. It refuses a known schema alias, including Unix hard links, but allows a
+configured dotenv file as a destination. Existing files are warnings: preview
+conflicts before applying. On non-Unix, hard-link identity is unknown and
+changes to existing destinations remain preview-only. Both options may be used
+together. Without the corresponding option a particular output path and its
+writability are not checked; neither diagnostic authorizes a write or removes
+concurrent-change risks.
 
 JSON contains `passed`, `checks`, `configured_providers`, and `remote_checks`;
 warnings and unknown checks not explicitly requested do not fail the command.

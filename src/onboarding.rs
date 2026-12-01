@@ -1722,24 +1722,17 @@ fn environment_checks() -> Vec<(&'static str, &'static str, &'static str)> {
     vec![binary, git, rust]
 }
 
-// A no-write path diagnostic for `example`, not authorization to write. It
-// intentionally does not read an existing output file or trust mode bits as a
-// proof of access. All identity/path checks can race another process.
-fn example_output_checks(
-    config: &str,
-    schema: &secretweaver::schema::types::SecretWeaverSchema,
-    output: &Path,
-) -> Vec<(&'static str, &'static str, &'static str)> {
+// Advisory only: metadata is checked without opening the selected output, and
+// all path components can change after inspection. `None` means unsafe or
+// inaccessible; `Some(true)` means a regular file currently exists.
+fn inspect_output_components(output: &Path) -> Option<bool> {
     use std::path::Component;
-    let invalid = || {
-        vec![("example output path", "fail", "The selected example path is unsafe or its parent is missing/inaccessible; choose a direct path in an existing directory without symlinks or '..'.")]
-    };
     if !matches!(output.components().next_back(), Some(Component::Normal(_)))
         || output
             .components()
             .any(|c| matches!(c, Component::ParentDir))
     {
-        return invalid();
+        return None;
     }
     let mut probe = PathBuf::new();
     let components: Vec<_> = output.components().collect();
@@ -1747,16 +1740,32 @@ fn example_output_checks(
     for (index, component) in components.iter().enumerate() {
         probe.push(component.as_os_str());
         match std::fs::symlink_metadata(&probe) {
-            Ok(md) if md.file_type().is_symlink() => return invalid(),
-            Ok(md) if index + 1 < components.len() && !md.is_dir() => return invalid(),
-            Ok(md) if index + 1 == components.len() && !md.is_file() => return invalid(),
+            Ok(md) if md.file_type().is_symlink() => return None,
+            Ok(md) if index + 1 < components.len() && !md.is_dir() => return None,
+            Ok(md) if index + 1 == components.len() && !md.is_file() => return None,
             Ok(_) if index + 1 == components.len() => exists = true,
             Ok(_) => {}
             Err(err)
                 if index + 1 == components.len() && err.kind() == std::io::ErrorKind::NotFound => {}
-            Err(_) => return invalid(),
+            Err(_) => return None,
         }
     }
+    Some(exists)
+}
+
+// No-write diagnostics, not authorization to write. Neither reads an existing
+// output file or proves access; all identity/path checks can race.
+fn example_output_checks(
+    config: &str,
+    schema: &secretweaver::schema::types::SecretWeaverSchema,
+    output: &Path,
+) -> Vec<(&'static str, &'static str, &'static str)> {
+    let invalid = || {
+        vec![("example output path", "fail", "The selected example path is unsafe or its parent is missing/inaccessible; choose a direct path in an existing directory without symlinks or '..'.")]
+    };
+    let Some(exists) = inspect_output_components(output) else {
+        return invalid();
+    };
     let intended = match intended_path(output) {
         Ok(p) => p,
         Err(_) => return invalid(),
@@ -1792,11 +1801,56 @@ fn example_output_checks(
     vec![path_check, example_output_access(parent)]
 }
 
+fn import_output_checks(
+    config: &str,
+    output: &Path,
+) -> Vec<(&'static str, &'static str, &'static str)> {
+    let invalid = || {
+        vec![("import output path", "fail", "The selected import path is unsafe or its parent is missing/inaccessible; choose a direct path in an existing directory without symlinks or '..'.")]
+    };
+    let Some(exists) = inspect_output_components(output) else {
+        return invalid();
+    };
+    let intended = match intended_path(output) {
+        Ok(path) => path,
+        Err(_) => return invalid(),
+    };
+    if same_destination(output, &intended, Path::new(config)) {
+        return vec![(
+            "import output path",
+            "fail",
+            "The selected import path matches the schema; choose a separate dotenv destination.",
+        )];
+    }
+    let path_check = if exists {
+        #[cfg(unix)]
+        {
+            ("import output path", "warning", "The import destination exists. Preview its conflicts before writing; identity and concurrent changes remain risks.")
+        }
+        #[cfg(not(unix))]
+        {
+            ("import output path", "warning", "Existing-file import changes are preview-only on this platform; hard-link identity is not verified.")
+        }
+    } else {
+        ("import output path", "pass", "The import destination is currently absent and does not match the known schema path. This is not a write authorization.")
+    };
+    let parent = output
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let (_, status, message) = example_output_access(parent);
+    vec![path_check, ("import output access", status, message)]
+}
+
 #[cfg(unix)]
 fn example_output_access(parent: &Path) -> (&'static str, &'static str, &'static str) {
     use std::os::unix::ffi::OsStrExt;
     let Ok(path) = std::ffi::CString::new(parent.as_os_str().as_bytes()) else {
-        return ("example output access", "unknown", "Cannot check output-directory access; try the example preview and inspect permissions.");
+        return (
+            "example output access",
+            "unknown",
+            "Cannot check output-directory access; try a preview and inspect permissions.",
+        );
     };
     // No file is created. AT_EACCESS checks effective credentials rather than
     // the real UID. This is advisory and says nothing about subsequent races,
@@ -1820,7 +1874,11 @@ fn example_output_access(parent: &Path) -> (&'static str, &'static str, &'static
 
 #[cfg(not(unix))]
 fn example_output_access(_: &Path) -> (&'static str, &'static str, &'static str) {
-    ("example output access", "unknown", "Directory writability is not verified on this platform; inspect access and use an example preview.")
+    (
+        "example output access",
+        "unknown",
+        "Directory writability is not verified on this platform; inspect access and use a preview.",
+    )
 }
 
 pub(crate) async fn doctor(
@@ -1829,6 +1887,7 @@ pub(crate) async fn doctor(
     format: &OutputFormat,
     check_remotes: bool,
     example_output: Option<&Path>,
+    import_output: Option<&Path>,
 ) -> Result<i32> {
     if matches!(format, OutputFormat::GithubActions) {
         bail!("doctor supports human and json output");
@@ -1852,6 +1911,11 @@ pub(crate) async fn doctor(
             checks.push(("schema", "pass", "Schema is readable and valid."));
             if let Some(output) = example_output {
                 let output_checks = example_output_checks(config, &schema, output);
+                failed |= output_checks.iter().any(|(_, status, _)| *status == "fail");
+                checks.extend(output_checks);
+            }
+            if let Some(output) = import_output {
+                let output_checks = import_output_checks(config, output);
                 failed |= output_checks.iter().any(|(_, status, _)| *status == "fail");
                 checks.extend(output_checks);
             }

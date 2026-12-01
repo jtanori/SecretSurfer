@@ -51,14 +51,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and Vercel project connectivity with `--check-remotes`. Secret permissions
   remain unknown; shell commands are never run. It also inspects PATH for
   SecretWeaver, Git and Rust candidates without executing them; Rust version
-  remains unknown. `--example-output` offers a no-write path check and an
-  advisory Unix directory-access check. JSON is available.
+  remains unknown. `--example-output` and `--import-output` offer no-write
+  path checks and advisory Unix directory-access checks. JSON is available.
 - `diff --per-provider` reports stage-relevant names per provider and scope;
   remote reads require `--include-remote`, unknown states fail the report,
   and values are never compared.
 
 ### Fixed
 
+- CI formatting and Clippy jobs install their components for the repository's
+  pinned Rust toolchain, including the arena-branch formatting helper. The
+  separate dependency-audit gate remains in force.
 - GitHub and Vercel clients no longer follow HTTP redirects, preventing
   credential-bearing requests from being forwarded to an unreviewed endpoint.
   Configure the final API base explicitly. Remote listing responses are now

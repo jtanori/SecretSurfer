@@ -210,6 +210,9 @@ enum Commands {
         /// Inspect this prospective example output path without creating or reading it.
         #[arg(long)]
         example_output: Option<PathBuf>,
+        /// Inspect this prospective import destination without creating or reading it.
+        #[arg(long)]
+        import_output: Option<PathBuf>,
     },
     /// Show schema metadata (project, stages, secrets, groups).
     Info,
@@ -342,6 +345,7 @@ async fn run(cli: Cli) -> Result<i32> {
             stage,
             check_remotes,
             example_output,
+            import_output,
         } => {
             onboarding::doctor(
                 &cli.config,
@@ -349,6 +353,7 @@ async fn run(cli: Cli) -> Result<i32> {
                 &cli.format,
                 check_remotes,
                 example_output.as_deref(),
+                import_output.as_deref(),
             )
             .await
         }

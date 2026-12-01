@@ -54,9 +54,10 @@ incremental changes noted below. Implemented on this branch, **not yet merged**:
   GitHub/Vercel project connectivity; this does not prove secret read or write
   permissions. Shell commands are not run. PATH hints for the running binary,
   Git and rustc are inspected without executing them; actual shell resolution
-  and Rust/MSRV remain unverified. `--example-output` checks a selected example
-  path without reads/writes and uses an advisory Unix effective-access check;
-  non-Unix access and hard-link safety remain unknown for #18.
+  and Rust/MSRV remain unverified. `--example-output` and `--import-output`
+  check selected output paths without reading those outputs or writing, using an
+  advisory Unix effective-access check. Non-Unix access and hard-link safety
+  remain unknown for #18.
 - `diff --per-provider` reports names/presence by local/GitHub/Vercel scope;
   remote reads are opt-in, with unknown on denial, incomplete pages and
   ambiguity. A separate `diff --compare-from FILE --compare-to FILE` compares
@@ -121,8 +122,13 @@ Local checks on the current branch used the unofficial isolated Rust 1.97
 repack: fmt, clippy, non-doctest unit/integration tests and mocked providers
 passed. The existing `write_atomic_is_component_swap_resistant` race test has
 failed intermittently in this environment and passed on retry; do not hide or
-waive it. No GitHub Actions, native platform matrix, rustdoc/doctest, live
-provider checks, or final release evidence is claimed.
+waive it. GitHub Actions has resumed running, but the latest inspected branch
+run reported formatting/Clippy component-installation failures and an audit
+failure reporting a vulnerability. A fix for the component configuration is
+included in this batch; it needs a new hosted run. The precise audit advisory
+is not yet confirmed because hosted logs were inaccessible from this sandbox.
+No complete passing Actions run, native platform matrix, local rustdoc/doctest,
+live provider checks, or final release evidence is claimed for this batch.
 
 ## Technical contracts
 

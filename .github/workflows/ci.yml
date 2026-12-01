@@ -135,9 +135,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Cargo uses the pinned root toolchain, not the separately installed stable.
+      # Keep this version aligned with rust-toolchain.toml and fmt-fix.
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
-          toolchain: stable
+          toolchain: "1.97.0"
           components: rustfmt
       # `cargo fmt` compiles nothing: restore the registry only and never
       # write, so this job cannot replace the shared `debug` snapshot with a
@@ -162,9 +164,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Match the toolchain actually selected by the root rust-toolchain.toml.
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
-          toolchain: stable
+          toolchain: "1.97.0"
           components: clippy
       # Own cache: clippy-driver artifacts are keyed differently from rustc
       # ones, so sharing `debug` would restore nothing useful for this job
@@ -344,9 +347,10 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Match the pinned formatter used by the fmt gate.
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
-          toolchain: stable
+          toolchain: "1.97.0"
           components: rustfmt
       - name: Restore cargo cache (registry only)
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
