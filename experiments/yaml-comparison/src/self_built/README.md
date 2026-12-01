@@ -5,90 +5,103 @@ connected to the CLI, filesystem, provider APIs, or production dependency graph.
 It is not approved for user schemas. `grammar.rs` uses only Rust's standard
 library; `mod.rs` uses SecretWeaver's existing migration plan and verifier. The
 comparison crate that hosts these tests also depends on the other editor
-candidates, but this prototype does not call those editor libraries.
+candidates, but the prototype does not call those editor APIs. A bounded test
+uses `saneyaml` as a second parser, not as a production dependency or security
+attestation.
 
-## Experiment contract (intentionally restrictive)
+## Experimental accepted grammar
 
-The recognizer consumes the **whole** input, with no ignored lines. It accepts
-at most 64 KiB of ASCII, only LF line endings and a required final LF. Fixed
-order and exactly the following indentation and field spelling are required:
+The recognizer consumes the **whole input**, with no ignored nonblank lines.
+It accepts at most 64 KiB, a final line ending, and consistently either LF or
+CRLF. It retains original-byte offsets including complete line endings. Empty
+lines are allowed; whitespace-only lines and tabs are not. A contiguous block
+of comments and empty lines is allowed only before `version`; comments
+(including inline and trailing comments) anywhere else are refused. Header
+comments may contain Unicode; all non-header lines must be ASCII.
 
-```yaml
-version: "1"
-project:
-  name: test
-stages:
-  local:
-    providers:
-      - type: env_file
-        path: .env.local
-secrets:
-  API_KEY:
-    required: [local]
-```
+The fixed root order is `version`, `project`, `stages`, `secrets`, optionally
+`groups`. Version must be exactly `"1"`; indentation and field spelling are
+exactly as in the repository example. Unknown keys and duplicates fail closed.
+Recognized fields are:
 
-There can be 1–16 uniquely named stages, each with at least one provider,
-up to 64 providers total, and 1–64 uniquely named secrets. Each provider must
-be the two-line `env_file` form shown; paths begin `.env` and contain at most
-128 ASCII letters, digits, `.`, `_`, `/` or `-`. Each secret has only a
-nonempty `required` flow list, with existing distinct stage names separated by
-`, `. Stage and project names start with a lowercase ASCII letter and contain
-only lowercase ASCII letters, digits, `_`, `-`; secret names start with an
-uppercase ASCII letter and contain only uppercase ASCII letters, digits, `_`.
-Names are at most 64 bytes and YAML null/boolean-like words are rejected in
-either case. There is no inheritance. Those limits are initial experiment
-values, not production resource/security guarantees.
+- Project: required `name`, optional `description`.
+- Stages: 1–16 unique lowercase identifiers, with optional `description` and
+  required `providers`; 1–64 total providers. Providers are exactly the two
+  lines `- type: env_file` and `path: ...`; a path starts `.env` and otherwise
+  uses only ASCII letters, digits, `.`, `_`, `/`, `-`, up to 128 bytes. Paths
+  and project names can be unquoted or double-quoted. Inheritance and all
+  other providers and provider fields are refused.
+- Secrets: 1–64 unique uppercase identifiers. Recognized scalar fields are
+  `description`, `format`, `pattern`, `example`, `sensitive`, `min_length`,
+  `max_length`. The nonempty `required` stage list is mandatory; optional
+  nonempty lists are `optional`, `tags`, `enum_values`, `depends_on`. Stage
+  lists must use distinct existing stage names. A `default` mapping may use
+  existing stage names; `generate` may have `type`, `length`, `charset`.
+- Groups: optional, at most 64 unique lowercase identifiers, optional
+  `description` and required nonempty `secrets` list.
 
-No comments, blank lines, CRLF, missing final newline, UTF-8 outside ASCII,
-additional fields or documents, quoting except the fixed version, arbitrary
-flow collections, block scalars, tags, anchors, aliases, merge keys, directives
-or alternate YAML syntax are accepted. This intentionally rejects the
-repository's example schema: comments, blank lines, quoted project names,
-descriptions and other fields are common. Thus this grammar is **not yet a
-viable general user experience**, and has not been measured against any real
-user corpus. An otherwise valid schema being refused is expected, not an error
-in that schema.
+Identifiers start with the appropriate ASCII letter, are at most 64 bytes,
+then contain letters in the same case, digits and `_` (lowercase identifiers may
+also contain `-`). YAML null/boolean-like words are rejected as identifiers.
+Scalars are at most 1024 bytes: plain values consist only of ASCII letters,
+digits, `.`, `_`, `/`, `-`; double-quoted values contain only printable ASCII
+without `"` or backslash inside. Lists use exactly `[item, item]`, with simple
+unquoted identifiers. This is deliberately **not** general YAML quoting,
+escaping, flow syntax or a general-purpose parser. The downstream legacy parser
+also needs to accept the exact source before a candidate can be constructed.
+
+No comments outside the header, anchors, aliases, tags, directives, merge keys,
+block scalars, escaped quotes, alternate indentation, mixed line endings, other
+encodings or multiple documents are accepted. In particular, comments adjoining
+a provider path or following the original document are refused, even if they
+might be safe. This is a conservative attachment rule, not a proof of intent.
+The repository example is now accepted, but user coverage is unknown.
 
 ## Proposal and checks
 
-The caller provides a pre-existing reviewed `MigrationPlan`; the prototype
-checks it is bound to exactly the input bytes, enumerates recognized provider
-sites in order and matches the plan's provider owners and IDs. It inserts an
-ID after each path line, then appends a routing block with the plan's selected
-routes. It bounds the resulting text to 1 MiB, supplies original-byte offsets
-and insertion strings to the existing witness verifier, and requires that
-verifier's semantic/routed-schema checks pass. Any failure returns a static,
-non-echoing message. No file or provider operation is performed.
+The caller provides a pre-existing `MigrationPlan`; the prototype checks it is
+bound to exactly the input bytes, enumerates recognized provider sites in order
+and matches plan provider owners and IDs. It inserts IDs immediately after
+recognized provider paths and appends a routing block using the selected
+routes and original line endings. It bounds the result to 1 MiB, supplies
+original-byte offsets and insertion strings to the existing witness verifier,
+and requires its semantic and routed-schema checks. Any failure returns a
+static, non-echoing message. It neither obtains consent nor performs I/O.
 
-The plan and verification use the project's `serde_yaml` parser; their
-agreement is **not independent parser agreement**. Nor do static acceptance,
-unchanged bytes, unit tests, or witness checks establish general YAML grammar
-soundness or safety. An independent reviewer must challenge accepted syntax,
-span calculations, comment rules, resources and parser discrepancies before
-any proposed promotion. A separate safe writer and explicit user consent,
-source/identity revalidation, fallback, native-platform tests and old-client
-compatibility remain required. Never widen this subset merely to pass a test.
+A complete golden expected output is checked for the repository example. A
+separate synthetic test checks the source-to-candidate semantic transformation
+with `saneyaml`, alongside the existing project's `serde_yaml` checks; these
+are limited samples, not proof that parsers agree for every accepted input.
+Unchanged bytes and successful parsing do not prove comment attachment or
+filesystem safety. An independent reviewer must still challenge grammar,
+spans, resource limits and parser discrepancies. A reviewed safe writer,
+explicit user consent, source/identity revalidation, fallback, native writer
+platform tests and old-client compatibility are separate gates.
 
-## Experiments and next decision
+## Coverage and next decision
 
-The recognizer's own tests can run without dependencies:
+The fixed synthetic corpus has 14 curated cases: six accepted (simple,
+multiple providers, example, CRLF example, blanks and a header) and eight
+refused (comment/construct/layout variants). This is a test inventory, **not a
+real-world acceptance rate**. The mutation and boundary tests are not a fuzz
+campaign or independent review. No real user schemas have been collected.
+
+Run complete experiments in a registry-enabled environment:
+
+```sh
+cargo test --locked --manifest-path experiments/yaml-comparison/Cargo.toml
+```
+
+The recognizer's own tests also run without dependencies:
 
 ```sh
 rustc --edition=2021 --test experiments/yaml-comparison/src/self_built/grammar.rs -o /tmp/grammar-test
 /tmp/grammar-test
 ```
 
-The complete in-memory plan/witness tests run with the comparison crate:
-
-```sh
-cargo test --locked --manifest-path experiments/yaml-comparison/Cargo.toml
-```
-
-Tests cover exact output, multiple providers, narrowed/empty routes, stale
-source, fixed unsupported forms, limits and deterministic single-byte
-mutations. They are not exhaustive fuzzing, independent review, or platform
-writer tests. Next: specify comment attachment and a safe fallback, obtain a
-consented sanitized corpus and report recognized/refused counts by reason;
-only then decide whether narrowly extending the grammar is justified. If
-coverage is poor or grammar soundness cannot be defended, stop and reconsider
-an existing editor or guided alternative. Do not collect user secret values.
+Next obtain a consented sanitized corpus and report refusal reasons without
+recording secrets. Specify and review any additional comment/layout rules
+before expanding them, challenge with differential/property/fuzz tests, and
+design a guided refusal fallback. Stop and reconsider an existing editor if
+real coverage or grammar soundness is inadequate. Nothing here authorizes a
+schema write.

@@ -1,0 +1,152 @@
+# Example SecretWeaver schema.
+# Copy this to secretweaver.yaml in your project and adjust to taste.
+#
+# NOTE: this schema contains metadata only — never real secret values.
+# Commit it freely; keep .env* files out of git.
+
+version: "1"
+
+project:
+  name: "my-saas-app"
+  description: "Example schema for a SaaS application"
+
+stages:
+  local:
+    description: "Local development"
+    providers:
+      - type: env_file
+        path: ".env.local"
+        id: provider-1
+
+  staging:
+    description: "Staging environment"
+    providers:
+      - type: env_file
+        path: ".env.staging"
+        id: provider-2
+
+  production:
+    description: "Production environment"
+    providers:
+      - type: env_file
+        path: ".env.production"
+        id: provider-3
+
+secrets:
+  DATABASE_URL:
+    description: "PostgreSQL connection string"
+    required: [local, staging, production]
+    format: url
+    pattern: "^postgres(ql)?://"
+    example: "postgresql://user:pass@localhost:5432/mydb"
+    sensitive: true
+    tags: [database, core]
+
+  REDIS_URL:
+    description: "Redis connection string"
+    required: [staging, production]
+    optional: [local]
+    format: url
+    pattern: "^redis(s)?://"
+    default:
+      local: "redis://localhost:6379"
+    tags: [database, core]
+
+  API_SECRET_KEY:
+    description: "Secret key for signing tokens"
+    required: [local, staging, production]
+    min_length: 32
+    sensitive: true
+    generate:
+      type: random
+      length: 64
+      charset: alphanumeric
+    tags: [api, core]
+
+  ENABLE_BILLING:
+    description: "Feature flag to enable billing"
+    required: [local, staging, production]
+    format: boolean
+    default:
+      local: "false"
+      staging: "true"
+      production: "true"
+    sensitive: false
+    tags: [feature-flag]
+
+  STRIPE_SECRET_KEY:
+    description: "Stripe API secret key"
+    required: [staging, production]
+    optional: [local]
+    pattern: "^sk_(test|live)_"
+    sensitive: true
+    tags: [billing, third-party]
+
+  STRIPE_WEBHOOK_SECRET:
+    description: "Stripe webhook signing secret"
+    required: [staging, production]
+    optional: [local]
+    pattern: "^whsec_"
+    sensitive: true
+    depends_on: [STRIPE_SECRET_KEY]
+    tags: [billing, third-party]
+
+  SENTRY_DSN:
+    description: "Sentry error tracking DSN"
+    required: [production]
+    optional: [local, staging]
+    format: url
+    tags: [monitoring]
+
+  LOG_LEVEL:
+    description: "Application log level"
+    required: [local, staging, production]
+    format: enum
+    enum_values: [debug, info, warn, error]
+    default:
+      local: debug
+      staging: info
+      production: warn
+    sensitive: false
+    tags: [config]
+
+groups:
+  billing:
+    description: "All billing-related secrets"
+    secrets: [STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, ENABLE_BILLING]
+  core:
+    description: "Core infrastructure secrets"
+    secrets: [DATABASE_URL, REDIS_URL, API_SECRET_KEY]
+  monitoring:
+    description: "Monitoring and observability"
+    secrets: [SENTRY_DSN, LOG_LEVEL]
+routing:
+  version: "1"
+  stages:
+    local:
+      DATABASE_URL: [provider-1]
+      REDIS_URL: [provider-1]
+      API_SECRET_KEY: [provider-1]
+      ENABLE_BILLING: [provider-1]
+      STRIPE_SECRET_KEY: [provider-1]
+      STRIPE_WEBHOOK_SECRET: [provider-1]
+      SENTRY_DSN: [provider-1]
+      LOG_LEVEL: [provider-1]
+    staging:
+      DATABASE_URL: [provider-2]
+      REDIS_URL: [provider-2]
+      API_SECRET_KEY: [provider-2]
+      ENABLE_BILLING: [provider-2]
+      STRIPE_SECRET_KEY: [provider-2]
+      STRIPE_WEBHOOK_SECRET: [provider-2]
+      SENTRY_DSN: [provider-2]
+      LOG_LEVEL: [provider-2]
+    production:
+      DATABASE_URL: [provider-3]
+      REDIS_URL: [provider-3]
+      API_SECRET_KEY: [provider-3]
+      ENABLE_BILLING: [provider-3]
+      STRIPE_SECRET_KEY: [provider-3]
+      STRIPE_WEBHOOK_SECRET: [provider-3]
+      SENTRY_DSN: [provider-3]
+      LOG_LEVEL: [provider-3]

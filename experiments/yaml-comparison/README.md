@@ -15,4 +15,5 @@ advisories.
 
 The [self-built grammar spike](src/self_built/README.md) adds a separate,
 restricted in-memory recognizer and migration proposal; it does not use these
-editor APIs and explicitly refuses the repository's more realistic example.
+editor APIs. It accepts the repository example under an intentionally narrow
+grammar but refuses ambiguous comments and many other valid YAML layouts.

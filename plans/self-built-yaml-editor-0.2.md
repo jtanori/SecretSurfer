@@ -6,11 +6,13 @@ and the binding [execution plan](finish-local-first-0.2.md). No estimate below
 is a commitment.
 
 The [in-memory grammar spike](../experiments/yaml-comparison/src/self_built/README.md)
-implements a deliberately tiny full-input recognizer and candidate generator,
-without using an editor library. It rejects the repository example and is not
-ready for users. Its actual coverage, independent review, comment handling,
-parser agreement and fallback remain unproven. Prefer exploring this path next;
-keep `yaml-edit` as a research fallback. Neither option is production approved.
+implements a deliberately restricted full-input recognizer and candidate generator,
+without using an editor library. It accepts the repository example and uniform
+LF/CRLF under conservative comment rules; most YAML syntax is still refused.
+This is not ready for users. Real-world coverage, independent review, comment
+handling, general parser agreement and fallback remain unproven. Prefer
+exploring this path next; keep `yaml-edit` as a research fallback. Neither
+option is production approved.
 
 At code commit `ad47126`, [research run 46653951713](https://github.com/jtanori/SecretSurfer/actions/runs/46653951713)
 passed all 16 combined comparison tests (10 self-built, 6 editor comparison)

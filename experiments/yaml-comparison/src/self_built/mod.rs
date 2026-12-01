@@ -28,15 +28,16 @@ pub fn candidate(source: &str, plan: &MigrationPlan) -> Result<String, &'static 
         {
             return Err(ERR);
         }
-        edits.push((site.offset, format!("        id: {id}\n")));
+        edits.push((site.offset, format!("        id: {id}{}", layout.newline)));
     }
-    let mut routing = String::from("routing:\n  version: \"1\"\n  stages:\n");
+    let eol = layout.newline;
+    let mut routing = format!("routing:{eol}  version: \"1\"{eol}  stages:{eol}");
     for stage in &layout.stages {
         let data = plan.stages().get(stage).ok_or(ERR)?;
         if data.routes().len() != layout.secrets.len() {
             return Err(ERR);
         }
-        routing.push_str(&format!("    {stage}:\n"));
+        routing.push_str(&format!("    {stage}:{eol}"));
         for key in &layout.secrets {
             let ids = data.routes().get(key).ok_or(ERR)?;
             if ids.len() > layout.providers.len()
@@ -44,7 +45,7 @@ pub fn candidate(source: &str, plan: &MigrationPlan) -> Result<String, &'static 
             {
                 return Err(ERR);
             }
-            routing.push_str(&format!("      {key}: [{}]\n", ids.join(", ")));
+            routing.push_str(&format!("      {key}: [{}]{eol}", ids.join(", ")));
             if routing.len() > MAX_OUTPUT {
                 return Err(ERR);
             }
@@ -119,9 +120,138 @@ mod tests {
         assert_eq!(candidate(&source, &plan).unwrap_err(), ERR);
     }
     #[test]
-    fn published_example_is_a_deliberate_refusal() {
+    fn example_matches_complete_golden_output_and_independent_parser() {
+        use serde_json::{json, Value};
         let source = include_str!("../../../../examples/secretweaver.example.yaml");
-        assert!(grammar::recognize(source).is_err());
+        let plan = propose(source).unwrap();
+        let output = candidate(source, &plan).unwrap();
+        assert_eq!(output, include_str!("fixtures/example-expected.yaml"));
+        // A second parser is used only for this bounded synthetic test, not by
+        // the editor. It supplements rather than replaces a parser review.
+        let mut expected: Value = saneyaml::from_str(source).unwrap();
+        let mut routes = serde_json::Map::new();
+        for (id, provider) in plan.providers() {
+            let list = expected["stages"][provider.owner_stage()]["providers"]
+                .as_array_mut()
+                .unwrap();
+            let slot = list
+                .iter_mut()
+                .find(|item| item.get("id").is_none())
+                .unwrap();
+            slot["id"] = json!(id);
+        }
+        for (stage, stage_plan) in plan.stages() {
+            let mut keys = serde_json::Map::new();
+            for (key, ids) in stage_plan.routes() {
+                keys.insert(key.clone(), json!(ids));
+            }
+            routes.insert(stage.clone(), Value::Object(keys));
+        }
+        expected["routing"] = json!({"version":"1", "stages": routes});
+        let actual: Value = saneyaml::from_str(&output).unwrap();
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn repository_example_preserves_uniform_crlf_and_rejects_mixed_endings() {
+        let lf = include_str!("../../../../examples/secretweaver.example.yaml");
+        let crlf = lf.replace('\n', "\r\n");
+        let plan = propose(&crlf).unwrap();
+        assert_eq!(
+            candidate(&crlf, &plan).unwrap(),
+            include_str!("fixtures/example-expected.yaml").replace('\n', "\r\n")
+        );
+        let mixed = crlf.replacen("\r\n", "\n", 1);
+        assert!(grammar::recognize(&mixed).is_err());
+    }
+
+    #[test]
+    fn example_variants_refuse_comments_near_edit_sites_and_unknown_yaml() {
+        let src = include_str!("../../../../examples/secretweaver.example.yaml");
+        let cases = [
+            src.replace(
+                "        path: \".env.local\"\n",
+                "        path: \".env.local\" # comment\n",
+            ),
+            src.replace(
+                "        path: \".env.local\"\n",
+                "        path: \".env.local\"\n        # comment about provider?\n",
+            ),
+            format!("{src}# trailing comment\n"),
+            src.replace("groups:\n", "# group note\ngroups:\n"),
+            src.replace("  local:\n", "  local: &alias\n"),
+            src.replace(
+                "  DATABASE_URL:\n",
+                "  DATABASE_URL:\n    unsupported: value\n",
+            ),
+            src.replace("  name: \"my-saas-app\"", "  name: \"bad\\\" # injection\""),
+        ];
+        for case in cases {
+            assert!(grammar::recognize(&case).is_err());
+        }
+    }
+
+    #[test]
+    fn small_synthetic_coverage_corpus() {
+        let sample = include_str!("../../../../examples/secretweaver.example.yaml");
+        // Curated fixed cases, not a representative real-world refusal rate.
+        let cases = [
+            ("simple", SIMPLE.to_owned(), true),
+            ("multi", MULTI.to_owned(), true),
+            ("example", sample.to_owned(), true),
+            ("example-crlf", sample.replace('\n', "\r\n"), true),
+            (
+                "blank-lines",
+                SIMPLE.replace("project:\n", "project:\n\n"),
+                true,
+            ),
+            (
+                "header-comment",
+                format!("# synthetic header\n{SIMPLE}"),
+                true,
+            ),
+            (
+                "inline-comment",
+                SIMPLE.replace("path: .env.local", "path: .env.local # comment"),
+                false,
+            ),
+            (
+                "adjacent-comment",
+                SIMPLE.replace("secrets:", "# ambiguous\nsecrets:"),
+                false,
+            ),
+            ("trailing-comment", format!("{SIMPLE}# tail\n"), false),
+            ("anchor", SIMPLE.replace("local:", "local: &anchor"), false),
+            ("mixed-endings", SIMPLE.replacen('\n', "\r\n", 1), false),
+            (
+                "flow-root",
+                SIMPLE.replace("project:\n  name: test", "project: {name: test}"),
+                false,
+            ),
+            (
+                "unknown-field",
+                SIMPLE.replace("project:", "unknown: yes\nproject:"),
+                false,
+            ),
+            (
+                "unicode-scalar",
+                SIMPLE.replace("name: test", "name: café"),
+                false,
+            ),
+        ];
+        let mut accepted = 0;
+        for (label, source, expected) in cases {
+            let result = grammar::recognize(&source).is_ok();
+            assert_eq!(result, expected, "synthetic case: {label}");
+            if result {
+                let plan = propose(&source).expect("accepted fixture must have a valid plan");
+                let result =
+                    candidate(&source, &plan).expect("accepted fixture must produce a proposal");
+                assert!(plan.verify_candidate_semantics(&result).is_ok());
+                accepted += 1;
+            }
+        }
+        assert_eq!(accepted, 6); // 6 accepted, 8 refused; not a population estimate.
     }
 
     #[test]
