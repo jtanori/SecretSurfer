@@ -782,8 +782,87 @@ pub(crate) fn routed_push_preview(
     Ok(Some(0))
 }
 
+/// Select a subset of effective provider instances for each route in memory.
+/// Numbers are only menu choices for this one snapshot, never durable IDs.
+fn choose_migration_destinations(
+    plan: &mut secretweaver::schema::migration::MigrationPlan,
+    input: &mut impl BufRead,
+    output: &mut impl Write,
+) -> Result<()> {
+    writeln!(output, "This is a preview only: selections are not saved, no schema or provider will change, and routed writes are disabled.")?;
+    writeln!(output, "Each route starts with legacy fan-out. Choose numbers to narrow it, 'none' for no destinations, Enter to keep all, or 'q' to cancel.")?;
+    let routes: Vec<_> = plan
+        .stages()
+        .iter()
+        .flat_map(|(stage, data)| {
+            data.routes()
+                .keys()
+                .map(move |key| (stage.clone(), key.clone()))
+        })
+        .collect();
+    for (stage, key) in routes {
+        let ids = plan.stages()[&stage].provider_ids().to_vec();
+        writeln!(
+            output,
+            "\nStage {}, secret {}:",
+            sanitize_display(&stage),
+            sanitize_display(&key)
+        )?;
+        for (index, id) in ids.iter().enumerate() {
+            let provider = &plan.providers()[id];
+            writeln!(
+                output,
+                "  {}. {} [{}] (from stage {})",
+                index + 1,
+                provider_label(provider.config()),
+                id,
+                sanitize_display(provider.owner_stage())
+            )?;
+        }
+        loop {
+            let answer = prompt(input, output, "Destinations [all]: ")?;
+            if answer.eq_ignore_ascii_case("q") {
+                bail!("Migration preview cancelled; nothing was saved");
+            }
+            let chosen = if answer.is_empty() || answer.eq_ignore_ascii_case("all") {
+                Some(ids.clone())
+            } else if answer.eq_ignore_ascii_case("none") {
+                Some(Vec::new())
+            } else {
+                let mut chosen = Vec::new();
+                let mut seen = std::collections::HashSet::new();
+                let mut valid = true;
+                for part in answer.split(',') {
+                    let index = part.trim().parse::<usize>().ok();
+                    match index
+                        .and_then(|n| n.checked_sub(1))
+                        .and_then(|n| ids.get(n))
+                    {
+                        Some(id) if seen.insert(id) => chosen.push(id.clone()),
+                        _ => {
+                            valid = false;
+                            break;
+                        }
+                    }
+                }
+                valid.then_some(chosen)
+            };
+            if let Some(chosen) = chosen {
+                plan.select_destinations(&stage, &key, &chosen)?;
+                break;
+            }
+            writeln!(output, "Invalid selection. Enter distinct menu numbers separated by commas, 'none', or Enter.")?;
+        }
+    }
+    Ok(())
+}
+
 /// Preview only: do not write YAML, construct providers, or contact remotes.
-pub(crate) fn preview_migration(config: &str, format: &OutputFormat) -> Result<i32> {
+pub(crate) fn preview_migration(
+    config: &str,
+    format: &OutputFormat,
+    choose_destinations: bool,
+) -> Result<i32> {
     if matches!(format, OutputFormat::GithubActions) {
         bail!("migration preview supports human and json output");
     }
@@ -791,7 +870,14 @@ pub(crate) fn preview_migration(config: &str, format: &OutputFormat) -> Result<i
         .map_err(|_| anyhow::anyhow!("Cannot safely read the selected schema"))?;
     let yaml = read_bounded(source)
         .map_err(|_| anyhow::anyhow!("Cannot safely read the selected schema"))?;
-    let plan = secretweaver::schema::migration::propose(&yaml)?;
+    let mut plan = secretweaver::schema::migration::propose(&yaml)?;
+    if choose_destinations {
+        choose_migration_destinations(
+            &mut plan,
+            &mut std::io::stdin().lock(),
+            &mut std::io::stdout().lock(),
+        )?;
+    }
     let providers: Vec<_> = plan
         .providers()
         .iter()
@@ -805,7 +891,7 @@ pub(crate) fn preview_migration(config: &str, format: &OutputFormat) -> Result<i
             serde_json::json!({"key": sanitize_display(key), "destinations": ids})).collect();
         serde_json::json!({"stage": sanitize_display(name), "providers": stage.provider_ids(), "routes": routes})
     }).collect();
-    let note = "Preview only: no schema or provider was changed. Routes initially preserve legacy fan-out for declared keys; routed mode cannot use --allow-undeclared. Per-secret provider scope and key overrides are not expanded here. Selecting routes and applying migration are not implemented.";
+    let note = "Preview only: no schema or provider was changed, and choices are not saved. Routes start with legacy fan-out for declared keys; routed mode cannot use --allow-undeclared. Per-secret provider scope and key overrides are not expanded here. Applying migration and routed writes are not implemented.";
     if matches!(format, OutputFormat::Json) {
         println!(
             "{}",
@@ -1220,6 +1306,61 @@ pub(crate) async fn doctor(
 mod guided_tests {
     use super::*;
     use std::io::Cursor;
+
+    const MIGRATION_SCHEMA: &str = r#"
+version: "1"
+project: {name: test}
+stages:
+  base:
+    providers:
+      - {type: env_file, path: .env.local}
+      - {type: github_actions, repository: owner/repo}
+  child:
+    inherits_from: base
+secrets:
+  FIRST: {required: [base], default: {base: synthetic-private-value}}
+  SECOND: {optional: [child]}
+"#;
+
+    #[test]
+    fn guided_migration_narrows_and_keeps_inherited_routes_without_values() {
+        let mut plan = secretweaver::schema::migration::propose(MIGRATION_SCHEMA).unwrap();
+        // FIRST and SECOND for base, then FIRST and SECOND for child.
+        // Invalid duplicate is retried; selected IDs retain base-first ordering.
+        let mut input = Cursor::new("1,1\n2,1\nnone\n2\n\n");
+        let mut output = Vec::new();
+        choose_migration_destinations(&mut plan, &mut input, &mut output).unwrap();
+        assert_eq!(
+            plan.stages()["base"].routes()["FIRST"],
+            ["provider-1", "provider-2"]
+        );
+        assert!(plan.stages()["base"].routes()["SECOND"].is_empty());
+        assert_eq!(plan.stages()["child"].routes()["FIRST"], ["provider-2"]);
+        assert_eq!(
+            plan.stages()["child"].routes()["SECOND"],
+            ["provider-1", "provider-2"]
+        );
+        let output = String::from_utf8(output).unwrap();
+        assert!(output.contains("Invalid selection"));
+        assert!(output.contains("not saved"));
+        assert!(output.contains("owner/repo"));
+        assert!(!output.contains("synthetic-private-value"));
+    }
+
+    #[test]
+    fn guided_migration_cancel_and_eof_fail_without_exposing_input() {
+        for answers in ["q\n", "1\n", "synthetic-private-value\nq\n"] {
+            let mut plan = secretweaver::schema::migration::propose(MIGRATION_SCHEMA).unwrap();
+            let mut output = Vec::new();
+            let err =
+                choose_migration_destinations(&mut plan, &mut Cursor::new(answers), &mut output)
+                    .unwrap_err();
+            assert!(!err.to_string().contains("synthetic-private-value"));
+            assert!(!String::from_utf8(output)
+                .unwrap()
+                .contains("synthetic-private-value"));
+        }
+    }
 
     #[test]
     fn local_setup_reads_only_selected_files_and_never_copies_values() {

@@ -112,6 +112,7 @@ recover values the provider refuses to return.
 ```bash
 secretweaver migrate-routing
 secretweaver migrate-routing --format json
+secretweaver migrate-routing --choose-destinations   # interactive preview only
 ```
 
 Preview proposed stable provider IDs and per-stage routes for an existing
@@ -121,9 +122,14 @@ expand per-secret provider scope or key overrides. Routed mode will not support
 legacy `--allow-undeclared` fan-out.
 
 This is **preview only**: the command does not contact providers, run shell
-adapters, modify the schema or persist IDs. Narrowing routes and applying a
-comment-preserving migration are not implemented yet. The schema must be a
-regular file of at most 1 MiB; symlink path components are refused. On
+adapters, modify the schema or persist IDs. `--choose-destinations` lets you
+narrow each proposed route interactively, including to no destinations; menu
+numbers identify instances only within that preview. Enter keeps all inherited
+providers for that route, and `q` cancels. **Selections are discarded on exit**;
+applying a comment-preserving migration and routed writes are not implemented.
+The option requires a terminal, human output, and no `--ci`; it never treats
+piped input as consent. The schema must be a regular file of at most 1 MiB;
+symlink path components are refused. On
 non-Unix systems the path check is best-effort and a concurrent path swap may
 race the read. Large route expansions are refused rather than returning a
 partial plan. Routed schemas can be used only with the names-only `push

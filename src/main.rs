@@ -4,7 +4,7 @@
 //! - `0` — success / validation passed
 //! - `1` — generic failure / validation failed
 
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
 use clap_complete::Shell;
 use colored::*;
@@ -179,7 +179,11 @@ enum Commands {
         write: bool,
     },
     /// Preview a legacy-to-routing migration without changing files.
-    MigrateRouting,
+    MigrateRouting {
+        /// Interactively choose destinations for the preview (not persisted).
+        #[arg(long)]
+        choose_destinations: bool,
+    },
     /// Diagnose local configuration, optionally contacting configured remotes.
     Doctor {
         /// Stage whose setup should be checked.
@@ -288,7 +292,19 @@ async fn run(cli: Cli) -> Result<i32> {
             &overwrite_key,
             write,
         ),
-        Commands::MigrateRouting => onboarding::preview_migration(&cli.config, &cli.format),
+        Commands::MigrateRouting {
+            choose_destinations,
+        } => {
+            if choose_destinations
+                && (cli.ci
+                    || !matches!(cli.format, OutputFormat::Human)
+                    || !io::stdin().is_terminal()
+                    || !io::stdout().is_terminal())
+            {
+                bail!("Choosing destinations requires a terminal, human output, and no --ci; no changes were made");
+            }
+            onboarding::preview_migration(&cli.config, &cli.format, choose_destinations)
+        }
         Commands::Doctor {
             stage,
             check_remotes,

@@ -62,6 +62,17 @@ concurrent path/content changes can still race preflight. Non-Unix updates of
 existing files are refused because the fallback is not hard-link-safe. See the
 CLI reference for platform and partial-write limitations.
 
+### Routing migration preview
+
+The bounded offline migration planner proposes provider IDs and legacy fan-out
+for all declared names. The optional terminal-only destination picker narrows
+routes against the same in-memory proposal, including empty routes; numbered
+menu entries are not persistent identities. Invalid, duplicate and ineffective
+selections do not silently change a route. Cancellation or EOF discards the
+proposal; neither the preview nor the picker writes YAML, constructs a provider,
+or executes shell commands. IDs and selections are not saved. Schema editing,
+route-aware operations and applying this migration remain unimplemented.
+
 ## 2. Key Type Contracts
 
 - `SecretWeaverSchema { version, project, stages: IndexMap<_, StageConfig>, secrets: IndexMap<_, SecretDefinition>, groups }` — IndexMap preserves schema order in output.

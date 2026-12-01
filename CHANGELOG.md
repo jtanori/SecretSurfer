@@ -27,6 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `import-env` previews or explicitly merges a file or stdin containing dotenv
   data into a selected local file, with explicit conflict handling and mask
   protection; it never contacts providers or changes the schema.
+- `migrate-routing --choose-destinations` interactively narrows proposed
+  routes for a local names-only preview; no choices or schema changes are saved.
 - `example --stage` previews a values-free dotenv example; `--write` creates
   a new file without overwriting an existing one by default. Explicit keep,
   merge and overwrite choices preview existing-file changes; Unix merge and

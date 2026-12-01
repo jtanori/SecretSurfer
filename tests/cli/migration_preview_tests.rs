@@ -70,6 +70,31 @@ fn preview_is_local_names_only_and_preserves_original() {
 }
 
 #[test]
+fn choosing_destinations_requires_an_interactive_human_terminal() {
+    let dir = TempDir::new().unwrap();
+    fs::write(dir.path().join("secretweaver.yaml"), SCHEMA).unwrap();
+    for extra in [vec![], vec!["--ci"], vec!["--format", "json"]] {
+        let mut command = Command::cargo_bin("secretweaver").unwrap();
+        command
+            .current_dir(dir.path())
+            .arg("migrate-routing")
+            .arg("--choose-destinations")
+            .args(extra)
+            .write_stdin("none\n");
+        command
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains("requires a terminal"))
+            .stderr(predicate::str::contains("synthetic-secret-value").not());
+    }
+    assert_eq!(
+        fs::read_to_string(dir.path().join("secretweaver.yaml")).unwrap(),
+        SCHEMA
+    );
+    assert!(!dir.path().join("executed").exists());
+}
+
+#[test]
 fn invalid_schema_is_refused_without_echoing_values() {
     let dir = TempDir::new().unwrap();
     fs::write(

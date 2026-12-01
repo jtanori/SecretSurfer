@@ -72,10 +72,11 @@ incremental changes noted below. Implemented on this branch, **not yet merged**:
   every routed write and other routed CLI command remains disabled. This is not
   persistent routing.
 - `migrate-routing` previews proposed provider IDs and fan-out for all declared
-  keys, locally and without changing files. The internal planner can narrow
-  routes; the CLI cannot yet select or apply them. Unknown/ambiguous YAML and
-  editor safety remain to be handled by the eventual migration writer. A
-  frozen previous-parser fixture checks rejection of the routing marker.
+  keys, locally and without changing files. `--choose-destinations` lets a
+  terminal user narrow routes in the preview, but choices are discarded; the
+  CLI cannot yet persist or apply them. Unknown/ambiguous YAML and editor
+  safety remain to be handled by the eventual migration writer. A frozen
+  previous-parser fixture checks rejection of the routing marker.
 - A separate opt-in Vercel provider API previews write/delete target impact,
   requires confirmation (plus separate retarget confirmation), rejects
   out-of-scope deletes, and revalidates metadata before mutation. It is not yet
