@@ -108,5 +108,11 @@ formatting, quoting or ordering preservation, safe YAML-construct handling,
 file identity, stale-file protection, atomicity or durability. No CLI uses it
 to apply a migration. The source snapshot may contain sensitive metadata and is
 kept only in memory with redacted `Debug`; it must not be logged or persisted.
-A future writer must separately satisfy all remaining gates and be reviewed
-before enabling writes.
+`MigrationPlan::verify_candidate_insertions` additionally checks an explicit,
+strictly ordered, bounded witness against the exact original and candidate
+bytes, then runs the semantic check. This rules out removing, reordering or
+replacing original bytes under that witness, but insertion within or adjacent
+to a comment can still change its meaning or attachment; anchors and other
+unsupported constructs can still pass. It has no filesystem effects and is not
+connected to the experimental editor or any CLI writer. A future writer must
+separately satisfy all remaining gates and be reviewed before enabling writes.

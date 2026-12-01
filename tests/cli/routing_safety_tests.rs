@@ -143,6 +143,7 @@ routing:
         "{text}"
     );
     assert!(text.contains("EMPTY → no destinations (explicit)"));
+    assert!(text.contains("EMPTY: empty source value; would not be written"));
     assert!(text.contains("Routed writes are not enabled"));
     assert!(!text.contains("synthetic-private-value"));
     assert!(!text.contains("synthetic-token"));
@@ -295,4 +296,58 @@ routing:
         .failure()
         .stderr(predicate::str::contains("requires an explicit --from"));
     assert!(!dir.path().join("output.env").exists());
+}
+
+#[test]
+fn routed_preview_classifies_masks_and_empty_values_without_touching_targets() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(MockServer::start());
+    let dir = TempDir::new().unwrap();
+    let yaml = r#"
+version: "1"
+project: {name: example}
+stages:
+  dev:
+    providers:
+      - {type: github_actions, id: gh, repository: owner/repo}
+      - {type: env_file, id: file, path: output.env}
+secrets:
+  GOOD: {required: [dev]}
+  MASK: {optional: [dev]}
+  EMPTY: {optional: [dev]}
+routing:
+  version: "1"
+  stages:
+    dev: {GOOD: [gh], MASK: [gh], EMPTY: [file]}
+"#;
+    let input = "GOOD=synthetic-secret-value\nMASK=\" **** \"\nEMPTY=\n";
+    fs::write(dir.path().join("secretweaver.yaml"), yaml).unwrap();
+    fs::write(dir.path().join("input.env"), input).unwrap();
+    let output = Command::cargo_bin("secretweaver")
+        .unwrap()
+        .current_dir(dir.path())
+        .env("GITHUB_TOKEN", "synthetic-token")
+        .env("SW_GITHUB_API_URL", server.uri())
+        .args(["push", "--stage", "dev", "--from", "input.env", "--dry-run"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let text = String::from_utf8(output).unwrap();
+    assert!(text.contains("MASK: masked source value; would not be written"));
+    assert!(text.contains("EMPTY: empty source value; would not be written"));
+    assert!(!text.contains("synthetic-secret-value"));
+    assert!(!text.contains("synthetic-token"));
+    assert!(!text.contains("****"));
+    assert!(rt.block_on(server.received_requests()).unwrap().is_empty());
+    assert!(!dir.path().join("output.env").exists());
+    assert_eq!(
+        fs::read_to_string(dir.path().join("secretweaver.yaml")).unwrap(),
+        yaml
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join("input.env")).unwrap(),
+        input
+    );
 }

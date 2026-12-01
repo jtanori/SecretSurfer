@@ -12,10 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A draft-only routing validator and names-only write planner check provider
   IDs and explicit per-stage routes without constructing providers or writing.
   A bounded advisory flags obvious overlapping destinations but cannot prove
-  others distinct. `push --dry-run --from FILE` can preview routed names and
-  selected targets without provider reads; routed writes remain disabled.
-  `migrate-routing` previews legacy fan-out without changing files. Selecting
-  and applying routes are not yet implemented.
+  others distinct. `push --dry-run --from FILE` binds one source snapshot to
+  selected targets and identifies empty/masked inputs without provider reads;
+  routed writes remain disabled. `migrate-routing` previews legacy fan-out and
+  can narrow selections in memory, but cannot apply them. An insertion-witness
+  verifier checks original bytes and candidate semantics in memory; it is not a
+  schema writer or proof of comment/construct safety.
 - An opt-in Vercel provider API previews record impact and revalidates before a
   confirmed mutation. Retargeting needs separate confirmation and deletes
   refuse out-of-scope targets. This API is not connected to CLI writes; legacy

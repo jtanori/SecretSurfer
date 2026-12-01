@@ -30,6 +30,26 @@ impl std::fmt::Debug for MigrationPlan {
     }
 }
 
+/// A proposed insertion into the exact original in-memory source. Offsets are
+/// UTF-8 byte offsets in that original source, not in intermediate edits.
+/// Inserted text can contain sensitive schema metadata and is never formatted.
+pub struct MigrationInsertion<'a> {
+    offset: usize,
+    text: &'a str,
+}
+
+impl<'a> MigrationInsertion<'a> {
+    pub fn new(offset: usize, text: &'a str) -> Self {
+        Self { offset, text }
+    }
+}
+
+impl std::fmt::Debug for MigrationInsertion<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("MigrationInsertion { [redacted] }")
+    }
+}
+
 /// One proposed provider identity and its unchanged legacy configuration.
 pub struct MigrationProvider {
     owner_stage: String,
@@ -141,6 +161,63 @@ impl MigrationPlan {
         }
         routing::validate_candidate(candidate).map_err(|_| invalid())?;
         Ok(())
+    }
+
+    /// Verify a candidate against explicit, strictly ordered insertions into
+    /// this plan's original snapshot, and check its routed semantics. This
+    /// proves that no original byte was removed, reordered or replaced under
+    /// the provided witness. It does NOT prove comment attachment, supported
+    /// YAML constructs, safe insertion locations, staleness, filesystem
+    /// identity, atomicity or consent, and cannot authorize a schema write.
+    pub fn verify_candidate_insertions(
+        &self,
+        candidate: &str,
+        edits: &[MigrationInsertion<'_>],
+    ) -> Result<()> {
+        const MAX_CANDIDATE_BYTES: usize = 8 * 1_048_576;
+        const MAX_INSERTIONS: usize = 4_096;
+        let invalid =
+            || anyhow::anyhow!("Migration candidate does not match the insertion witness");
+        if candidate.len() > MAX_CANDIDATE_BYTES || edits.len() > MAX_INSERTIONS {
+            return Err(invalid());
+        }
+        let source = self.source.as_bytes();
+        let target = candidate.as_bytes();
+        let mut source_cursor = 0usize;
+        let mut target_cursor = 0usize;
+        let mut previous = None;
+        for edit in edits {
+            if edit.text.is_empty()
+                || edit.offset > source.len()
+                || !self.source.is_char_boundary(edit.offset)
+                || previous.is_some_and(|offset| edit.offset <= offset)
+            {
+                return Err(invalid());
+            }
+            let unchanged = &source[source_cursor..edit.offset];
+            let end = target_cursor
+                .checked_add(unchanged.len())
+                .ok_or_else(invalid)?;
+            if target.get(target_cursor..end) != Some(unchanged) {
+                return Err(invalid());
+            }
+            target_cursor = end;
+            let inserted = edit.text.as_bytes();
+            let end = target_cursor
+                .checked_add(inserted.len())
+                .ok_or_else(invalid)?;
+            if target.get(target_cursor..end) != Some(inserted) {
+                return Err(invalid());
+            }
+            target_cursor = end;
+            source_cursor = edit.offset;
+            previous = Some(edit.offset);
+        }
+        if target.get(target_cursor..) != Some(&source[source_cursor..]) {
+            return Err(invalid());
+        }
+        self.verify_candidate_semantics(candidate)
+            .map_err(|_| invalid())
     }
 
     /// Explicitly narrow a proposed route, including to an empty list.

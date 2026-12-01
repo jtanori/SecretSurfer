@@ -92,6 +92,79 @@ impl<'a> WritePlan<'a> {
     }
 }
 
+/// An in-memory source snapshot paired with one exact routing plan. This is
+/// not authorization to write, nor a promise that provider impact, schema
+/// constraints, conflicts, file freshness, consent or platform safety were
+/// checked. It never creates providers or performs I/O.
+pub struct PreparedRoutedPush<'a> {
+    plan: WritePlan<'a>,
+    values: Vec<PreparedValue>,
+}
+
+struct PreparedValue {
+    state: SourceValueState,
+    // Values can contain credentials. Never derive Debug/Serialize or log them.
+    value: Option<String>,
+}
+
+/// Classification only: usable means merely nonempty and not a known mask.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SourceValueState {
+    Usable,
+    Empty,
+    Masked,
+}
+
+impl std::fmt::Debug for PreparedRoutedPush<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PreparedRoutedPush { [redacted] }")
+    }
+}
+
+/// One name, its selected destinations and its value from the same snapshot.
+/// Retrieving a usable value does not authorize a mutation.
+pub struct PreparedRoutedEntry<'p, 's> {
+    planned: &'p PlannedSecret<'s>,
+    value: &'p PreparedValue,
+}
+
+impl std::fmt::Debug for PreparedRoutedEntry<'_, '_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PreparedRoutedEntry { [redacted] }")
+    }
+}
+
+impl<'p, 's> PreparedRoutedEntry<'p, 's> {
+    pub fn planned(&self) -> &'p PlannedSecret<'s> {
+        self.planned
+    }
+    pub fn value_state(&self) -> SourceValueState {
+        self.value.state
+    }
+    /// Sensitive value for a future explicitly authorized consumer; never log
+    /// or serialize it. Empty, masked and no-destination values are unavailable.
+    pub fn usable_value(&self) -> Option<&'p str> {
+        if self.planned.destinations.is_empty() {
+            None
+        } else {
+            self.value.value.as_deref()
+        }
+    }
+}
+
+impl<'a> PreparedRoutedPush<'a> {
+    pub fn entries(&self) -> impl Iterator<Item = PreparedRoutedEntry<'_, 'a>> {
+        self.plan
+            .entries
+            .iter()
+            .zip(&self.values)
+            .map(|(planned, value)| PreparedRoutedEntry { planned, value })
+    }
+    pub fn possible_overlaps(&self) -> Result<OverlapReport<'_>> {
+        self.plan.possible_overlaps()
+    }
+}
+
 /// Static warnings only. Absence of warnings does not establish safety.
 pub struct OverlapReport<'a> {
     warnings: Vec<PossibleOverlap<'a>>,
@@ -242,6 +315,44 @@ impl PlannedProvider<'_> {
 }
 
 impl ValidatedRouting {
+    /// Bind validated names, values and destination configurations from one
+    /// bounded dotenv snapshot. Reject the entire source if any entry is
+    /// malformed, duplicated, undeclared or unrouted; no partial plan escapes.
+    /// Empty and known mask values have no retrievable value. This intentionally
+    /// differs from legacy env-file-only empty-value behavior and is not a write
+    /// authorization or full value/schema validation.
+    pub fn prepare_dotenv_push(&self, stage: &str, source: &str) -> Result<PreparedRoutedPush<'_>> {
+        let entries = crate::providers::env_file::parse_routed_source(source)
+            .map_err(|_| anyhow::anyhow!("Invalid, ambiguous or oversized dotenv source"))?;
+        let keys: Vec<_> = entries.iter().map(|(key, _)| key.clone()).collect();
+        let plan = self.plan_writes(stage, &keys)?;
+        let values = entries
+            .into_iter()
+            .zip(&plan.entries)
+            .map(
+                |((_, value), planned)| match crate::providers::unwritable_value_reason(&value) {
+                    Some("empty") => PreparedValue {
+                        state: SourceValueState::Empty,
+                        value: None,
+                    },
+                    Some(_) => PreparedValue {
+                        state: SourceValueState::Masked,
+                        value: None,
+                    },
+                    None => PreparedValue {
+                        state: SourceValueState::Usable,
+                        value: if planned.destinations.is_empty() {
+                            None
+                        } else {
+                            Some(value)
+                        },
+                    },
+                },
+            )
+            .collect();
+        Ok(PreparedRoutedPush { plan, values })
+    }
+
     /// Returns the explicitly selected destinations, including an explicit
     /// empty slice when the user chose no destinations. Missing is not fan-out.
     pub fn destinations(&self, stage: &str, secret: &str) -> Option<&[String]> {
@@ -261,7 +372,13 @@ impl ValidatedRouting {
         let routes = self.routes.get(stage).context("Unknown routing stage")?;
         let chain = resolver::inheritance_chain(&self.schema, stage)
             .map_err(|_| anyhow::anyhow!("Invalid routing stage"))?;
+        const MAX_INPUT_KEYS: usize = 25_000;
+        const MAX_PLANNED_DESTINATIONS: usize = 100_000;
+        if keys.len() > MAX_INPUT_KEYS {
+            bail!("Source exceeds routing plan limits");
+        }
         let mut seen = HashSet::new();
+        let mut total_destinations = 0usize;
         // Validate the entire input set before building even an in-memory plan.
         for name in keys {
             if !seen.insert(name) {
@@ -270,9 +387,13 @@ impl ValidatedRouting {
             if !self.schema.secrets.contains_key(name) {
                 bail!("Source contains an undeclared secret");
             }
-            if !routes.contains_key(name) {
-                bail!("Source contains a secret without an explicit route");
-            }
+            let selected = routes
+                .get(name)
+                .context("Source contains a secret without an explicit route")?;
+            total_destinations = total_destinations
+                .checked_add(selected.len())
+                .filter(|n| *n <= MAX_PLANNED_DESTINATIONS)
+                .context("Source exceeds routing plan limits")?;
         }
 
         let mut providers = Vec::new();
@@ -287,25 +408,23 @@ impl ValidatedRouting {
             }
             providers.extend(ids.iter().zip(configs.iter()));
         }
+        let by_id: HashMap<_, _> = providers
+            .iter()
+            .enumerate()
+            .map(|(index, (id, config))| (id.as_str(), (index, *config)))
+            .collect();
         let mut entries = Vec::with_capacity(keys.len());
         for name in keys {
             let selected = &routes[name];
-            let destinations: Vec<_> = providers
-                .iter()
-                .filter_map(|(id, config)| {
-                    if selected.contains(id) {
-                        Some(PlannedProvider {
-                            id: id.as_str(),
-                            config,
-                        })
-                    } else {
-                        None
-                    }
-                })
-                .collect();
-            if destinations.len() != selected.len() {
-                bail!("A routing destination could not be bound to a provider");
+            let mut bound = Vec::with_capacity(selected.len());
+            for id in selected {
+                let (index, config) = by_id
+                    .get(id.as_str())
+                    .context("A routing destination could not be bound to a provider")?;
+                bound.push((*index, PlannedProvider { id, config }));
             }
+            bound.sort_unstable_by_key(|(index, _)| *index);
+            let destinations = bound.into_iter().map(|(_, provider)| provider).collect();
             entries.push(PlannedSecret {
                 key: name.clone(),
                 definition: &self.schema.secrets[name],
@@ -340,6 +459,10 @@ fn mapping<'a>(value: &'a mut Value, context: &str) -> Result<&'a mut Mapping> {
 /// This does not make the document usable by the current CLI: the normal
 /// schema parser continues to reject it until routing is enforced everywhere.
 pub fn validate_candidate(yaml: &str) -> Result<ValidatedRouting> {
+    const MAX_CANDIDATE_BYTES: usize = 8 * 1_048_576;
+    if yaml.len() > MAX_CANDIDATE_BYTES {
+        bail!("Routing candidate exceeds validation limits");
+    }
     // Schema metadata may itself contain sensitive literals. Do not relay
     // parser/serde errors, which can include input scalars or source excerpts.
     let mut root: Value =
@@ -364,6 +487,8 @@ pub fn validate_candidate(yaml: &str) -> Result<ValidatedRouting> {
         .get(key("stages"))
         .and_then(Value::as_mapping)
         .context("Routing stages must be a mapping")?;
+    let mut route_count = 0usize;
+    let mut destination_count = 0usize;
     for (stage, routes) in stage_map {
         if !stage.is_string() {
             bail!("Routing stage names must be strings");
@@ -372,12 +497,20 @@ pub fn validate_candidate(yaml: &str) -> Result<ValidatedRouting> {
             .as_mapping()
             .context("Each stage needs a routing map")?;
         for (name, destinations) in routes {
+            route_count = route_count
+                .checked_add(1)
+                .filter(|n| *n <= 25_000)
+                .context("Routing candidate exceeds validation limits")?;
             if !name.is_string() {
                 bail!("Routing secret names must be strings");
             }
             let destinations = destinations
                 .as_sequence()
                 .context("Each route must be a list")?;
+            destination_count = destination_count
+                .checked_add(destinations.len())
+                .filter(|n| *n <= 100_000)
+                .context("Routing candidate exceeds validation limits")?;
             if destinations.iter().any(|id| !id.is_string()) {
                 bail!("Routing destination ids must be strings");
             }

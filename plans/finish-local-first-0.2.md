@@ -71,19 +71,21 @@ incremental changes noted below. Implemented on this branch, **not yet merged**:
   same-path/key, GitHub effective-name/scope and Vercel project/key overlaps,
   including possible Vercel retargets. An empty warning list never proves
   targets distinct: path aliases, shell behavior, account aliases and live
-  Vercel records remain unknown. It performs no writes. Future callers must
-  bind values to the same source snapshot and perform all required scope,
-  impact and consent checks. The normal schema parser still rejects routing
-  and IDs; only `push --dry-run --from FILE` accepts a routed draft to show a
-  names-only offline plan. It does not validate values or provider impact, and
-  every routed write and other routed CLI command remains disabled. This is not
-  persistent routing.
+  Vercel records remain unknown. A bounded prepared plan binds values from one
+  parsed dotenv snapshot to its exact selected provider instances, and refuses
+  to expose empty, masked or no-destination values. This is not authorization: future callers
+  must still perform format, scope, impact and consent checks. The normal schema
+  parser still rejects routing and IDs; only `push --dry-run --from FILE` accepts
+  a routed draft, reports empty/masked names and shows an offline plan. It does
+  not validate value formats or provider impact, and every routed write and
+  other routed CLI command remains disabled. This is not persistent routing.
 - `migrate-routing` previews proposed provider IDs and fan-out for all declared
   keys, locally and without changing files. `--choose-destinations` lets a
   terminal user narrow routes in the preview, but choices are discarded; the
-  CLI cannot yet persist or apply them. An in-memory semantic candidate check
-  and exact source-byte comparison bind a proposal to its snapshot, but do not
-  prove lossless editing or authorize writes. An experimental editor tests
+  CLI cannot yet persist or apply them. In-memory semantic and explicit
+  insertion-witness checks bind a candidate to the source snapshot and verify
+  that original bytes remain in order. They do not prove comment attachment,
+  supported constructs, safe editing or authorize writes. An experimental editor tests
   narrowed routes and conservatively refuses certain risky comment placements;
   it is not a production editor or a write path. The assessment in
   `plans/yaml-editor-assessment-0.2.md` records its unresolved dependencies and

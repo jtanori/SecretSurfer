@@ -97,6 +97,19 @@ incomplete. This is an opt-in legacy-schema mode, not route-aware or a write
 plan. Files are read separately, and non-Unix hard-link and path-check limits
 remain; see the CLI reference for the exact output and exit contract.
 
+### Routed source snapshot planning
+
+The draft-only routing planner can bind one strict, bounded dotenv snapshot to
+its exact stage/secret/provider plan, retaining usable values privately in
+memory and exposing only state and names to the preview. Empty, masked and
+no-destination values are unavailable for a future consumer, even for local-only destinations;
+this does not change legacy push. The preview reports those classifications but
+does not validate formats, test provider impact, prove uniqueness, obtain write
+consent or enable writes. The normal parser still rejects routed schemas.
+Candidate routing documents are limited to 8 MiB, 25,000 routes and 100,000
+destinations; source snapshots to 1 MiB and 4,096 keys. Planner and overlap
+analysis also have independent bounds. See the CLI reference for the limits.
+
 ### Routing migration preview
 
 The bounded offline migration planner proposes provider IDs and legacy fan-out
@@ -105,7 +118,10 @@ routes against the same in-memory proposal, including empty routes; numbered
 menu entries are not persistent identities. Invalid, duplicate and ineffective
 selections do not silently change a route. Cancellation or EOF discards the
 proposal; neither the preview nor the picker writes YAML, constructs a provider,
-or executes shell commands. IDs and selections are not saved. Schema editing,
+or executes shell commands. IDs and selections are not saved. A separate
+in-memory insertion witness verifies exact original byte ordering together with
+candidate semantics; it does not prove comment attachment, YAML-construct safety,
+staleness or authorization and is not connected to any writer. Schema editing,
 route-aware operations and applying this migration remain unimplemented.
 
 ## 2. Key Type Contracts

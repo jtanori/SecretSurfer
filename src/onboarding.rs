@@ -702,14 +702,13 @@ pub(crate) fn routed_push_preview(
         .map_err(|_| anyhow::anyhow!("Cannot safely read the selected dotenv file"))?;
     let text = read_bounded(input)
         .map_err(|_| anyhow::anyhow!("Cannot safely read the selected dotenv file"))?;
-    let names = providers::env_file::inspect_dotenv_names(&text)
-        .map_err(|_| anyhow::anyhow!("The selected dotenv file is invalid or ambiguous"))?;
-    let plan = routing.plan_writes(stage, &names)?;
+    let plan = routing.prepare_dotenv_push(stage, &text)?;
     let overlaps = plan.possible_overlaps()?;
     // Build the complete report before printing it. Secret values are never
     // included; provider-specific actual impact remains unknown without reads.
     let mut lines = Vec::new();
-    for secret in plan.entries() {
+    for entry in plan.entries() {
+        let secret = entry.planned();
         if secret.destinations().is_empty() {
             lines.push(format!(
                 "  {} → no destinations (explicit)",
@@ -770,6 +769,18 @@ pub(crate) fn routed_push_preview(
                 sanitize_display(&detail)
             ));
         }
+        use secretweaver::schema::routing::SourceValueState;
+        let reason = match entry.value_state() {
+            SourceValueState::Empty => Some("empty"),
+            SourceValueState::Masked => Some("masked"),
+            SourceValueState::Usable => None,
+        };
+        if let Some(reason) = reason {
+            lines.push(format!(
+                "  {}: {reason} source value; would not be written",
+                sanitize_display(secret.key())
+            ));
+        }
     }
     println!(
         "Routed names-only preview for stage {}:",
@@ -787,7 +798,7 @@ pub(crate) fn routed_push_preview(
             warning.right_provider
         );
     }
-    println!("Preview only: no provider was contacted or changed. Values and provider configuration were not verified; empty/masked inputs and actual Vercel impact require checks before any write. Missing overlap warnings do not prove targets distinct. Routed writes are not enabled.");
+    println!("Preview only: no provider was contacted or changed. Only empty/masked source values were classified; formats, provider configuration and actual Vercel impact were not verified. Missing overlap warnings do not prove targets distinct. Routed writes are not enabled.");
     Ok(Some(0))
 }
 

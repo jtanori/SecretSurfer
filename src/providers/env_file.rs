@@ -427,6 +427,29 @@ fn parse_entries(content: &str, path: &std::path::Path) -> Result<Vec<Entry>, Pr
     Ok(spans.into_iter().map(|(_, _, e)| e).collect())
 }
 
+/// Parse a bounded, strictly validated snapshot for internal routed planning.
+/// The returned strings contain secrets and must not be logged or serialized.
+pub(crate) fn parse_routed_source(content: &str) -> Result<Vec<(String, String)>, ProviderError> {
+    const MAX_BYTES: usize = 1_048_576;
+    const MAX_KEYS: usize = 4_096;
+    if content.len() > MAX_BYTES {
+        return Err(ProviderError::Validation(
+            "Source exceeds planning limits".into(),
+        ));
+    }
+    let names = inspect_dotenv_names(content)?;
+    if names.len() > MAX_KEYS {
+        return Err(ProviderError::Validation(
+            "Source exceeds planning limits".into(),
+        ));
+    }
+    let entries = parse_entries(content, std::path::Path::new("<source>"))?;
+    Ok(entries
+        .into_iter()
+        .map(|entry| (entry.key, entry.value))
+        .collect())
+}
+
 /// Extract names for an onboarding preview, rejecting malformed or ambiguous
 /// input rather than silently ignoring CLI progress output or broken quotes.
 /// Values are parsed only to recognize multiline spans and are never returned.

@@ -280,9 +280,11 @@ For a draft schema with explicit routing, only `push --dry-run --stage STAGE
 provider targets and possible overlaps without contacting providers or printing
 values. It rejects duplicate, undeclared or unrouted source names and the
 `--allow-undeclared` flag. The source must be a regular UTF-8 dotenv file of at
-most 1 MiB, without symlink components or `..`; stdin is not supported here.
-Empty/masked values, provider configurations and actual remote impact are not
-verified. Missing overlap warnings do not prove targets distinct. Routed writes
+most 1 MiB and 4,096 keys, without symlink components or `..`; stdin is not
+supported here. The preview identifies empty and masked source values, which
+would not be written in routed mode, without showing them. It does **not**
+validate value formats, prove provider configuration, or establish actual remote
+impact. Missing overlap warnings do not prove targets distinct. Routed writes
 and other routed CLI operations remain disabled; on non-Unix systems path
 checks can race a concurrent swap.
 

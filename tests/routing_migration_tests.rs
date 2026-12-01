@@ -217,3 +217,116 @@ fn invalid_or_already_routed_schema_never_echoes_values() {
     assert!(!error.contains("synthetic-sensitive-literal"));
     assert!(propose(&(LEGACY.to_owned() + "\nrouting: {}\n")).is_err());
 }
+
+#[test]
+fn insertion_witness_binds_exact_old_bytes_and_semantics() {
+    use secretweaver::schema::migration::MigrationInsertion;
+    let plan = propose(LEGACY).unwrap();
+    let result = candidate();
+    let routing_offset = result.find("\nrouting:\n").unwrap();
+    let routing = &result[routing_offset..];
+    let offsets = [
+        LEGACY.find("type: env_file, path: base.env").unwrap(),
+        LEGACY
+            .find("type: github_actions, repository: owner/repo")
+            .unwrap(),
+        LEGACY.find("type: env_file, path: child.env").unwrap(),
+        LEGACY.find("type: shell, name: other-shell").unwrap(),
+    ];
+    let edits = [
+        MigrationInsertion::new(offsets[0], "id: provider-1, "),
+        MigrationInsertion::new(offsets[1], "id: provider-2, "),
+        MigrationInsertion::new(offsets[2], "id: provider-3, "),
+        MigrationInsertion::new(offsets[3], "id: provider-4, "),
+        MigrationInsertion::new(LEGACY.len(), routing),
+    ];
+    plan.verify_candidate_insertions(&result, &edits).unwrap();
+    let replaced_comment = result.replace(
+        "# This comment must not be rewritten by planning.",
+        "# changed",
+    );
+    // Semantic verification alone tolerates comment changes; witness doesn't.
+    plan.verify_candidate_semantics(&replaced_comment).unwrap();
+    assert!(plan
+        .verify_candidate_insertions(&replaced_comment, &edits)
+        .is_err());
+    assert!(plan
+        .verify_candidate_insertions(
+            &result.replace("path: base.env", "path: alternate.env"),
+            &edits
+        )
+        .is_err());
+    assert!(plan
+        .verify_candidate_insertions(
+            &result.replace("provider-1, type", "provider-9, type"),
+            &edits
+        )
+        .is_err());
+    assert!(!format!("{:?}", edits[0]).contains("provider-1"));
+}
+
+#[test]
+fn insertion_witness_rejects_unordered_duplicate_invalid_and_forged_offsets() {
+    use secretweaver::schema::migration::MigrationInsertion;
+    let unicode = LEGACY.replace("name: test", "name: 'café'");
+    let plan = propose(&unicode).unwrap();
+    let marker = unicode.find("é").unwrap();
+    let candidates = [
+        vec![MigrationInsertion::new(marker + 1, "synthetic-private")],
+        vec![MigrationInsertion::new(usize::MAX, "synthetic-private")],
+        vec![MigrationInsertion::new(0, "")],
+        vec![
+            MigrationInsertion::new(1, "a"),
+            MigrationInsertion::new(1, "b"),
+        ],
+        vec![
+            MigrationInsertion::new(2, "a"),
+            MigrationInsertion::new(1, "b"),
+        ],
+        vec![MigrationInsertion::new(0, "synthetic-private")],
+    ];
+    for edits in candidates {
+        let err = plan
+            .verify_candidate_insertions("synthetic-private", &edits)
+            .unwrap_err()
+            .to_string();
+        assert!(!err.contains("synthetic-private"));
+    }
+    let too_many: Vec<_> = (0..4097).map(|_| MigrationInsertion::new(0, "a")).collect();
+    assert!(plan.verify_candidate_insertions("", &too_many).is_err());
+}
+
+#[test]
+fn insertion_witness_does_not_claim_comment_attachment_or_construct_safety() {
+    use secretweaver::schema::migration::MigrationInsertion;
+    let source = LEGACY.replace("name: test", "name: &anchor test");
+    let plan = propose(&source).unwrap();
+    let result = candidate().replace("name: test", "name: &anchor test");
+    let routing_offset = result.find("\nrouting:\n").unwrap();
+    let routing = &result[routing_offset..];
+    let edits = [
+        MigrationInsertion::new(
+            source.find("type: env_file, path: base.env").unwrap(),
+            "id: provider-1, ",
+        ),
+        MigrationInsertion::new(
+            source
+                .find("type: github_actions, repository: owner/repo")
+                .unwrap(),
+            "id: provider-2, ",
+        ),
+        MigrationInsertion::new(
+            source.find("type: env_file, path: child.env").unwrap(),
+            "id: provider-3, ",
+        ),
+        MigrationInsertion::new(
+            source.find("type: shell, name: other-shell").unwrap(),
+            "id: provider-4, ",
+        ),
+        MigrationInsertion::new(source.len(), routing),
+    ];
+    // This result documents a limitation, not a supported migration: separate
+    // editor and YAML-construct gates still need to reject anchors and review
+    // comment attachment before any writer can be enabled.
+    plan.verify_candidate_insertions(&result, &edits).unwrap();
+}
