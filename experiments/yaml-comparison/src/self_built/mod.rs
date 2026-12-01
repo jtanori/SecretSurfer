@@ -266,22 +266,27 @@ mod tests {
 
     #[test]
     fn one_byte_mutations_are_verified_or_refused() {
-        // Synthetic mutation corpus, not an exhaustive fuzz test. Every
-        // accepted input must still build and verify against its own plan.
+        // Synthetic mutation corpus, not an exhaustive fuzz test. Refusal is
+        // allowed at each gate; every returned candidate must verify.
+        let (mut refused, mut candidates) = (0usize, 0usize);
         for i in 0..SIMPLE.len() {
             for replacement in [b'#', b' ', b'\n', b':', b'&', b'X'] {
                 let mut bytes = SIMPLE.as_bytes().to_vec();
                 bytes[i] = replacement;
                 let input = String::from_utf8(bytes).unwrap();
-                if grammar::recognize(&input).is_ok() {
-                    if let Ok(plan) = propose(&input) {
-                        if let Ok(out) = candidate(&input, &plan) {
-                            assert!(plan.verify_candidate_semantics(&out).is_ok());
-                            assert!(plan.source_matches(&input));
-                        }
-                    }
+                let result = grammar::recognize(&input)
+                    .ok()
+                    .and_then(|_| propose(&input).ok())
+                    .and_then(|plan| candidate(&input, &plan).ok().map(|out| (plan, out)));
+                if let Some((plan, out)) = result {
+                    assert!(plan.verify_candidate_semantics(&out).is_ok());
+                    assert!(plan.source_matches(&input));
+                    candidates += 1;
+                } else {
+                    refused += 1;
                 }
             }
         }
+        assert!(refused > 0 && candidates > 0);
     }
 }
