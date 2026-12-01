@@ -36,6 +36,41 @@ against the final dependency graph and candidate version.
   not `cargo audit`, does not cover transitive crates or unreported issues,
   and must be repeated for the actual lockfile before adoption.
 
+## Synthetic source-path probe (2026-11-11)
+
+The standalone `experiments/yaml-edit-probe` crate exercises a possible
+in-memory mutation, without any file writes or provider operations. Six tests
+passed in the isolated Linux sandbox with the unofficial Rust 1.97 repack:
+block and flow provider maps; CRLF and missing-final-newline samples; flow root
+and block scalar samples; inherited, multiple providers and quoted Unicode
+names; duplicate-key validation and multi-document refusal; and anchor behavior.
+For sampled block/flow examples the tests compare the complete generated text;
+for other cases they check only specific properties plus our semantic verifier.
+The small samples are not an exhaustive fidelity or security test.
+
+Notable findings: the upstream parser and validator both accept an anchor,
+and our semantic verifier also accepts the sampled anchored candidate. An
+explicit independent unsupported-construct gate is therefore mandatory. In the
+sample with a trailing `# tail` comment, adding the root routing block places
+that comment immediately before the new block; although its bytes survive, its
+apparent attachment can change. A future editor must define and test attachment
+behavior rather than equating an unchanged byte subsequence with preservation.
+No tested mutation authorizes applying a schema.
+
+The probe was built offline from GitHub source archives, **not published crate
+artifacts**: yaml-edit `780a686e5b882941b710c0ef19fd8d061d03bcc8`, rowan
+`e25dbdf9cb7f7757eb85c74a69c8a7d4a4fae67b`, hashbrown
+`025d0f58b62d074f5fd660a22fe293cdc237d589`, countme
+`9e037c4293fb8ef6c1c632094349734955f06d89`, text-size
+`f5048daacdf8a8b7b6ff61572f75b42b8fe657ba`, and rustc-hash
+`0773e83fddff56670e107134dbd9f12e6b6ecdf4`. For offline compilation their
+manifests were replaced with minimal local path-dependency manifests, and
+`yaml-edit` default features were disabled. Warnings from these altered
+manifests were suppressed for this exploratory test. This is **not** a test
+of official crate packages, their full manifests/resolved graph, MSRV,
+clippy, native platforms, or release configuration. No dependency was added to
+SecretWeaver's production lockfile.
+
 ## Decision and remaining evidence
 
 Do not add this dependency yet. First check published-crate provenance and

@@ -1,0 +1,12 @@
+# Research-only; not part of SecretWeaver's production dependency graph.
+[package]
+name = "secretweaver-yaml-edit-probe"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+yaml-edit = { version = "=0.3.6", default-features = false }
+secretweaver = { path = "../.." }
