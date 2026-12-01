@@ -39,7 +39,7 @@ against the final dependency graph and candidate version.
 ## Synthetic source-path probe (2026-11-11)
 
 The standalone `experiments/yaml-edit-probe` crate exercises a possible
-in-memory mutation, without any file writes or provider operations. Fourteen tests
+in-memory mutation, without any file writes or provider operations. Nineteen tests
 passed in the isolated Linux sandbox with the unofficial Rust 1.97 repack:
 block and flow provider maps; CRLF, mixed-line-ending and missing-final-newline
 samples; flow root and block scalar samples; inherited, multiple providers and
@@ -55,8 +55,13 @@ explicit independent unsupported-construct gate is therefore mandatory. The
 prototype now rejects lexer tokens for anchors, aliases, tags, merge keys,
 directives and document markers before parsing and after mutation. It requires
 each edit to be a single insertion and refuses insertions in or adjacent to
-certain comments. It accepts an in-memory narrowed plan only when its source
-bytes match the reviewed snapshot. These checks are deliberately conservative
+certain comments. A journal projects edits onto original UTF-8 byte offsets,
+refuses contact with earlier inserted regions, reconstructs the candidate, and
+passes the explicit witness to the migration verifier. Tests exercise ordering,
+UTF-8 boundaries, witness and candidate tampering, nested constructs, and a
+synthetic layout corpus (each sample is accepted deterministically or refused).
+It accepts an in-memory narrowed plan only when its source bytes match the
+reviewed snapshot. These checks are deliberately conservative
 (even single document markers are refused), but have not been proven complete
 against parser discrepancies or all comment attachment rules. Prototype
 input/output is capped at 1 MiB; proposals are capped at 128 providers and
@@ -113,6 +118,6 @@ strictly ordered, bounded witness against the exact original and candidate
 bytes, then runs the semantic check. This rules out removing, reordering or
 replacing original bytes under that witness, but insertion within or adjacent
 to a comment can still change its meaning or attachment; anchors and other
-unsupported constructs can still pass. It has no filesystem effects and is not
-connected to the experimental editor or any CLI writer. A future writer must
-separately satisfy all remaining gates and be reviewed before enabling writes.
+unsupported constructs can still pass. It has no filesystem effects and is now
+connected to the research-only probe, but not to any CLI writer. A future writer
+must separately satisfy all remaining gates and be reviewed before enabling writes.

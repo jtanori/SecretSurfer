@@ -12,12 +12,15 @@ The tests cover sampled flow/block mutations, comments, CRLF and mixed line
 endings, a missing final newline, a block scalar, Unicode, inheritance,
 duplicate keys, multi-document input and the preliminary construct-refusal gate.
 The prototype checks each edit is a single contiguous byte-range insertion,
-rejects sample insertions adjacent to standalone comments, and checks candidate
-semantics against the migration plan. It also exercises narrowed routes bound
-to an exact in-memory source snapshot. These preliminary checks cannot prove
-safe comment attachment, parser agreement or file safety. It refuses inputs or
-outputs larger than 1 MiB and caps its in-memory proposal at 128 providers and
-1,024 routes. See
+rejects sample insertions adjacent to standalone comments, and journals edits
+in original UTF-8 byte coordinates. It reconstructs the candidate and passes
+an explicit insertion witness to the migration plan's byte and semantic
+verifier; edits touching an earlier insertion are refused. Tests include
+out-of-order edits, tampering, nested constructs and a synthetic layout corpus.
+It also exercises narrowed routes bound to an exact in-memory source snapshot.
+These preliminary checks cannot prove safe comment attachment, parser agreement
+or file safety. It refuses inputs or outputs larger than 1 MiB and caps its
+in-memory proposal at 128 providers and 1,024 routes. See
 [`plans/yaml-editor-assessment-0.2.md`](../../plans/yaml-editor-assessment-0.2.md)
 for observed behavior, unresolved blockers and the actual test environment.
 
