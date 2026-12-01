@@ -15,8 +15,6 @@ jobs:
   published-crates:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    env:
-      CARGO_TARGET_DIR: ${{ runner.temp }}/yaml-research-target
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,6 +26,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/yaml-research-target"
           for d in experiments/yaml-comparison experiments/yaml-edit-probe; do
             if [ -f "$d/Cargo.lock" ]; then
               cargo metadata --locked --manifest-path "$d/Cargo.toml" --format-version 1 > "$RUNNER_TEMP/$(basename "$d")-metadata.json"
