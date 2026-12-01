@@ -104,6 +104,10 @@ incremental changes noted below. Implemented on this branch, **not yet merged**:
   memory. Branch-scoped records are excluded. Safe schema amendment, persistent
   per-secret destination routing, guided remote setup, and add/set/inspect/remove
   lifecycle remain unimplemented.
+  An offline, bounded one-key conflict assessment can compare already-obtained
+  observations without exposing values; unavailable, masked and empty values
+  remain unknown. It is not connected to provider reads, routing or the CLI and
+  does not implement #75's policy or conflict-reporting acceptance criteria.
   Existing `push` fans out to every effective provider; inherited providers
   are base-first. Vercel's existing single-record fallback may retarget a
   record, and deletion may affect more targets than the selected stage.
