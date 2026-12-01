@@ -3,7 +3,7 @@
 //! checks do not prove complete YAML safety or comment attachment preservation,
 //! and the probe performs no file safety checks.
 
-use secretweaver::schema::migration::propose;
+use secretweaver::schema::migration::{propose, MigrationPlan};
 use std::collections::HashMap;
 use yaml_edit::{lex, validator::Validator, Document, Mapping, Sequence, SyntaxKind};
 
@@ -36,8 +36,8 @@ fn reject_unsupported(text: &str) -> Result<(), &'static str> {
 }
 
 // Check each mutation is exactly one insertion and did not alter preexisting
-// bytes. This says nothing about whether those bytes changed their attachment.
-fn require_insert_only(before: &str, after: &str) -> Result<(), &'static str> {
+// bytes. Return its byte offset so the comment-adjacency gate can inspect it.
+fn insertion_offset(before: &str, after: &str) -> Result<usize, &'static str> {
     let inserted = after
         .len()
         .checked_sub(before.len())
@@ -53,7 +53,54 @@ fn require_insert_only(before: &str, after: &str) -> Result<(), &'static str> {
     if before.as_bytes()[prefix..] != after.as_bytes()[prefix + inserted..] {
         return Err("mutation changed existing bytes");
     }
+    Ok(prefix)
+}
+
+// Conservatively refuse insertions within, on the same line as, or separated
+// only by whitespace from a standalone comment. This does not prove comment
+// association for all YAML and is research-only. It relies on lexer coverage,
+// which is checked before offsets are used; never expose token contents.
+fn reject_comment_adjacent(before: &str, offset: usize) -> Result<(), &'static str> {
+    let tokens = lex(before);
+    let mut position = 0usize;
+    for (kind, token) in tokens {
+        let end = position
+            .checked_add(token.len())
+            .ok_or("unsafe comment placement")?;
+        if end > before.len() || before.get(position..end) != Some(token) {
+            return Err("unsafe comment placement");
+        }
+        if kind == SyntaxKind::COMMENT {
+            let line_start = before[..position].rfind('\n').map_or(0, |i| i + 1);
+            let standalone = before[line_start..position].trim().is_empty();
+            let near = if offset < position {
+                let gap = &before[offset..position];
+                gap.trim().is_empty() && (standalone || !gap.contains('\n'))
+            } else if offset <= end {
+                true
+            } else {
+                let gap = &before[end..offset];
+                gap.trim().is_empty() && (standalone || !gap.contains('\n'))
+            };
+            if near {
+                return Err("comment attachment may change");
+            }
+        }
+        position = end;
+    }
+    if position != before.len() {
+        return Err("unsafe comment placement");
+    }
     Ok(())
+}
+
+fn require_safe_insertion(before: &str, after: &str) -> Result<(), &'static str> {
+    let offset = insertion_offset(before, after)?;
+    // Difference offsets are bytes: reject an ambiguous split inside UTF-8.
+    if !before.is_char_boundary(offset) {
+        return Err("unsafe insertion boundary");
+    }
+    reject_comment_adjacent(before, offset)
 }
 
 /// Build an in-memory candidate only, for evaluating the library's behavior.
@@ -61,6 +108,16 @@ fn require_insert_only(before: &str, after: &str) -> Result<(), &'static str> {
 pub fn candidate(text: &str) -> Result<String, &'static str> {
     reject_unsupported(text)?;
     let plan = propose(text).map_err(|_| "invalid legacy schema")?;
+    candidate_with_plan(text, &plan)
+}
+
+/// Test an existing in-memory plan, including narrowed routes. The plan's
+/// semantic verifier binds it to its own snapshot. Never use for file writes.
+pub fn candidate_with_plan(text: &str, plan: &MigrationPlan) -> Result<String, &'static str> {
+    reject_unsupported(text)?;
+    if !plan.source_matches(text) {
+        return Err("source differs from the reviewed snapshot");
+    }
     // The probe re-renders the tree after every provider edit. Bound this
     // deliberately expensive strategy; it is not a production editor design.
     if plan.providers().len() > 128
@@ -93,7 +150,7 @@ pub fn candidate(text: &str) -> Result<String, &'static str> {
         let provider_mapping = node.as_mapping().ok_or("provider is not a mapping")?;
         let before = doc.to_string();
         provider_mapping.set("id", id.as_str());
-        require_insert_only(&before, &doc.to_string())?;
+        require_safe_insertion(&before, &doc.to_string())?;
         *index += 1;
     }
     let routing = Mapping::new();
@@ -114,7 +171,7 @@ pub fn candidate(text: &str) -> Result<String, &'static str> {
     let before = doc.to_string();
     root.set("routing", routing);
     let result = doc.to_string();
-    require_insert_only(&before, &result)?;
+    require_safe_insertion(&before, &result)?;
     reject_unsupported(&result)?;
     plan.verify_candidate_semantics(&result)
         .map_err(|_| "candidate semantics differ")?;
@@ -131,7 +188,7 @@ pub fn candidate(text: &str) -> Result<String, &'static str> {
 mod tests {
     use super::*;
 
-    const BLOCK: &str = "# header\nversion: \"1\"\nproject: {name: test}\nstages:\n  local:\n    providers:\n      - type: env_file # kind\n        path: '.env.local' # path\nsecrets:\n  API_KEY: {required: [local]}\n# tail\n";
+    const BLOCK: &str = "# header\nversion: \"1\"\nproject: {name: test}\nstages:\n  local:\n    providers:\n      - type: env_file # kind\n        path: '.env.local' # path\nsecrets:\n  API_KEY: {required: [local]}\n";
     const FLOW: &str = "# header\nversion: \"1\"\nproject: {name: test}\nstages: {local: {providers: [{type: env_file, path: '.env.local'}]}} # tail\nsecrets: {API_KEY: {required: [local]}}\n";
 
     #[test]
@@ -156,7 +213,7 @@ mod tests {
         let no_newline = BLOCK.trim_end_matches('\n');
         let output = candidate(no_newline).unwrap();
         assert_eq!(output, candidate(BLOCK).unwrap().trim_end_matches('\n'));
-        assert!(output.contains("# tail\nrouting:"));
+        assert!(output.contains("# path\n"));
     }
 
     #[test]
@@ -167,6 +224,55 @@ mod tests {
         assert!(output.contains("provider-2"));
         assert!(output.contains("provider-3"));
         assert!(output.contains("# local"));
+    }
+
+    #[test]
+    fn reviewed_plan_can_narrow_or_clear_destinations_without_rebinding() {
+        let mut plan = propose(BLOCK).unwrap();
+        plan.select_destinations("local", "API_KEY", &[]).unwrap();
+        let output = candidate_with_plan(BLOCK, &plan).unwrap();
+        assert!(output.contains("API_KEY: []"));
+        assert!(candidate_with_plan(&BLOCK.replace("name: test", "name: other"), &plan).is_err());
+        assert_eq!(
+            candidate_with_plan(&BLOCK.replace("# header", "# changed header"), &plan).unwrap_err(),
+            "source differs from the reviewed snapshot"
+        );
+    }
+
+    #[test]
+    fn inherited_selection_remains_bound_to_its_provider_configuration() {
+        let source = "version: '1'\nproject: {name: demo}\nstages:\n  base:\n    providers:\n      - {type: env_file, path: .env.base}\n      - {type: env_file, path: .env.other}\n  child:\n    inherits_from: base\n    providers:\n      - {type: env_file, path: .env.child}\nsecrets:\n  API_KEY: {required: [child]}\n";
+        let mut plan = propose(source).unwrap();
+        plan.select_destinations(
+            "child",
+            "API_KEY",
+            &["provider-3".into(), "provider-1".into()],
+        )
+        .unwrap();
+        let output = candidate_with_plan(source, &plan).unwrap();
+        plan.verify_candidate_semantics(&output).unwrap();
+        assert!(output.contains("API_KEY: [provider-1, provider-3]"));
+        assert!(output.contains("path: .env.base, id: provider-1"));
+        assert!(output.contains("path: .env.child, id: provider-3"));
+    }
+
+    #[test]
+    fn adjacent_standalone_comments_are_refused_instead_of_reattached() {
+        let tail = format!("{BLOCK}# end comment\n");
+        assert_eq!(
+            candidate(&tail).unwrap_err(),
+            "comment attachment may change"
+        );
+        let child = BLOCK.replace("secrets:\n", "        # about this provider\nsecrets:\n");
+        assert_eq!(
+            candidate(&child).unwrap_err(),
+            "comment attachment may change"
+        );
+        let with_blank = format!("{BLOCK}# end comment\n\n");
+        assert_eq!(
+            candidate(&with_blank).unwrap_err(),
+            "comment attachment may change"
+        );
     }
 
     #[test]
@@ -225,14 +331,15 @@ mod tests {
 
     #[test]
     fn insertion_check_detects_changes_deletions_and_zero_length_mutations() {
-        assert!(require_insert_only("abc", "aXYZbc").is_ok());
-        assert!(require_insert_only("café", "café! ").is_ok());
-        assert!(require_insert_only("abc", "abc").is_err());
-        assert!(require_insert_only("abc", "ac").is_err());
-        assert!(require_insert_only("abc", "aXYd").is_err());
-        assert!(require_insert_only("abc", "XabYc").is_err());
-        // Pure insertion can change an existing comment's meaning or attachment.
-        assert!(require_insert_only("# note\nkey: x\n", "# note changed\nkey: x\n").is_ok());
+        assert!(insertion_offset("abc", "aXYZbc").is_ok());
+        assert!(insertion_offset("café", "café! ").is_ok());
+        assert!(insertion_offset("abc", "abc").is_err());
+        assert!(insertion_offset("abc", "ac").is_err());
+        assert!(insertion_offset("abc", "aXYd").is_err());
+        assert!(insertion_offset("abc", "XabYc").is_err());
+        // Byte preservation by itself does not protect comment meaning.
+        assert!(insertion_offset("# note\nkey: x\n", "# note changed\nkey: x\n").is_ok());
+        assert!(require_safe_insertion("# note\nkey: x\n", "# note changed\nkey: x\n").is_err());
     }
 
     #[test]

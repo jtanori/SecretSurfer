@@ -154,6 +154,16 @@ fn semantic_check_binds_ids_all_routes_and_every_legacy_field() {
 }
 
 #[test]
+fn migration_plan_binds_the_exact_in_memory_source_bytes() {
+    let plan = propose(LEGACY).unwrap();
+    assert!(plan.source_matches(LEGACY));
+    assert!(!plan.source_matches(&LEGACY.replace("# This comment", "# A changed comment")));
+    assert!(!plan.source_matches(&LEGACY.replace("\n", "\r\n")));
+    assert!(!plan.source_matches("synthetic-private-value"));
+    assert!(!format!("{plan:?}").contains("danger"));
+}
+
+#[test]
 fn semantic_check_rejects_malformed_and_oversized_candidates_without_echo() {
     let plan = propose(LEGACY).unwrap();
     let error = plan

@@ -68,6 +68,13 @@ impl MigrationPlan {
         &self.stages
     }
 
+    /// Check that the caller still has exactly the source bytes used to build
+    /// this proposal. This is not a filesystem identity or atomicity check;
+    /// a future writer must also guard concurrent changes through commit.
+    pub fn source_matches(&self, source: &str) -> bool {
+        self.source == source
+    }
+
     /// Check a candidate's parsed semantics against this exact source snapshot
     /// and the current selected routes, without returning YAML or diagnostics
     /// derived from it. This is a *necessary*, not sufficient, migration

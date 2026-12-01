@@ -75,11 +75,14 @@ incremental changes noted below. Implemented on this branch, **not yet merged**:
   keys, locally and without changing files. `--choose-destinations` lets a
   terminal user narrow routes in the preview, but choices are discarded; the
   CLI cannot yet persist or apply them. An in-memory semantic candidate check
-  binds a proposal to its source snapshot, but does not prove lossless editing
-  or authorize writes. `plans/yaml-editor-assessment-0.2.md` records an initial
-  editor assessment; no editor is selected. Unknown/ambiguous YAML and editor
-  safety remain to be handled by the eventual migration writer. A frozen
-  previous-parser fixture checks rejection of the routing marker.
+  and exact source-byte comparison bind a proposal to its snapshot, but do not
+  prove lossless editing or authorize writes. An experimental editor tests
+  narrowed routes and conservatively refuses certain risky comment placements;
+  it is not a production editor or a write path. The assessment in
+  `plans/yaml-editor-assessment-0.2.md` records its unresolved dependencies and
+  limitations; no editor is selected. Unknown/ambiguous YAML and file safety
+  remain to be handled by the eventual migration writer. A frozen previous-parser
+  fixture checks rejection of the routing marker.
 - A separate opt-in Vercel provider API previews write/delete target impact,
   requires confirmation (plus separate retarget confirmation), rejects
   out-of-scope deletes, and revalidates metadata before mutation. It is not yet

@@ -39,7 +39,7 @@ against the final dependency graph and candidate version.
 ## Synthetic source-path probe (2026-11-11)
 
 The standalone `experiments/yaml-edit-probe` crate exercises a possible
-in-memory mutation, without any file writes or provider operations. Eleven tests
+in-memory mutation, without any file writes or provider operations. Fourteen tests
 passed in the isolated Linux sandbox with the unofficial Rust 1.97 repack:
 block and flow provider maps; CRLF, mixed-line-ending and missing-final-newline
 samples; flow root and block scalar samples; inherited, multiple providers and
@@ -53,19 +53,23 @@ Notable findings: the upstream parser and validator both accept an anchor,
 and our semantic verifier also accepts the sampled anchored candidate. An
 explicit independent unsupported-construct gate is therefore mandatory. The
 prototype now rejects lexer tokens for anchors, aliases, tags, merge keys,
-directives and document markers before parsing and after mutation, and checks
-that each document mutation is a single insertion. These checks are deliberately
-conservative (even single document markers are refused), but have not been
-proven complete or robust against parser discrepancies. Prototype input/output
-is capped at 1 MiB; proposals are capped at 128 providers and 1,024 routes.
+directives and document markers before parsing and after mutation. It requires
+each edit to be a single insertion and refuses insertions in or adjacent to
+certain comments. It accepts an in-memory narrowed plan only when its source
+bytes match the reviewed snapshot. These checks are deliberately conservative
+(even single document markers are refused), but have not been proven complete
+against parser discrepancies or all comment attachment rules. Prototype
+input/output is capped at 1 MiB; proposals are capped at 128 providers and
+1,024 routes.
 
-In the sample with a trailing `# tail` comment, adding the root routing block
-places that comment immediately before the new block; although its bytes
-survive, its apparent attachment can change. A pure insertion can even change
-the text within an existing comment, as an explicit negative test demonstrates.
-A future editor must define and test safe insertion locations and attachment
-behavior rather than equating an unchanged byte subsequence with preservation.
-No tested mutation authorizes applying a schema.
+An earlier probe with a trailing `# tail` comment placed it immediately before
+the new routing block, changing its apparent attachment. The new experimental
+gate refuses that sample and adjacent standalone provider comments. A pure
+insertion can even change text within an existing comment; the adjacency gate
+rejects the tested example. These samples do not prove the gate complete: a
+future editor must validate safe insertion locations and attachment behavior,
+not equate an unchanged byte subsequence with preservation. No tested mutation
+authorizes applying a schema.
 
 The probe was built offline from GitHub source archives, **not published crate
 artifacts**: yaml-edit `780a686e5b882941b710c0ef19fd8d061d03bcc8`, rowan
