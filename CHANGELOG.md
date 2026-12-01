@@ -27,6 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `import-env` previews or explicitly merges a file or stdin containing dotenv
   data into a selected local file, with explicit conflict handling and mask
   protection; it never contacts providers or changes the schema.
+- `diff --compare-from FILE --compare-to FILE` explicitly compares two local
+  dotenv snapshots for one configured stage provider and reports names only;
+  empty/masked values and missing source requirements are incomplete.
 - `migrate-routing --choose-destinations` interactively narrows proposed
   routes for a local names-only preview; no choices or schema changes are saved.
 - `example --stage` previews a values-free dotenv example; `--write` creates

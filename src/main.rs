@@ -144,6 +144,12 @@ enum Commands {
         /// Explicitly permit remote reads for every remote provider inherited by this stage.
         #[arg(long, requires = "per_provider")]
         include_remote: bool,
+        /// Explicit local source dotenv file for a values-free comparison report.
+        #[arg(long, requires = "compare_to", conflicts_with = "per_provider")]
+        compare_from: Option<PathBuf>,
+        /// Explicit configured local destination dotenv file to compare against.
+        #[arg(long, requires = "compare_from", conflicts_with = "per_provider")]
+        compare_to: Option<PathBuf>,
     },
     /// Preview or create a values-free dotenv example for a stage.
     Example {
@@ -265,8 +271,12 @@ async fn run(cli: Cli) -> Result<i32> {
             stage,
             per_provider,
             include_remote,
+            compare_from,
+            compare_to,
         } => {
-            if per_provider {
+            if let (Some(from), Some(to)) = (compare_from, compare_to) {
+                onboarding::compare_local(&cli.config, &stage, &cli.format, &from, &to)
+            } else if per_provider {
                 onboarding::provider_status(&cli.config, &stage, &cli.format, include_remote).await
             } else {
                 cmd_diff(&cli.config, &stage).await

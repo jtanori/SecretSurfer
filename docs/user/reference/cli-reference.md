@@ -305,6 +305,8 @@ token=$(secretweaver generate --key API_SECRET_KEY --stdout)
 secretweaver diff --stage <STAGE>
 secretweaver diff --stage <STAGE> --per-provider
 secretweaver diff --stage <STAGE> --per-provider --include-remote --format json
+secretweaver diff --stage <STAGE> --compare-from SOURCE --compare-to DESTINATION
+secretweaver diff --stage <STAGE> --compare-from SOURCE --compare-to DESTINATION --format json
 ```
 
 Without the new flags, compares schema ↔ providers (union of the keys across
@@ -327,6 +329,40 @@ not change the legacy success exit convention. Empty requirement sets are
 also unknown rather than proof of access. JSON contains `complete`,
 `values_compared`, and per-provider entries and scopes. Human and JSON formats
 are supported; GitHub Actions format is not supported in this mode.
+
+`--compare-from` and `--compare-to` explicitly select two existing local
+files for a separate, read-only comparison against one effective dotenv provider
+(including inherited providers). The destination must match exactly one known
+provider instance; source and destination must be different. This mode never
+calls providers, executes adapters, or contacts remotes. It cannot be combined
+with `--per-provider` or `--include-remote`, and does not support routed draft
+schemas. IDs in its report are positional and are not durable routing IDs.
+
+The names-only JSON arrays and human summary mean:
+
+- `created`: declared source keys with a usable value and no destination entry;
+- `updated` / `unchanged`: declared source keys with usable values on both
+  sides that differ / match after dotenv parsing;
+- `unknown`: source keys whose source or destination value is empty or masked;
+- `missing`: stage-relevant keys absent from the destination; `extra`: destination
+  keys not declared in the schema; `missing_from_source`: stage-relevant keys
+  absent from the source.
+
+Conditional names are included without evaluating their conditions. All declared
+source keys are compared, even if not stage-relevant, matching legacy push's
+scope; undeclared source keys are rejected. `complete` is false and the command
+exits 1 if a comparison is unknown or a relevant source name is absent. Missing
+and extra destination names alone do not change exit status. `values_compared`
+is true only if at least one pair of usable values was actually compared. The
+report is a snapshot, not authorization to write or a guarantee about later
+file contents. No values or fingerprints are shown.
+
+Both files and the schema must be regular UTF-8 files no larger than 1 MiB;
+malformed/duplicate dotenv entries and visible symlink components are refused.
+Unix checks identify hard-link aliases for selected files. On non-Unix systems,
+canonical-path checks cannot detect distinct hard links and an ancestor swap
+can race path checks. The two files are read separately and concurrent changes
+can race the snapshot; coordinate with other writers.
 
 GitHub returns Actions secret names, **not values**. Vercel presence is per
 configured deployment target and excludes branch-scoped records; its API may

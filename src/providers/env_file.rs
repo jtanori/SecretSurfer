@@ -505,6 +505,100 @@ pub fn inspect_empty_example(content: &str) -> Result<Vec<String>, ProviderError
     Ok(names)
 }
 
+/// Names-only comparison of a selected source against one local destination.
+/// Values are never returned, formatted, fingerprinted, or written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalComparison {
+    pub created: Vec<String>,
+    pub updated: Vec<String>,
+    pub unchanged: Vec<String>,
+    pub unknown: Vec<String>,
+    pub missing: Vec<String>,
+    pub extra: Vec<String>,
+    pub missing_from_source: Vec<String>,
+}
+
+/// Compare already-read dotenv snapshots. `relevant` includes unconditional and
+/// conditional stage names, but conditions are not evaluated here. Every source
+/// name must be declared; malformed or duplicate input fails as a whole.
+/// Empty and masked values are unknown, never equal or proposed for creation.
+pub fn compare_local_dotenv(
+    source: &str,
+    destination: &str,
+    declared: &[String],
+    relevant: &[String],
+) -> Result<LocalComparison, ProviderError> {
+    use std::collections::{HashMap, HashSet};
+    inspect_dotenv_names(source)?;
+    inspect_dotenv_names(destination)?;
+    let source = parse_entries(source, std::path::Path::new("<source>"))?;
+    let destination = parse_entries(destination, std::path::Path::new("<destination>"))?;
+    let declared: HashSet<_> = declared.iter().map(String::as_str).collect();
+    if source
+        .iter()
+        .any(|entry| !declared.contains(entry.key.as_str()))
+    {
+        return Err(ProviderError::Validation(
+            "Source contains an undeclared key".into(),
+        ));
+    }
+    if relevant
+        .iter()
+        .any(|name| !declared.contains(name.as_str()))
+    {
+        return Err(ProviderError::Validation(
+            "Invalid comparison requirements".into(),
+        ));
+    }
+    let source_by_name: HashMap<_, _> = source
+        .iter()
+        .map(|entry| (entry.key.as_str(), entry))
+        .collect();
+    let dest_by_name: HashMap<_, _> = destination
+        .iter()
+        .map(|entry| (entry.key.as_str(), entry))
+        .collect();
+    let mut report = LocalComparison {
+        created: Vec::new(),
+        updated: Vec::new(),
+        unchanged: Vec::new(),
+        unknown: Vec::new(),
+        missing: Vec::new(),
+        extra: Vec::new(),
+        missing_from_source: Vec::new(),
+    };
+    for entry in &source {
+        let key = entry.key.clone();
+        if super::unwritable_value_reason(&entry.value).is_some() {
+            report.unknown.push(key);
+        } else if let Some(other) = dest_by_name.get(entry.key.as_str()) {
+            if super::unwritable_value_reason(&other.value).is_some() {
+                report.unknown.push(key);
+            } else if entry.value == other.value {
+                report.unchanged.push(key);
+            } else {
+                report.updated.push(key);
+            }
+        } else {
+            report.created.push(key);
+        }
+    }
+    for name in relevant {
+        if !dest_by_name.contains_key(name.as_str()) {
+            report.missing.push(name.clone());
+        }
+        if !source_by_name.contains_key(name.as_str()) {
+            report.missing_from_source.push(name.clone());
+        }
+    }
+    for entry in &destination {
+        if !declared.contains(entry.key.as_str()) {
+            report.extra.push(entry.key.clone());
+        }
+    }
+    Ok(report)
+}
+
 /// The names-only action for one entry in a prepared dotenv import.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImportAction {

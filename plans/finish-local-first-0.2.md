@@ -53,9 +53,12 @@ incremental changes noted below. Implemented on this branch, **not yet merged**:
   Rust/MSRV and output-path writability remain unverified for #18.
 - `diff --per-provider` reports names/presence by local/GitHub/Vercel scope;
   remote reads are opt-in, with unknown on denial, incomplete pages and
-  ambiguity. It does **not** compare values or fulfill #16's
-  created/updated/unchanged criteria. Report-only `stage:index` identifiers
-  are positional and must not be reused as durable write routing identities.
+  ambiguity. A separate `diff --compare-from FILE --compare-to FILE` compares
+  explicitly selected local snapshots against one effective dotenv instance,
+  reporting names only as created/updated/unchanged/unknown, plus missing and
+  extra names. Remote value comparison and the full #16 scope remain unfinished.
+  Report-only `stage:index` identifiers are positional and must not be reused
+  as durable write routing identities.
 - A separate draft-only routing validator checks stable IDs and per-stage
   routes without provider construction or I/O. A names-only write planner
   binds selected IDs to configs from the same validated snapshot, rejects the

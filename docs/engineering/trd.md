@@ -62,6 +62,19 @@ concurrent path/content changes can still race preflight. Non-Unix updates of
 existing files are refused because the fallback is not hard-link-safe. See the
 CLI reference for platform and partial-write limitations.
 
+### Explicit local value comparison
+
+`diff --compare-from FILE --compare-to FILE` reads bounded, verified local file
+snapshots and matches the destination to one effective dotenv provider; no
+provider is constructed and no remote or shell adapter is contacted. Strict
+name parsing rejects malformed or duplicate entries and undeclared source names.
+It compares usable parsed values in memory and returns names-only categories;
+empty/masked values are unknown. Stage-relevant missing names include conditional
+requirements without evaluating them; missing source names make the report
+incomplete. This is an opt-in legacy-schema mode, not route-aware or a write
+plan. Files are read separately, and non-Unix hard-link and path-check limits
+remain; see the CLI reference for the exact output and exit contract.
+
 ### Routing migration preview
 
 The bounded offline migration planner proposes provider IDs and legacy fan-out

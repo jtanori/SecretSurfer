@@ -930,6 +930,153 @@ pub(crate) fn preview_migration(
     Ok(0)
 }
 
+// Bind two already-open regular files on Unix, including hard-link aliases.
+#[cfg(unix)]
+fn same_open_file(a: &std::fs::File, b: &std::fs::File, _: &Path, _: &Path) -> Result<bool> {
+    use std::os::unix::fs::MetadataExt;
+    let a = a.metadata()?;
+    let b = b.metadata()?;
+    Ok(a.dev() == b.dev() && a.ino() == b.ino())
+}
+
+// Non-Unix canonical paths cannot identify distinct hard links. Comparison is
+// read-only; report this residual limitation instead of promising alias safety.
+#[cfg(not(unix))]
+fn same_open_file(_: &std::fs::File, _: &std::fs::File, a: &Path, b: &Path) -> Result<bool> {
+    Ok(std::fs::canonicalize(a)? == std::fs::canonicalize(b)?)
+}
+
+/// Explicit local-to-local value comparison, returning only names and states.
+/// Reads exactly the selected files, never creates a provider or calls a remote.
+pub(crate) fn compare_local(
+    config: &str,
+    stage: &str,
+    format: &OutputFormat,
+    from: &Path,
+    to: &Path,
+) -> Result<i32> {
+    if matches!(format, OutputFormat::GithubActions) {
+        bail!("Local comparison supports human and json output");
+    }
+    let yaml = read_bounded(
+        open_input_file(Path::new(config))
+            .map_err(|_| anyhow::anyhow!("Cannot safely read the selected schema"))?,
+    )
+    .map_err(|_| anyhow::anyhow!("Cannot safely read the selected schema"))?;
+    let schema = parser::parse_schema(&yaml)
+        .map_err(|_| anyhow::anyhow!("Cannot validate the selected legacy schema"))?;
+    let chain = resolver::inheritance_chain(&schema, stage)?;
+    let requirements = resolver::effective_requirements(&schema, stage)?;
+    let source = open_input_file(from)
+        .map_err(|_| anyhow::anyhow!("Cannot safely read the selected source file"))?;
+    let destination = open_input_file(to)
+        .map_err(|_| anyhow::anyhow!("Cannot safely read the selected destination file"))?;
+    if same_open_file(&source, &destination, from, to)
+        .map_err(|_| anyhow::anyhow!("Cannot safely compare selected file identities"))?
+    {
+        bail!("Source and destination refer to the same file; select different files");
+    }
+    let intended = intended_path(to)?;
+    let schema_dir = providers::schema_dir_of(Path::new(config));
+    let mut selected = Vec::new();
+    for owner in &chain {
+        for (index, cfg) in schema.stages[owner].providers.iter().enumerate() {
+            if let ProviderConfig::EnvFile { path, .. } =
+                providers::resolve_against_schema_dir(&schema_dir, cfg)
+            {
+                let path = Path::new(&path);
+                if same_destination(to, &intended, path) {
+                    let configured = open_input_file(path).map_err(|_| {
+                        anyhow::anyhow!("The configured destination path cannot be safely read")
+                    })?;
+                    if !same_open_file(&destination, &configured, to, path).map_err(|_| {
+                        anyhow::anyhow!("Cannot safely compare destination identities")
+                    })? {
+                        bail!("Destination changed during selection; retry");
+                    }
+                    selected.push((
+                        format!("{}:{}", sanitize_display(owner), index + 1),
+                        provider_label(cfg),
+                    ));
+                }
+            }
+        }
+    }
+    if selected.len() != 1 {
+        bail!("Select a destination matching exactly one effective dotenv provider; use --per-provider or doctor to inspect instances");
+    }
+    let source = read_bounded(source)
+        .map_err(|_| anyhow::anyhow!("Cannot safely read the selected source file"))?;
+    let destination = read_bounded(destination)
+        .map_err(|_| anyhow::anyhow!("Cannot safely read the selected destination file"))?;
+    let declared: Vec<_> = schema.secrets.keys().cloned().collect();
+    let relevant: Vec<_> = schema
+        .secrets
+        .iter()
+        .filter_map(|(name, def)| {
+            (requirements.contains_key(name)
+                || def
+                    .required_when
+                    .iter()
+                    .any(|r| r.stages.iter().any(|s| chain.contains(s))))
+            .then_some(name.clone())
+        })
+        .collect();
+    let result = providers::env_file::compare_local_dotenv(&source, &destination, &declared, &relevant)
+        .map_err(|_| anyhow::anyhow!("Comparison input is invalid, ambiguous, or has undeclared source keys; nothing was changed"))?;
+    let complete = result.unknown.is_empty() && result.missing_from_source.is_empty();
+    let compared = !result.updated.is_empty() || !result.unchanged.is_empty();
+    let cleaned = |names: &[String]| {
+        names
+            .iter()
+            .map(|name| sanitize_display(name))
+            .collect::<Vec<_>>()
+    };
+    let (id, label) = &selected[0];
+    let report = serde_json::json!({
+        "stage": sanitize_display(stage), "provider_id": id, "provider": label,
+        "source": sanitize_display(&from.display().to_string()),
+        "destination": sanitize_display(&to.display().to_string()),
+        "complete": complete, "values_compared": compared,
+        "conditional_requirements_evaluated": false,
+        "created": cleaned(&result.created), "updated": cleaned(&result.updated),
+        "unchanged": cleaned(&result.unchanged), "unknown": cleaned(&result.unknown),
+        "missing": cleaned(&result.missing), "extra": cleaned(&result.extra),
+        "missing_from_source": cleaned(&result.missing_from_source),
+    });
+    if matches!(format, OutputFormat::Json) {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        println!(
+            "Local comparison for stage {} — {} [{}] (no values shown):",
+            sanitize_display(stage),
+            label,
+            id
+        );
+        for (title, names) in [
+            ("created", &result.created),
+            ("updated", &result.updated),
+            ("unchanged", &result.unchanged),
+            ("unknown", &result.unknown),
+            ("missing", &result.missing),
+            ("extra", &result.extra),
+            ("missing from source", &result.missing_from_source),
+        ] {
+            println!(
+                "  {:<19} {:>4}  {}",
+                title,
+                names.len(),
+                cleaned(names).join(", ")
+            );
+        }
+        println!("Read-only snapshots; no provider was contacted or changed. Conditional requirements are listed without evaluating their conditions.");
+        if !complete {
+            println!("Incomplete: masked/empty values or missing source names cannot be compared.");
+        }
+    }
+    Ok(if complete { 0 } else { 1 })
+}
+
 /// Names-only status; a stage's inherited provider instances are kept separate.
 /// Remote reads are opt-in and shell adapters are never executed here.
 pub(crate) async fn provider_status(

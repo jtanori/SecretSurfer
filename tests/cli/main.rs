@@ -9,6 +9,7 @@ mod import_env_tests;
 mod info_tests;
 mod inheritance_tests;
 mod init_tests;
+mod local_comparison_tests;
 mod migration_preview_tests;
 mod multi_provider_tests;
 mod onboarding_tests;
