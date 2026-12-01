@@ -76,3 +76,32 @@ jobs:
           print('::notice title=PARSER_AUDIT::' + base64.b64encode(gzip.compress(data, mtime=0)).decode())
           PY
           exit "$code"
+  platform-probe:
+    name: parser baseline (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: '1.89.0'
+      - name: Test locked research graph
+        shell: bash
+        run: |
+          set +e
+          cargo test --locked --manifest-path experiments/yaml-parser-review/Cargo.toml -- --nocapture > "$RUNNER_TEMP/parser-platform.log" 2>&1
+          code=$?
+          cat "$RUNNER_TEMP/parser-platform.log"
+          payload=$(tail -100 "$RUNNER_TEMP/parser-platform.log" | gzip -c | base64 | tr -d '\r\n')
+          if [ "${#payload}" -le 4000 ]; then
+            echo "::notice title=PARSER_PLATFORM_LOG::$payload"
+          else
+            echo '::warning::Platform log too large for annotation; inspect job logs.'
+          fi
+          exit "$code"
