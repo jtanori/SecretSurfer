@@ -16,13 +16,76 @@ use serde::Deserialize;
 use serde_yaml::{Mapping, Value};
 
 use super::parser;
+use super::types::{ProviderConfig, SecretWeaverSchema};
 use crate::stage::resolver;
 
-/// The validated destination IDs, indexed by stage and schema secret name.
+/// A validated draft and its private, immutable provider/ID binding.
 /// Provider indices are intentionally not exposed as persistent identifiers.
-#[derive(Debug)]
 pub struct ValidatedRouting {
     routes: IndexMap<String, IndexMap<String, Vec<String>>>,
+    schema: SecretWeaverSchema,
+    ids_by_stage: HashMap<String, Vec<String>>,
+}
+
+// Schema metadata may contain sensitive literals; never print the schema or
+// provider configs through Debug, including in a test's unwrap_err output.
+impl std::fmt::Debug for ValidatedRouting {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ValidatedRouting { [redacted] }")
+    }
+}
+
+/// Names-only plan for a complete input set. This is not authorization to
+/// write: callers must still preview exact scopes, obtain confirmation and
+/// enforce provider-specific safety checks before any operation.
+pub struct WritePlan<'a> {
+    entries: Vec<PlannedSecret<'a>>,
+}
+
+impl std::fmt::Debug for WritePlan<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("WritePlan { [redacted] }")
+    }
+}
+
+impl<'a> WritePlan<'a> {
+    pub fn entries(&self) -> &[PlannedSecret<'a>] {
+        &self.entries
+    }
+}
+
+/// A source key and its explicitly selected provider instances. An empty
+/// destinations slice is an intentional no-op, not a request to fan out.
+pub struct PlannedSecret<'a> {
+    key: String,
+    destinations: Vec<PlannedProvider<'a>>,
+}
+
+impl<'a> PlannedSecret<'a> {
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+
+    pub fn destinations(&self) -> &[PlannedProvider<'a>] {
+        &self.destinations
+    }
+}
+
+/// Exact ID and configuration from the same validated immutable snapshot.
+/// It is deliberately not serializable or printable via Debug.
+pub struct PlannedProvider<'a> {
+    id: &'a str,
+    config: &'a ProviderConfig,
+}
+
+impl PlannedProvider<'_> {
+    pub fn id(&self) -> &str {
+        self.id
+    }
+
+    pub fn config(&self) -> &ProviderConfig {
+        self.config
+    }
 }
 
 impl ValidatedRouting {
@@ -30,6 +93,72 @@ impl ValidatedRouting {
     /// empty slice when the user chose no destinations. Missing is not fan-out.
     pub fn destinations(&self, stage: &str, secret: &str) -> Option<&[String]> {
         self.routes.get(stage)?.get(secret).map(Vec::as_slice)
+    }
+
+    /// Plan *all* source names before constructing any provider. Unknown,
+    /// duplicated, or unrouted names reject the entire plan; there is no
+    /// `allow_undeclared` escape hatch or legacy fan-out in routed mode.
+    /// Destinations follow inherited provider order, base first, independent
+    /// of route-list order. This method never reads values or performs I/O.
+    /// Any future caller must bind values to this exact validated input
+    /// snapshot, not re-read a source after planning. Provider scope collisions,
+    /// aliases, external mutations and Vercel target impact are not validated
+    /// here and remain mandatory checks before enabling writes.
+    pub fn plan_writes(&self, stage: &str, keys: &[String]) -> Result<WritePlan<'_>> {
+        let routes = self.routes.get(stage).context("Unknown routing stage")?;
+        let chain = resolver::inheritance_chain(&self.schema, stage)
+            .map_err(|_| anyhow::anyhow!("Invalid routing stage"))?;
+        let mut seen = HashSet::new();
+        // Validate the entire input set before building even an in-memory plan.
+        for name in keys {
+            if !seen.insert(name) {
+                bail!("Source contains a duplicate secret name");
+            }
+            if !self.schema.secrets.contains_key(name) {
+                bail!("Source contains an undeclared secret");
+            }
+            if !routes.contains_key(name) {
+                bail!("Source contains a secret without an explicit route");
+            }
+        }
+
+        let mut providers = Vec::new();
+        for owner in &chain {
+            let ids = self
+                .ids_by_stage
+                .get(owner)
+                .context("Invalid provider binding")?;
+            let configs = &self.schema.stages[owner].providers;
+            if ids.len() != configs.len() {
+                bail!("Invalid provider binding");
+            }
+            providers.extend(ids.iter().zip(configs.iter()));
+        }
+        let mut entries = Vec::with_capacity(keys.len());
+        for name in keys {
+            let selected = &routes[name];
+            let destinations: Vec<_> = providers
+                .iter()
+                .filter_map(|(id, config)| {
+                    if selected.contains(id) {
+                        Some(PlannedProvider {
+                            id: id.as_str(),
+                            config,
+                        })
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            if destinations.len() != selected.len() {
+                bail!("A routing destination could not be bound to a provider");
+            }
+            entries.push(PlannedSecret {
+                key: name.clone(),
+                destinations,
+            });
+        }
+        Ok(WritePlan { entries })
     }
 }
 
@@ -195,5 +324,7 @@ pub fn validate_candidate(yaml: &str) -> Result<ValidatedRouting> {
     }
     Ok(ValidatedRouting {
         routes: routing.stages,
+        schema,
+        ids_by_stage,
     })
 }

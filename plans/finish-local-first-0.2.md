@@ -54,9 +54,15 @@ incremental changes noted below. Implemented on this branch, **not yet merged**:
   created/updated/unchanged criteria. Report-only `stage:index` identifiers
   are positional and must not be reused as durable write routing identities.
 - A separate draft-only routing validator checks stable IDs and per-stage
-  routes without provider construction or I/O. The normal schema parser still
-  rejects routing and IDs: no CLI command accepts routed schemas until their
-  write paths enforce routes. This is not persistent routing or migration.
+  routes without provider construction or I/O. A names-only write planner
+  binds selected IDs to configs from the same validated snapshot, rejects the
+  entire input if any name is duplicate, undeclared or unrouted, and returns
+  destinations in base-first order. It performs no writes and does not yet
+  detect target aliases/collisions or validate Vercel impact. Future callers
+  must bind values to the same source snapshot and perform all required scope,
+  impact and consent checks. The normal schema parser still rejects routing
+  and IDs: no CLI command accepts routed schemas until their write paths enforce
+  routes. This is not persistent routing or migration.
 - No guided remote discovery, safe schema amendment, persistent per-secret
   destination routing, or add/set/inspect/remove lifecycle exists yet.
   Existing `push` fans out to every effective provider; inherited providers
