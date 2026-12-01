@@ -13,8 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   IDs and explicit per-stage routes without constructing providers or writing.
   A bounded advisory flags obvious overlapping destinations but cannot prove
   others distinct. `push --dry-run --from FILE` binds one source snapshot to
-  selected targets and identifies empty/masked inputs without provider reads;
-  routed writes remain disabled. `migrate-routing` previews legacy fan-out and
+  selected targets, identifies empty/masked inputs and checks applicable declared
+  per-value constraints without provider reads; routed writes remain disabled.
+  `migrate-routing` previews legacy fan-out and
   can narrow selections in memory, but cannot apply them. An insertion-witness
   verifier checks original bytes and candidate semantics in memory; it is not a
   schema writer or proof of comment/construct safety.

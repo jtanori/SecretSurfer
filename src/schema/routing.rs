@@ -163,6 +163,111 @@ impl<'a> PreparedRoutedPush<'a> {
     pub fn possible_overlaps(&self) -> Result<OverlapReport<'_>> {
         self.plan.possible_overlaps()
     }
+
+    /// Check the declared per-value format, pattern, length and enum rules for
+    /// usable values with destinations. This is not stage requirement checking,
+    /// provider validation, freshness, consent or authorization to write.
+    /// Fail closed on resource limits rather than returning a partial report.
+    pub fn check_source_values(&self) -> Result<Vec<SourceValueCheck<'_>>> {
+        const MAX_PATTERN_BYTES: usize = 65_536;
+        const MAX_REGEX_SIZE: usize = 1_048_576;
+        let mut pattern_bytes = 0usize;
+        let mut checks = Vec::with_capacity(self.values.len());
+        for entry in self.entries() {
+            let status = if entry.planned.destinations.is_empty() {
+                SourceCheckStatus::NoDestinations
+            } else if entry.value.state == SourceValueState::Empty {
+                SourceCheckStatus::Empty
+            } else if entry.value.state == SourceValueState::Masked {
+                SourceCheckStatus::Masked
+            } else {
+                let value = entry
+                    .usable_value()
+                    .context("Invalid source value binding")?;
+                let definition = entry.planned.definition;
+                let mut failures = Vec::new();
+                if crate::engine::checker::check_format("", value, &definition.format).is_some() {
+                    failures.push(SourceCheckFailure::Format);
+                }
+                if let Some(pattern) = &definition.pattern {
+                    pattern_bytes = pattern_bytes
+                        .checked_add(pattern.len())
+                        .filter(|n| *n <= MAX_PATTERN_BYTES)
+                        .context("Source value checks exceed pattern limits")?;
+                    let regex = regex::RegexBuilder::new(pattern)
+                        .size_limit(MAX_REGEX_SIZE)
+                        .build()
+                        .map_err(|_| {
+                            anyhow::anyhow!("Could not safely evaluate a source value pattern")
+                        })?;
+                    if !regex.is_match(value) {
+                        failures.push(SourceCheckFailure::Pattern);
+                    }
+                }
+                if definition.min_length.is_some_and(|min| value.len() < min) {
+                    failures.push(SourceCheckFailure::MinimumLength);
+                }
+                if definition.max_length.is_some_and(|max| value.len() > max) {
+                    failures.push(SourceCheckFailure::MaximumLength);
+                }
+                if definition.format == super::types::SecretFormat::Enum
+                    && !definition
+                        .enum_values
+                        .iter()
+                        .any(|allowed| allowed == value)
+                {
+                    failures.push(SourceCheckFailure::Enum);
+                }
+                SourceCheckStatus::Checked(failures)
+            };
+            checks.push(SourceValueCheck {
+                key: &entry.planned.key,
+                status,
+            });
+        }
+        Ok(checks)
+    }
+}
+
+/// Categories only: never include a value, pattern, enum literal or length.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SourceCheckFailure {
+    Format,
+    Pattern,
+    MinimumLength,
+    MaximumLength,
+    Enum,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SourceCheckStatus {
+    /// An empty vector means only that the applicable per-value checks passed.
+    Checked(Vec<SourceCheckFailure>),
+    Empty,
+    Masked,
+    NoDestinations,
+}
+
+/// Only the name and value-free classification are accessible. Debug redacts
+/// even the name, which can itself contain sensitive metadata.
+pub struct SourceValueCheck<'a> {
+    key: &'a str,
+    status: SourceCheckStatus,
+}
+
+impl SourceValueCheck<'_> {
+    pub fn key(&self) -> &str {
+        self.key
+    }
+    pub fn status(&self) -> &SourceCheckStatus {
+        &self.status
+    }
+}
+
+impl std::fmt::Debug for SourceValueCheck<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SourceValueCheck { [redacted] }")
+    }
 }
 
 /// Static warnings only. Absence of warnings does not establish safety.

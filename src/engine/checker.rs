@@ -150,7 +150,11 @@ pub fn validate_present(
 }
 
 /// Check a value against a built-in format. Returns `None` when valid.
-fn check_format(name: &str, value: &str, format: &SecretFormat) -> Option<ValidationIssue> {
+pub(crate) fn check_format(
+    name: &str,
+    value: &str,
+    format: &SecretFormat,
+) -> Option<ValidationIssue> {
     let bad = |expected: &str| {
         Some(ValidationIssue::InvalidFormat {
             secret: name.to_string(),

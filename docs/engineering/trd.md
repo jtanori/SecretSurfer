@@ -103,8 +103,10 @@ The draft-only routing planner can bind one strict, bounded dotenv snapshot to
 its exact stage/secret/provider plan, retaining usable values privately in
 memory and exposing only state and names to the preview. Empty, masked and
 no-destination values are unavailable for a future consumer, even for local-only destinations;
-this does not change legacy push. The preview reports those classifications but
-does not validate formats, test provider impact, prove uniqueness, obtain write
+this does not change legacy push. The preview reports those classifications and
+checks declared per-value format, pattern, byte-length and enum constraints for
+usable values with destinations. PEM remains permissive. It does not evaluate
+stage-wide requirements, test provider impact, prove uniqueness, obtain write
 consent or enable writes. The normal parser still rejects routed schemas.
 Candidate routing documents are limited to 8 MiB, 25,000 routes and 100,000
 destinations; source snapshots to 1 MiB and 4,096 keys. Planner and overlap

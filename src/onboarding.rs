@@ -704,6 +704,7 @@ pub(crate) fn routed_push_preview(
         .map_err(|_| anyhow::anyhow!("Cannot safely read the selected dotenv file"))?;
     let plan = routing.prepare_dotenv_push(stage, &text)?;
     let overlaps = plan.possible_overlaps()?;
+    let value_checks = plan.check_source_values()?;
     // Build the complete report before printing it. Secret values are never
     // included; provider-specific actual impact remains unknown without reads.
     let mut lines = Vec::new();
@@ -798,7 +799,30 @@ pub(crate) fn routed_push_preview(
             warning.right_provider
         );
     }
-    println!("Preview only: no provider was contacted or changed. Only empty/masked source values were classified; formats, provider configuration and actual Vercel impact were not verified. Missing overlap warnings do not prove targets distinct. Routed writes are not enabled.");
+    for check in &value_checks {
+        if let secretweaver::schema::routing::SourceCheckStatus::Checked(failures) = check.status()
+        {
+            if !failures.is_empty() {
+                use secretweaver::schema::routing::SourceCheckFailure;
+                let reasons: Vec<_> = failures
+                    .iter()
+                    .map(|failure| match failure {
+                        SourceCheckFailure::Format => "format",
+                        SourceCheckFailure::Pattern => "pattern",
+                        SourceCheckFailure::MinimumLength => "minimum length",
+                        SourceCheckFailure::MaximumLength => "maximum length",
+                        SourceCheckFailure::Enum => "enum",
+                    })
+                    .collect();
+                println!(
+                    "  {}: source fails declared per-value checks ({}); not write-ready",
+                    sanitize_display(check.key()),
+                    reasons.join(", ")
+                );
+            }
+        }
+    }
+    println!("Preview only: no provider was contacted or changed. Applicable source format, pattern, length and enum checks were evaluated; PEM is permissive. Empty, masked and no-destination values were not checked. Stage requirements, provider configuration and actual Vercel impact were not verified. Missing overlap warnings do not prove targets distinct. Routed writes are not enabled.");
     Ok(Some(0))
 }
 

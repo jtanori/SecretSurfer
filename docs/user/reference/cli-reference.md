@@ -282,11 +282,17 @@ values. It rejects duplicate, undeclared or unrouted source names and the
 `--allow-undeclared` flag. The source must be a regular UTF-8 dotenv file of at
 most 1 MiB and 4,096 keys, without symlink components or `..`; stdin is not
 supported here. The preview identifies empty and masked source values, which
-would not be written in routed mode, without showing them. It does **not**
-validate value formats, prove provider configuration, or establish actual remote
-impact. Missing overlap warnings do not prove targets distinct. Routed writes
-and other routed CLI operations remain disabled; on non-Unix systems path
-checks can race a concurrent swap.
+would not be written in routed mode, without showing them. It checks usable values
+with destinations against declared format, pattern, byte-length and enum rules;
+failures are reported by name without values, patterns or lengths. PEM remains a
+permissive format, matching existing validation. Empty, masked and no-destination
+values are not checked. This informational preview exits successfully even when
+such checks fail; it is not a write authorization. Stage-wide requirements,
+provider configuration and actual remote impact are **not** verified. Missing
+overlap warnings do not prove targets distinct. Routed writes and other routed
+CLI operations remain disabled; on non-Unix systems path checks can race a
+concurrent swap. Pattern checks have separate resource limits and refuse the
+preview rather than return a partial report.
 
 **Undeclared source keys are refused by default, across providers.** If
 the source file carries keys that are not declared in `secretweaver.yaml`,

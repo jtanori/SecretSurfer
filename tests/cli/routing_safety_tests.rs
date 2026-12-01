@@ -351,3 +351,63 @@ routing:
         input
     );
 }
+
+#[test]
+fn routed_preview_reports_bad_source_values_without_leaking_or_writing() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(MockServer::start());
+    let dir = TempDir::new().unwrap();
+    let yaml = r#"
+version: "1"
+project: {name: example}
+stages:
+  dev:
+    providers:
+      - {type: github_actions, id: gh, repository: owner/repo}
+      - {type: env_file, id: local, path: output.env}
+secrets:
+  BAD: {required: [dev], format: integer, pattern: '^synthetic-pattern$'}
+  VALID: {optional: [dev], format: integer}
+  OMIT: {optional: [dev], format: integer}
+routing:
+  version: "1"
+  stages:
+    dev: {BAD: [gh], VALID: [local], OMIT: []}
+"#;
+    let input = "BAD=synthetic-private-value\nVALID=123\nOMIT=ignored-value\n";
+    fs::write(dir.path().join("secretweaver.yaml"), yaml).unwrap();
+    fs::write(dir.path().join("input.env"), input).unwrap();
+    let output = Command::cargo_bin("secretweaver")
+        .unwrap()
+        .current_dir(dir.path())
+        .env("GITHUB_TOKEN", "synthetic-token")
+        .env("SW_GITHUB_API_URL", server.uri())
+        .args(["push", "--stage", "dev", "--from", "input.env", "--dry-run"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let text = String::from_utf8(output).unwrap();
+    assert!(text.contains(
+        "BAD: source fails declared per-value checks (format, pattern); not write-ready"
+    ));
+    assert!(!text.contains("VALID: source fails"));
+    assert!(!text.contains("OMIT: source fails"));
+    assert!(!text.contains("synthetic-private-value"));
+    assert!(!text.contains("synthetic-pattern"));
+    assert!(!text.contains("synthetic-token"));
+    assert!(text.contains(
+        "Stage requirements, provider configuration and actual Vercel impact were not verified"
+    ));
+    assert!(rt.block_on(server.received_requests()).unwrap().is_empty());
+    assert!(!dir.path().join("output.env").exists());
+    assert_eq!(
+        fs::read_to_string(dir.path().join("secretweaver.yaml")).unwrap(),
+        yaml
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join("input.env")).unwrap(),
+        input
+    );
+}

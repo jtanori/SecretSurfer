@@ -76,9 +76,12 @@ incremental changes noted below. Implemented on this branch, **not yet merged**:
   to expose empty, masked or no-destination values. This is not authorization: future callers
   must still perform format, scope, impact and consent checks. The normal schema
   parser still rejects routing and IDs; only `push --dry-run --from FILE` accepts
-  a routed draft, reports empty/masked names and shows an offline plan. It does
-  not validate value formats or provider impact, and every routed write and
-  other routed CLI command remains disabled. This is not persistent routing.
+  a routed draft, reports empty/masked names and shows an offline plan. It also
+  checks declared per-value format, pattern, byte-length and enum constraints for
+  usable values with destinations (PEM remains permissive), reporting failures
+  without values. It does not evaluate stage-wide requirements or provider
+  impact, and every routed write and other routed CLI command remains disabled.
+  This is not persistent routing or write authorization.
 - `migrate-routing` previews proposed provider IDs and fan-out for all declared
   keys, locally and without changing files. `--choose-destinations` lets a
   terminal user narrow routes in the preview, but choices are discarded; the
