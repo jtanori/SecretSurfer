@@ -2,6 +2,8 @@
 
 #[cfg(test)]
 mod self_built;
+#[cfg(test)]
+mod differential;
 
 #[cfg(test)]
 mod tests {
