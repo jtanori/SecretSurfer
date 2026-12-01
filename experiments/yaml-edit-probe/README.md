@@ -17,10 +17,18 @@ in original UTF-8 byte coordinates. It reconstructs the candidate and passes
 an explicit insertion witness to the migration plan's byte and semantic
 verifier; edits touching an earlier insertion are refused. Tests include
 out-of-order edits, tampering, nested constructs and a synthetic layout corpus.
-It also exercises narrowed routes bound to an exact in-memory source snapshot.
-These preliminary checks cannot prove safe comment attachment, parser agreement
-or file safety. It refuses inputs or outputs larger than 1 MiB and caps its
-in-memory proposal at 128 providers and 1,024 routes. See
+It also exercises narrowed routes bound to an exact in-memory source snapshot,
+and runs the repository's example through a reviewed-plan candidate in LF and
+CRLF form. Before the YAML lexer or planner runs, a coarse byte scan refuses
+C0 controls except tab/CR/LF and DEL, files over 1 MiB, lines over 16,384 bytes,
+leading indentation over 128 bytes per line, and more than 4,096 opening flow
+markers (`[` or `{`) in the entire input. Markers in comments and quoted text
+count too; CR in CRLF counts toward line length. These deliberately conservative
+limits may reject otherwise valid inputs and are not a YAML depth measurement or
+proof of bounded parser stack, memory or CPU. The same gate runs on candidates.
+The prototype also caps its in-memory proposal at 128 providers and 1,024 routes.
+These preliminary checks cannot prove safe comment attachment, parser agreement,
+resource safety or file safety. See
 [`plans/yaml-editor-assessment-0.2.md`](../../plans/yaml-editor-assessment-0.2.md)
 for observed behavior, unresolved blockers and the actual test environment.
 

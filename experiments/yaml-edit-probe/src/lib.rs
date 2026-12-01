@@ -7,12 +7,60 @@ use secretweaver::schema::migration::{propose, MigrationInsertion, MigrationPlan
 use std::collections::HashMap;
 use yaml_edit::{lex, validator::Validator, Document, Mapping, Sequence, SyntaxKind};
 
+// Coarse byte-level limits run before either YAML lexer or parser. They are
+// deliberately conservative: brackets inside strings and comments count too.
+// These limits reduce some inputs to the parsers; they do not prove bounded
+// stack, CPU, memory, or safe handling of untrusted YAML.
+fn preflight(text: &str) -> Result<(), &'static str> {
+    const MAX_BYTES: usize = 1_048_576;
+    const MAX_LINE_BYTES: usize = 16_384;
+    const MAX_INDENT_BYTES: usize = 128;
+    const MAX_FLOW_OPENERS: usize = 4_096;
+    if text.len() > MAX_BYTES {
+        return Err("source is too large");
+    }
+    let mut line_bytes = 0usize;
+    let mut indentation = 0usize;
+    let mut in_indent = true;
+    let mut openers = 0usize;
+    for byte in text.bytes() {
+        if (byte < 0x20 && !matches!(byte, b'\n' | b'\r' | b'\t')) || byte == 0x7f {
+            return Err("unsupported control character");
+        }
+        if byte == b'\n' {
+            line_bytes = 0;
+            indentation = 0;
+            in_indent = true;
+            continue;
+        }
+        line_bytes += 1;
+        if line_bytes > MAX_LINE_BYTES {
+            return Err("line exceeds prototype limits");
+        }
+        if in_indent {
+            if matches!(byte, b' ' | b'\t') {
+                indentation += 1;
+                if indentation > MAX_INDENT_BYTES {
+                    return Err("indentation exceeds prototype limits");
+                }
+            } else {
+                in_indent = false;
+            }
+        }
+        if matches!(byte, b'[' | b'{') {
+            openers += 1;
+            if openers > MAX_FLOW_OPENERS {
+                return Err("flow markers exceed prototype limits");
+            }
+        }
+    }
+    Ok(())
+}
+
 // A conservative research gate, not a proof that all unsafe constructs or
 // parser differences are detected. Never print lexer tokens or source text.
 fn reject_unsupported(text: &str) -> Result<(), &'static str> {
-    if text.len() > 1_048_576 {
-        return Err("source is too large");
-    }
+    preflight(text)?;
     if lex(text).iter().any(|(kind, _)| {
         matches!(
             kind,
@@ -415,6 +463,75 @@ mod tests {
         let duplicate = "stages: {}\nstages: {}\n".parse::<Document>().unwrap();
         assert!(!Validator::new().validate(&duplicate).is_empty());
         assert!("---\na: 1\n---\nb: 2\n".parse::<Document>().is_err());
+    }
+
+    #[test]
+    fn byte_preflight_refuses_controls_and_coarse_limits_before_parsing() {
+        for byte in (0u8..0x20).filter(|b| !matches!(*b, b'\n' | b'\r' | b'\t')) {
+            let text = format!("{BLOCK}# synthetic-private{}\n", char::from(byte));
+            assert_eq!(
+                candidate(&text).unwrap_err(),
+                "unsupported control character"
+            );
+        }
+        assert_eq!(
+            candidate(&format!("{BLOCK}# synthetic-private\u{7f}\n")).unwrap_err(),
+            "unsupported control character"
+        );
+        let plan = propose(BLOCK).unwrap();
+        assert_eq!(
+            candidate_with_plan(&format!("{BLOCK}\0synthetic-private"), &plan).unwrap_err(),
+            "unsupported control character"
+        );
+        assert!(preflight(&format!("{}x", " ".repeat(128))).is_ok());
+        assert_eq!(
+            preflight(&format!("{}x", " ".repeat(129))).unwrap_err(),
+            "indentation exceeds prototype limits"
+        );
+        assert!(preflight(&"x".repeat(16_384)).is_ok());
+        assert_eq!(
+            preflight(&"x".repeat(16_385)).unwrap_err(),
+            "line exceeds prototype limits"
+        );
+        assert!(preflight(&"[".repeat(4_096)).is_ok());
+        assert_eq!(
+            preflight(&"[".repeat(4_097)).unwrap_err(),
+            "flow markers exceed prototype limits"
+        );
+        let exact_limit = "#\n".repeat(1_048_576 / 2);
+        assert!(preflight(&exact_limit).is_ok());
+        assert_eq!(
+            candidate(&(exact_limit + "x")).unwrap_err(),
+            "source is too large"
+        );
+        assert!(preflight("\t# unicode café\r\nvalue: 'ok'\n").is_ok());
+    }
+
+    #[test]
+    fn repository_example_yields_a_verified_in_memory_candidate() {
+        // Git may check out fixtures with CRLF on Windows; exercise both
+        // endings independently rather than accidentally producing CRCRLF.
+        let source =
+            include_str!("../../../examples/secretweaver.example.yaml").replace("\r\n", "\n");
+        for newline in ["\n", "\r\n"] {
+            let original = source.replace('\n', newline);
+            let plan = propose(&original).unwrap();
+            let output = candidate_with_plan(&original, &plan).unwrap();
+            plan.verify_candidate_semantics(&output).unwrap();
+            assert!(output.contains("id: provider-1"));
+            assert!(output.contains("id: provider-2"));
+            assert!(output.contains("id: provider-3"));
+            assert!(output.contains("# Example SecretWeaver schema."));
+            if newline == "\r\n" {
+                assert!(!output.replace("\r\n", "").contains('\n'));
+            }
+            let mut changed = original.clone();
+            changed.push_str("# stale\n");
+            assert_eq!(
+                candidate_with_plan(&changed, &plan).unwrap_err(),
+                "source differs from the reviewed snapshot"
+            );
+        }
     }
 
     #[test]
