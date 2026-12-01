@@ -95,6 +95,9 @@ mod tests {
         assert!(y2_dup.is_err());
         let rust_dup = rust_dup.unwrap();
         assert_eq!(at(&rust_dup, "key"), &Value::String("second".into()));
+        let rust_nul = rust_nul.unwrap();
+        assert_eq!(at(&rust_nul, "key"), &Value::String("first\0rest".into()));
+        assert_eq!(at(&rust_nul, "other"), &Value::String("second".into()));
         // Reports upstream issue #83, checked on this pinned published version.
         let doc = y2_nul.unwrap();
         assert_eq!(doc[0]["key"].as_str(), Some("first"));
