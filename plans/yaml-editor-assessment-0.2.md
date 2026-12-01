@@ -8,11 +8,12 @@ independent security audit or release evidence. It supports the constraints in
 
 ## Review decision
 
-**Prior comparative decision: prefer `yaml-edit` 0.3.6 among evaluated library
-candidates, but do not adopt it in production or enable writes.** The next
-research priority is now the [self-built restricted grammar spike](self-built-yaml-editor-0.2.md),
-with `yaml-edit` retained as a fallback. Its
-published source matches the reviewed tag, its existing probe has broader
+**Direction: select `yaml-edit` 0.3.6 as the primary in-memory editing
+foundation, subject to adoption gates; do not add it to production or enable
+writes yet.** The expanded [parser and editor decision](yaml-parser-options-0.2.md)
+compares `rust-yaml`, `yaml-rust2` and the [self-built spike](self-built-yaml-editor-0.2.md).
+The latter remains a research and fallback option, not the primary path.
+`yaml-edit`'s published source matches the reviewed tag, its probe has broader
 migration coverage, and it has no identified hard incompatibility with our
 required line endings. This is not a final vendor selection: license evidence,
 comment attachment, parser agreement, adversarial limits, writer safety and
@@ -89,7 +90,7 @@ baseline, not our final native writer/platform matrix.
 | [`saneyaml` 0.3.1](https://github.com/jskoiz/saneyaml/tree/v0.3.1) | SHA-256 `6e74c3993fc6dedb2b911ff35e214dc47a725993504349af833483ce6ccfd937`; all 17 `src/` files matched the unsigned tag; published archive includes MIT `LICENSE.md`. A fixed synthetic block/flow migration passed our semantic verifier and per-operation insertion-only check; CRLF sample retained CRLF. In a trailing-comment case it inserted the routing block **before** the old tail comment, which can change apparent attachment despite unchanged comment bytes and semantically correct YAML. Upstream documents and tracks resource/semantic issues in this exact version: [#75](https://github.com/jskoiz/saneyaml/issues/75), [#76](https://github.com/jskoiz/saneyaml/issues/76), [#77](https://github.com/jskoiz/saneyaml/issues/77), [#78](https://github.com/jskoiz/saneyaml/issues/78), [#79](https://github.com/jskoiz/saneyaml/issues/79). These are unresolved upstream reports, not independently reproduced here; effects depend on entry points and inputs. | **Do not select now.** A narrower acceptance gate, rejecting anchors/merges, stricter resource bounds, and fixes/review of applicable upstream issues might make it a viable fallback. Its optional `edit_file`/`finish_to_file` is not approved as our filesystem writer. |
 | [`astral-yaml-serde` 0.0.3](https://github.com/astral-sh/astral-yaml/tree/v0.0.3) | SHA-256 `09953299405a6bf2ff72e906f98d99c1ec5eaf53834e436d10e528a3cb103323`; all 40 published `src/` files matched its tag. The tested `EditableYaml::parse` converts CRLF to LF before any edit; the published archive contains no license file, although its manifest declares MIT OR Apache-2.0. | **Do not use this editable API/version for lossless in-place migration:** its normalization violates the required unchanged-byte behavior on accepted CRLF files. A lower-level or later API is not ruled out, but was not established suitable. |
 | [`saphyr`](https://github.com/saphyr-rs/saphyr) / `serde_yaml` | Their documented tree/load and emit APIs are semantic parsers/serializers; we have not established a lossless comment-preserving editing path. Plain deserialize/re-serialize cannot satisfy our preservation contract. | **Not a drop-in lossless editor.** May remain useful as independent semantic comparators, subject to their own reviews. |
-| Self-built restricted editor | See [sizing and design](self-built-yaml-editor-0.2.md): explicit supported grammar, insertion witness, independent semantic checks, refusal and fallback. | **Fallback, not selected or implemented.** Much of its writer, platform and review cost is shared with the library options; an ad hoc scanner is not enough. |
+| Self-built restricted editor | See [sizing and design](self-built-yaml-editor-0.2.md): the in-memory spike handles a narrow grammar but lacks real-world coverage and lifecycle operations; independent semantic checks, refusal and fallback remain work. | **Research fallback, not production approved.** Much of its writer, platform and review cost is shared with the library options; an ad hoc scanner is not enough. |
 
 The `saneyaml` tests do not prove safe comment attachment or general byte
 preservation: they are a deliberately small comparison, not a production

@@ -10,9 +10,10 @@ implements a deliberately restricted full-input recognizer and candidate generat
 without using an editor library. It accepts the repository example and uniform
 LF/CRLF under conservative comment rules; most YAML syntax is still refused.
 This is not ready for users. Real-world coverage, independent review, comment
-handling, general parser agreement and fallback remain unproven. Prefer
-exploring this path next; keep `yaml-edit` as a research fallback. Neither
-option is production approved.
+handling, general parser agreement and fallback remain unproven. The expanded
+[decision](yaml-parser-options-0.2.md) now selects `yaml-edit` conditionally as
+the primary research/integration direction; keep this spike as a fallback and
+source of conservative checks. Neither option is production approved.
 
 At code commit `ad47126`, [research run 46653951713](https://github.com/jtanori/SecretSurfer/actions/runs/46653951713)
 passed all 16 combined comparison tests (10 self-built, 6 editor comparison)
@@ -38,11 +39,11 @@ records six accepted and eight refused cases, not a population acceptance rate.
 
 ## Decision boundary
 
-The self-built spike is now the preferred next investigation, not an adoption
-approval. Stop and revisit the assessed library candidates if corpus coverage
-is impractical or the grammar cannot be justified. A custom editor does not
-remove the need for a filesystem writer, an independent review, platform
-evidence, or a guided fallback. Existing `serde_yaml` can check
+The self-built spike is an in-memory fallback, not an adoption approval. The
+selected direction and reasons are in [the comparison](yaml-parser-options-0.2.md).
+Revisit this alternative if the chosen library cannot clear its gates. A custom
+editor does not remove the need for a filesystem writer, an independent review,
+platform evidence, or a guided fallback. Existing `serde_yaml` can check
 semantics but its deserialize/serialize path is not a lossless editor. Regex,
 line matching, indentation guesses or unchanged-byte checks alone are not
 sufficient to identify safe YAML edit sites.
