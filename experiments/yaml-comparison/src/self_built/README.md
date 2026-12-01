@@ -68,6 +68,12 @@ original-byte offsets and insertion strings to the existing witness verifier,
 and requires its semantic and routed-schema checks. Any failure returns a
 static, non-echoing message. It neither obtains consent nor performs I/O.
 
+The caller supplies a plan; the prototype does **not** enforce that the
+recognizer runs before the legacy parser used to create that plan. Some tests
+intentionally construct the plan first. A future integration must establish
+and review the pre-parse resource/construct gate and parser limits before
+processing untrusted input; these tests do not demonstrate that protection.
+
 A complete golden expected output is checked for the repository example. A
 separate synthetic test checks the source-to-candidate semantic transformation
 with `saneyaml`, alongside the existing project's `serde_yaml` checks; these

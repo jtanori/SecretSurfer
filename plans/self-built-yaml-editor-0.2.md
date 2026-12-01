@@ -24,6 +24,16 @@ and linker `LNK4098` warnings, which remain to be investigated. These hosted
 in-memory tests are not a native filesystem-writer matrix, independent review,
 fuzz campaign, or product-release evidence.
 
+The widened code at `625a0d4` passed all 20 combined tests on hosted Linux
+at Rust 1.89 and 1.97 and on Windows at 1.97 in [research run 46663147187](https://github.com/jtanori/SecretSurfer/actions/runs/46663147187);
+its macOS job was queued when recorded. The earlier `ee4b670` version passed
+20 tests on macOS, but its Windows tests failed because checkout converted the
+text fixtures to CRLF before the tests constructed CRLF cases. Test-only
+fixture normalization was then added and the Windows tests passed; production
+input is never normalized. These results do not establish final platform
+coverage. The fixed synthetic corpus records six accepted and eight refused
+cases, not a population acceptance rate.
+
 ## Decision boundary
 
 The self-built spike is now the preferred next investigation, not an adoption
@@ -65,6 +75,26 @@ The actual fallback UX and how it preserves data remain design work; emitting a
 new normalized file and calling it lossless is not sufficient. Legacy schemas
 retain their semantics; older clients must reject routed schemas rather than
 silently fan out.
+
+## Refusal and fallback design (not implemented)
+
+The prototype returns only a static refusal and is not connected to the CLI.
+The eventual guided workflow should keep the original project and legacy
+behavior unchanged, explain that no automatic migration or provider operation
+occurred, and offer an explicit return to the legacy workflow. It may show
+categories such as unsupported layout or ambiguous comment, without echoing
+schema values, paths, names or commands by default. Diagnostics and previews
+must be opt-in, redacted and never transmitted; any export requires a separately
+reviewed, secret-safe design.
+
+Do not offer a normalized replacement as if it were lossless. A future guided
+conversion would need to account for every retained schema field and comment,
+show exact proposed changes, obtain explicit consent, and pass source/identity,
+semantic, compatibility and separately reviewed writer checks. Until that
+alternative is designed and implemented, unsupported users can remain on the
+legacy workflow or seek assistance; a genuinely guided no-YAML conversion is
+an **open requirement**, not a completed fallback. In particular, no routed
+write, new file, overwrite, provider call or auto-retry follows from refusal.
 
 ## Work breakdown and rough effort
 
