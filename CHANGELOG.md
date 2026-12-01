@@ -24,9 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   refuse out-of-scope targets. This API is not connected to CLI writes; legacy
   provider operations retain their current behavior.
 - Interactive `init` provides local-only guided setup, optional selected dotenv
-  name discovery, and a values-free schema preview; nonterminal and `--ci`
-  invocations continue to create the existing starter template. Remote setup
-  and existing-schema editing in the wizard are not implemented yet.
+  name discovery, editable required/optional stages, explicit format hints, and
+  a values-free schema preview; nonterminal and `--ci` invocations continue to
+  create the existing starter template. Remote setup and existing-schema editing
+  in the wizard are not implemented yet.
 - `import-env` previews or explicitly merges a file or stdin containing dotenv
   data into a selected local file, with explicit conflict handling and mask
   protection; it never contacts providers or changes the schema.

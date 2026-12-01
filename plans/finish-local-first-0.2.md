@@ -32,9 +32,11 @@ Feature baseline `4ab3b5711b5ebd2722017e5f78bad4c57b4e0f8c`, with subsequent
 incremental changes noted below. Implemented on this branch, **not yet merged**:
 
 - Terminal-only local `init` asks before reading selected dotenv files,
-  discovers names, previews a values-free schema and creates it only after
-  confirmation. CI/non-TTY `init` keeps the old scaffold. The wizard does not
-  connect remotes or edit an existing schema.
+  discovers names, allows manual names and editable required/optional stages,
+  and offers explicit basic format hints without inspecting values. It previews
+  a values-free schema and creates it only after confirmation. CI/non-TTY `init`
+  keeps the old scaffold. Enum/PEM hints and advanced schema options are not yet
+  in the wizard; it does not connect remotes or edit an existing schema.
 - `import-env` previews or explicitly merges dotenv file/stdin content into
   a chosen local file. It has keep/overwrite/selected-key conflict choices,
   skips empty/masked values, preserves unrelated content, and does not update

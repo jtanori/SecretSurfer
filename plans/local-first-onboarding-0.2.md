@@ -39,9 +39,10 @@ criteria below are not yet met.
 
 ## Current state and constraints
 
-- `init` now guides local terminal setup; CI/nonterminal use still emits a
-  fixed starter YAML. Existing schema files are not overwritten. Remote setup
-  and editing/importing an existing schema are not yet implemented.
+- `init` now guides local terminal setup with editable required/optional stages
+  and basic explicit format hints; CI/nonterminal use still emits a fixed starter
+  YAML. Existing schema files are not overwritten. Remote setup, advanced format
+  choices and editing/importing an existing schema are not yet implemented.
 - Native remote providers are GitHub Actions and Vercel; local `env_file`
   and the configurable shell provider are also implemented. AWS and Vault
   are not implemented and remain out of scope. Shell commands are arbitrary

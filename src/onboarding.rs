@@ -171,9 +171,16 @@ fn open_input_file(path: &Path) -> Result<std::fs::File> {
 fn prompt(input: &mut impl BufRead, output: &mut impl Write, question: &str) -> Result<String> {
     write!(output, "{question}")?;
     output.flush()?;
+    const MAX_ANSWER_BYTES: u64 = 8_192;
     let mut answer = String::new();
-    if input.read_line(&mut answer)? == 0 {
+    let read = (&mut *input)
+        .take(MAX_ANSWER_BYTES + 1)
+        .read_line(&mut answer)?;
+    if read == 0 {
         bail!("Setup cancelled: no terminal input");
+    }
+    if read as u64 > MAX_ANSWER_BYTES {
+        bail!("Interactive answer exceeds 8 KiB");
     }
     let answer = answer.trim().to_string();
     if answer.chars().any(char::is_control) {
@@ -213,6 +220,9 @@ pub(crate) fn guided_init(
     } else {
         split_names(&stages_input)
     };
+    if stages.len() > 128 {
+        bail!("Setup supports at most 128 stages");
+    }
     if stages.is_empty()
         || stages.iter().any(|s| {
             s.len() > 80
@@ -273,7 +283,13 @@ pub(crate) fn guided_init(
                 )
             })?;
             for key in names {
+                if key.len() > 256 {
+                    bail!("Selected dotenv contains a secret name over 256 bytes");
+                }
                 discovered.entry(key).or_default().push(stage.clone());
+                if discovered.len() > 4_096 {
+                    bail!("Setup supports at most 4096 secret names");
+                }
             }
         }
         stage_map.insert(
@@ -287,10 +303,13 @@ pub(crate) fn guided_init(
         "Additional secret names, comma-separated (or Enter for none): ",
     )?;
     for key in split_names(&extra) {
-        if !valid_env_name(&key) {
-            bail!("Secret names must be dotenv identifiers");
+        if key.len() > 256 || !valid_env_name(&key) {
+            bail!("Secret names must be dotenv identifiers of at most 256 bytes");
         }
         discovered.entry(key).or_insert_with(|| stages.clone());
+        if discovered.len() > 4_096 {
+            bail!("Setup supports at most 4096 secret names");
+        }
     }
     let mut secrets = serde_json::Map::new();
     for (key, suggested_stages) in discovered {
@@ -305,9 +324,12 @@ pub(crate) fn guided_init(
         let required_input = prompt(
             input,
             output,
-            &format!("Stages where {key} is required, comma-separated (Enter = optional): "),
+            &format!("Stages where {key} is required, comma-separated (Enter = none): "),
         )?;
         let required = split_names(&required_input);
+        if !required_input.is_empty() && required.is_empty() {
+            bail!("Enter selected required stages or leave the answer blank");
+        }
         if required.iter().any(|s| !stages.contains(s)) {
             bail!("A required stage was not selected; no schema was written");
         }
@@ -315,14 +337,63 @@ pub(crate) fn guided_init(
         if required.iter().any(|s| !unique.insert(s)) {
             bail!("Required stages must be unique");
         }
-        let optional: Vec<_> = suggested_stages
+        let suggested_optional: Vec<_> = suggested_stages
             .iter()
             .filter(|s| !required.contains(s))
             .cloned()
             .collect();
+        let suggestion = if suggested_optional.is_empty() {
+            "none".to_string()
+        } else {
+            suggested_optional.join(", ")
+        };
+        let optional_input = prompt(
+            input,
+            output,
+            &format!("Optional stages for {key} [{suggestion}] (Enter = suggested, - = none): "),
+        )?;
+        let optional = if optional_input.is_empty() {
+            suggested_optional
+        } else if optional_input == "-" {
+            Vec::new()
+        } else {
+            let selected = split_names(&optional_input);
+            if selected.is_empty() {
+                bail!("Enter selected optional stages or '-' for none");
+            }
+            selected
+        };
+        let mut unique = std::collections::HashSet::new();
+        if optional.iter().any(|s| !stages.contains(s)) {
+            bail!("An optional stage was not selected; no schema was written");
+        }
+        if optional
+            .iter()
+            .any(|s| required.contains(s) || !unique.insert(s))
+        {
+            bail!("Optional stages must be unique and not also required");
+        }
+        let format = prompt(
+            input,
+            output,
+            &format!(
+            "Format hint for {key} [string] (string, url, boolean, integer, json, base64, hex): "
+        ),
+        )?;
+        let format = if format.is_empty() {
+            "string"
+        } else {
+            format.as_str()
+        };
+        if !matches!(
+            format,
+            "string" | "url" | "boolean" | "integer" | "json" | "base64" | "hex"
+        ) {
+            bail!("Unsupported format hint; no schema was written");
+        }
         secrets.insert(
             key,
-            serde_json::json!({"required":required,"optional":optional}),
+            serde_json::json!({"required":required,"optional":optional,"format":format}),
         );
     }
     let document = serde_json::json!({"version":"1", "project":{"name":name}, "stages":stage_map, "secrets":secrets});
@@ -1998,6 +2069,15 @@ secrets:
         assert!(output.contains("GitHub repository owner/repo [base:1] / scope repository / API base https://api.github.com"));
         assert!(output.contains("Choose a number"));
         assert!(choose_discovery(&choices, &mut Cursor::new("1\n"), &mut Vec::new()).is_err());
+        let long_answer = "synthetic-private".repeat(600);
+        let mut output = Vec::new();
+        let error =
+            choose_discovery(&choices, &mut Cursor::new(long_answer), &mut output).unwrap_err();
+        assert!(error.to_string().contains("8 KiB"));
+        assert!(!error.to_string().contains("synthetic-private"));
+        assert!(!String::from_utf8(output)
+            .unwrap()
+            .contains("synthetic-private"));
     }
 
     #[tokio::test]
@@ -2082,8 +2162,13 @@ secrets:
             "API_KEY=the-real-value\nexport FLAG=ok\n",
         )
         .unwrap();
-        // Project, stages, path, inspect, extras, per-key include/required, confirmation.
-        let mut input = Cursor::new("demo\nlocal\n\ny\n\n\nlocal\n\n\ny\n");
+        // Project, stages, path/inspect, extras, then include/required/optional/format per key.
+        let answers = [
+            "demo", "local", "", "y", "", "", "local", "", "", "", "", "", "", "y",
+        ]
+        .join("\n")
+            + "\n";
+        let mut input = Cursor::new(answers);
         let mut output = Vec::new();
         assert_eq!(
             guided_init(config.to_str().unwrap(), &mut input, &mut output).unwrap(),
@@ -2099,6 +2184,235 @@ secrets:
         assert!(!String::from_utf8(output)
             .unwrap()
             .contains("the-real-value"));
+    }
+
+    #[test]
+    fn local_setup_allows_explicit_optional_stages_and_format_without_values() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("secretweaver.yaml");
+        std::fs::write(
+            dir.path().join(".env.local"),
+            "API_KEY=synthetic-private-value\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join(".env.preview"),
+            "API_KEY=other-private-value\n",
+        )
+        .unwrap();
+        let answers = [
+            "demo",
+            "local,preview",
+            "",
+            "y",
+            "",
+            "y",
+            "",
+            "",
+            "local",
+            "preview",
+            "url",
+            "y",
+        ]
+        .join("\n")
+            + "\n";
+        let mut output = Vec::new();
+        assert_eq!(
+            guided_init(
+                config.to_str().unwrap(),
+                &mut Cursor::new(answers),
+                &mut output
+            )
+            .unwrap(),
+            0
+        );
+        let yaml = std::fs::read_to_string(&config).unwrap();
+        let schema = parser::parse_schema(&yaml).unwrap();
+        assert_eq!(schema.secrets["API_KEY"].required, ["local"]);
+        assert_eq!(schema.secrets["API_KEY"].optional, ["preview"]);
+        assert_eq!(
+            schema.secrets["API_KEY"].format,
+            secretweaver::schema::types::SecretFormat::Url
+        );
+        for text in [&yaml, &String::from_utf8(output).unwrap()] {
+            assert!(!text.contains("synthetic-private-value"));
+            assert!(!text.contains("other-private-value"));
+        }
+    }
+
+    #[test]
+    fn manual_names_can_exclude_optional_stages_and_secrets() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("secretweaver.yaml");
+        // Names are sorted; exclude FIRST and include SECOND with no optional stages.
+        let answers = [
+            "",
+            "",
+            "",
+            "n",
+            "FIRST,SECOND",
+            "n",
+            "",
+            "",
+            "-",
+            "integer",
+            "y",
+        ]
+        .join("\n")
+            + "\n";
+        let mut output = Vec::new();
+        assert_eq!(
+            guided_init(
+                config.to_str().unwrap(),
+                &mut Cursor::new(answers),
+                &mut output
+            )
+            .unwrap(),
+            0
+        );
+        let schema = parser::load_schema(&config).unwrap();
+        assert!(!schema.secrets.contains_key("FIRST"));
+        assert!(schema.secrets["SECOND"].required.is_empty());
+        assert!(schema.secrets["SECOND"].optional.is_empty());
+        assert_eq!(
+            schema.secrets["SECOND"].format,
+            secretweaver::schema::types::SecretFormat::Integer
+        );
+        assert!(!dir.path().join(".env.local").exists());
+    }
+
+    #[test]
+    fn each_offered_format_is_persisted_without_inference() {
+        use secretweaver::schema::types::SecretFormat;
+        for (answer, expected) in [
+            ("", SecretFormat::String),
+            ("string", SecretFormat::String),
+            ("url", SecretFormat::Url),
+            ("boolean", SecretFormat::Boolean),
+            ("integer", SecretFormat::Integer),
+            ("json", SecretFormat::Json),
+            ("base64", SecretFormat::Base64),
+            ("hex", SecretFormat::Hex),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let config = dir.path().join("secretweaver.yaml");
+            let answers = ["", "", "", "n", "KEY", "", "", "", answer, "y"].join("\n") + "\n";
+            assert_eq!(
+                guided_init(
+                    config.to_str().unwrap(),
+                    &mut Cursor::new(answers),
+                    &mut Vec::new()
+                )
+                .unwrap(),
+                0
+            );
+            assert_eq!(
+                parser::load_schema(&config).unwrap().secrets["KEY"].format,
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn invalid_choices_and_eof_refuse_without_creating_files_or_echoing_answer() {
+        let cases = [
+            vec!["", "", "", "n", "KEY", "", "missing"],
+            vec!["", "", "", "n", "KEY", "", "local", "local"],
+            vec!["", "", "", "n", "KEY", "", "", "local,local"],
+            vec!["", "", "", "n", "KEY", "", "", "missing"],
+            vec!["", "", "", "n", "KEY", "", "", ",,"],
+            vec![
+                "",
+                "",
+                "",
+                "n",
+                "KEY",
+                "",
+                "",
+                "",
+                "synthetic-private-answer",
+            ],
+            vec!["", "", "", "n", "KEY", "", "", ""], // EOF at format
+        ];
+        for case in cases {
+            let dir = tempfile::tempdir().unwrap();
+            let config = dir.path().join("secretweaver.yaml");
+            let answers = case.join("\n") + "\n";
+            let mut output = Vec::new();
+            let error = guided_init(
+                config.to_str().unwrap(),
+                &mut Cursor::new(answers),
+                &mut output,
+            )
+            .unwrap_err();
+            assert!(!format!("{error:#}").contains("synthetic-private-answer"));
+            assert!(!String::from_utf8(output)
+                .unwrap()
+                .contains("synthetic-private-answer"));
+            assert!(!config.exists());
+            assert!(!dir.path().join(".env.local").exists());
+        }
+    }
+
+    #[test]
+    fn setup_limits_long_answers_and_too_many_discovered_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("secretweaver.yaml");
+        let oversized = format!("{}\n", "synthetic-private".repeat(600));
+        let mut output = Vec::new();
+        let error = guided_init(
+            config.to_str().unwrap(),
+            &mut Cursor::new(oversized),
+            &mut output,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("8 KiB"));
+        assert!(!error.to_string().contains("synthetic-private"));
+        assert!(!String::from_utf8(output)
+            .unwrap()
+            .contains("synthetic-private"));
+        let values: String = (0..4_097)
+            .map(|n| format!("KEY_{n}=synthetic-private\n"))
+            .collect();
+        std::fs::write(dir.path().join(".env.local"), values).unwrap();
+        let error = guided_init(
+            config.to_str().unwrap(),
+            &mut Cursor::new("\n\n\ny\n"),
+            &mut Vec::new(),
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("4096"));
+        assert!(!error.to_string().contains("synthetic-private"));
+        assert!(!config.exists());
+    }
+
+    #[test]
+    fn setup_refuses_too_many_stages_and_overlong_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("secretweaver.yaml");
+        let stages = (0..129)
+            .map(|i| format!("s{i}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        let error = guided_init(
+            config.to_str().unwrap(),
+            &mut Cursor::new(format!("\n{stages}\n")),
+            &mut Vec::new(),
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("128 stages"));
+        let long_name = "A".repeat(257);
+        let answers = format!("\n\n\nn\n{long_name}\n");
+        let error = guided_init(
+            config.to_str().unwrap(),
+            &mut Cursor::new(answers),
+            &mut Vec::new(),
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("256 bytes"));
+        assert!(!error.to_string().contains(&long_name));
+        assert!(!config.exists());
+        assert!(!dir.path().join(".env.local").exists());
     }
 
     #[test]

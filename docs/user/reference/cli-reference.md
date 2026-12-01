@@ -32,13 +32,17 @@ secretweaver init
 
 With a terminal on stdin and stdout, human output and no `--ci`, starts a
 local-only guided setup. Choose a project and stages, optionally inspect each
-selected dotenv file after confirming its path, and choose which discovered
-names to include and where they are required. Input files are limited to
-1 MiB of UTF-8; invalid or duplicate dotenv entries and symlink paths are
-refused. Values are not displayed or copied into the schema. The proposed
-schema is shown before confirmation. It does not create dotenv files or
-contact a remote provider. Remote setup through the wizard is not yet
-implemented. Parent components (`..`) and symlink components are refused for
+selected dotenv file after confirming its path, add names manually, and choose
+which names to include and where they are required or optional. Discovered
+stages are suggestions, which can be edited or cleared. Choose an explicit
+format hint (`string`, `url`, `boolean`, `integer`, `json`, `base64`, or `hex`);
+the wizard never infers a format from a value. Enum, PEM and other schema
+options are not offered here yet. Input files are limited to 1 MiB of UTF-8;
+invalid or duplicate dotenv entries and symlink paths are refused. Setup is
+limited to 128 stages, 4,096 names, 256 bytes per name and 8 KiB per answer.
+Values are not displayed or copied into the schema. The proposed schema is
+shown before confirmation. It does not create dotenv files or contact a remote
+provider. Remote setup through the wizard is not yet implemented. Parent components (`..`) and symlink components are refused for
 input and output paths; on non-Unix systems, an ancestor-swap race remains.
 
 Without a terminal, with `--ci`, or with a non-human output format, writes the
