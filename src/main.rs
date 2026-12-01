@@ -4,7 +4,7 @@
 //! - `0` — success / validation passed
 //! - `1` — generic failure / validation failed
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
 use clap_complete::Shell;
 use colored::*;
@@ -810,7 +810,18 @@ async fn cmd_push(
     dry_run: bool,
     allow_undeclared: bool,
 ) -> Result<i32> {
-    let schema = load_schema(config)?;
+    // Read once so the routed preview and legacy path observe the same
+    // snapshot and legacy noninteractive callers do not open the file twice.
+    let yaml = std::fs::read_to_string(config)
+        .with_context(|| format!("Cannot read schema file: {}", config_path(config).display()))?;
+    if dry_run {
+        if let Some(result) =
+            onboarding::routed_push_preview(&yaml, stage, from.as_deref(), allow_undeclared)?
+        {
+            return Ok(result);
+        }
+    }
+    let schema = parser::parse_schema(&yaml)?;
     let schema_dir = schema_dir(config);
     // Dry-run never touches providers (FR-PRV-7): the plan is built from
     // provider *configs* so it prints without credentials. Real pushes fan

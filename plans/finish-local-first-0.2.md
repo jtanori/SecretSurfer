@@ -64,8 +64,10 @@ incremental changes noted below. Implemented on this branch, **not yet merged**:
   Vercel records remain unknown. It performs no writes. Future callers must
   bind values to the same source snapshot and perform all required scope,
   impact and consent checks. The normal schema parser still rejects routing
-  and IDs: no CLI command accepts routed schemas until their write paths enforce
-  routes. This is not persistent routing.
+  and IDs; only `push --dry-run --from FILE` accepts a routed draft to show a
+  names-only offline plan. It does not validate values or provider impact, and
+  every routed write and other routed CLI command remains disabled. This is not
+  persistent routing.
 - `migrate-routing` previews proposed provider IDs and fan-out for all declared
   keys, locally and without changing files. The internal planner can narrow
   routes; the CLI cannot yet select or apply them. Unknown/ambiguous YAML and

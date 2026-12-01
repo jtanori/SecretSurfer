@@ -514,6 +514,125 @@ fn provider_label(cfg: &ProviderConfig) -> String {
     sanitize_display(&label)
 }
 
+/// Handle only the draft-routed dry-run path. Legacy schemas return `None` and
+/// retain their existing behavior. This cannot enable a write: the normal
+/// parser still rejects routing for every non-preview command.
+pub(crate) fn routed_push_preview(
+    yaml: &str,
+    stage: &str,
+    from: Option<&str>,
+    allow_undeclared: bool,
+) -> Result<Option<i32>> {
+    let Ok(root) = serde_yaml::from_str::<serde_yaml::Value>(yaml) else {
+        return Ok(None);
+    };
+    if !root
+        .as_mapping()
+        .is_some_and(|m| m.contains_key(serde_yaml::Value::String("routing".into())))
+    {
+        return Ok(None);
+    }
+    if allow_undeclared {
+        bail!("Routed previews do not support --allow-undeclared");
+    }
+    let routing = secretweaver::schema::routing::validate_candidate(yaml)?;
+    let from = from.context("Routed preview requires an explicit --from dotenv file")?;
+    if from == "-" {
+        bail!("Routed preview requires a dotenv file, not standard input");
+    }
+    let input = open_input_file(Path::new(from))
+        .map_err(|_| anyhow::anyhow!("Cannot safely read the selected dotenv file"))?;
+    let text = read_bounded(input)
+        .map_err(|_| anyhow::anyhow!("Cannot safely read the selected dotenv file"))?;
+    let names = providers::env_file::inspect_dotenv_names(&text)
+        .map_err(|_| anyhow::anyhow!("The selected dotenv file is invalid or ambiguous"))?;
+    let plan = routing.plan_writes(stage, &names)?;
+    let overlaps = plan.possible_overlaps()?;
+    // Build the complete report before printing it. Secret values are never
+    // included; provider-specific actual impact remains unknown without reads.
+    let mut lines = Vec::new();
+    for secret in plan.entries() {
+        if secret.destinations().is_empty() {
+            lines.push(format!(
+                "  {} → no destinations (explicit)",
+                sanitize_display(secret.key())
+            ));
+        }
+        for provider in secret.destinations() {
+            let detail = match provider.config() {
+                ProviderConfig::EnvFile { path, .. } => format!("local file {}", path),
+                ProviderConfig::GitHubActions {
+                    repository,
+                    environment,
+                    ..
+                } => {
+                    let (scope, key_name) = secret.github_options();
+                    let scope = match (scope, environment.as_deref()) {
+                        (Some("repository"), _) | (None, None) => "repository".to_string(),
+                        (Some("environment"), Some(env)) | (None, Some(env)) => {
+                            format!("environment {}", env)
+                        }
+                        _ => bail!("A GitHub destination has an invalid or missing scope"),
+                    };
+                    format!(
+                        "GitHub repository {} / {} / key {}",
+                        repository,
+                        scope,
+                        key_name.unwrap_or(secret.key())
+                    )
+                }
+                ProviderConfig::Vercel {
+                    project_id,
+                    team_id,
+                    target,
+                    ..
+                } => {
+                    let targets = if target.is_empty() {
+                        "production,preview,development".to_string()
+                    } else {
+                        target.join(",")
+                    };
+                    format!(
+                        "Vercel project {} / team {} / targets {} / key {} (actual impact unknown)",
+                        project_id,
+                        team_id.as_deref().unwrap_or("default account, unverified"),
+                        targets,
+                        secret.key()
+                    )
+                }
+                ProviderConfig::Shell { name, .. } => {
+                    format!("shell adapter {} (not executed)", name)
+                }
+                other => format!("{} (unsupported)", other.type_name()),
+            };
+            lines.push(format!(
+                "  {} → [{}] {}",
+                sanitize_display(secret.key()),
+                provider.id(),
+                sanitize_display(&detail)
+            ));
+        }
+    }
+    println!(
+        "Routed names-only preview for stage {}:",
+        sanitize_display(stage)
+    );
+    for line in lines {
+        println!("{line}");
+    }
+    for warning in overlaps.warnings() {
+        println!(
+            "  Possible overlapping destination: {} [{}] / {} [{}]",
+            sanitize_display(warning.left_secret),
+            warning.left_provider,
+            sanitize_display(warning.right_secret),
+            warning.right_provider
+        );
+    }
+    println!("Preview only: no provider was contacted or changed. Values and provider configuration were not verified; empty/masked inputs and actual Vercel impact require checks before any write. Missing overlap warnings do not prove targets distinct. Routed writes are not enabled.");
+    Ok(Some(0))
+}
+
 /// Preview only: do not write YAML, construct providers, or contact remotes.
 pub(crate) fn preview_migration(config: &str, format: &OutputFormat) -> Result<i32> {
     if matches!(format, OutputFormat::GithubActions) {

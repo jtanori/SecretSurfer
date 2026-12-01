@@ -212,6 +212,16 @@ impl<'a> PlannedSecret<'a> {
     pub fn destinations(&self) -> &[PlannedProvider<'a>] {
         &self.destinations
     }
+
+    /// GitHub's per-secret provider-facing name and scope override. Values
+    /// and other schema metadata are deliberately not exposed.
+    pub fn github_options(&self) -> (Option<&str>, Option<&str>) {
+        let options = self.definition.options_for("github_actions");
+        (
+            options.and_then(|o| o.scope.as_deref()),
+            options.and_then(|o| o.key_name.as_deref()),
+        )
+    }
 }
 
 /// Exact ID and configuration from the same validated immutable snapshot.

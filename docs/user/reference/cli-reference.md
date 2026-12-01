@@ -111,8 +111,9 @@ comment-preserving migration are not implemented yet. The schema must be a
 regular file of at most 1 MiB; symlink path components are refused. On
 non-Unix systems the path check is best-effort and a concurrent path swap may
 race the read. Large route expansions are refused rather than returning a
-partial plan. Existing routed schemas remain unsupported by the CLI, including
-`push`.
+partial plan. Routed schemas can be used only with the names-only `push
+--dry-run` described below; routed writes and other routed commands remain
+unsupported.
 
 ### `doctor`
 
@@ -185,8 +186,8 @@ Exit 0 = no errors (warnings OK), 1 = errors (or warnings with `--strict`).
 secretweaver push --stage <STAGE> [--from <FILE>] [--dry-run] [--allow-undeclared]
 ```
 
-Pushes every secret from a dotenv file into **all** of the stage's
-providers (base first, child last). Default source: the stage's configured
+For legacy schemas, pushes every secret from a dotenv file into **all** of the
+stage's providers (base first, child last). Default source: the stage's configured
 `env_file` path (schema-relative).
 Creates/updates keys, leaves others untouched. `--dry-run` prints the plan
 per provider and changes nothing; for `github_actions` providers the plan
@@ -200,6 +201,17 @@ provider was attempted. A provider that cannot even be constructed
 (missing credentials, unusable configuration) is skipped with a `⚠`
 warning and then also fails the command — it did not receive the secrets,
 so success would be misleading.
+
+For a draft schema with explicit routing, only `push --dry-run --stage STAGE
+--from FILE` is supported. It validates all names and displays selected IDs,
+provider targets and possible overlaps without contacting providers or printing
+values. It rejects duplicate, undeclared or unrouted source names and the
+`--allow-undeclared` flag. The source must be a regular UTF-8 dotenv file of at
+most 1 MiB, without symlink components or `..`; stdin is not supported here.
+Empty/masked values, provider configurations and actual remote impact are not
+verified. Missing overlap warnings do not prove targets distinct. Routed writes
+and other routed CLI operations remain disabled; on non-Unix systems path
+checks can race a concurrent swap.
 
 **Undeclared source keys are refused by default, across providers.** If
 the source file carries keys that are not declared in `secretweaver.yaml`,
