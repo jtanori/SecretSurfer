@@ -29,7 +29,7 @@ neither the dependency nor the experimental mutation algorithm for production.
 | Package provenance | The hosted research run downloaded the published 0.3.6 archive and verified its index checksum `5df55a38673279c691015377f55503186026bc41d448892b01886cb7475cd121`. All 61 published `src/` files matched tag `v0.3.6` byte-for-byte. The tag points to `780a686e5b882941b710c0ef19fd8d061d03bcc8` and is unsigned. | Source identity evidence improved, but it is not a signed provenance attestation. The research lockfiles are separate from the production graph; review the actual final graph before adoption. |
 | License | The manifest declares Apache-2.0; README refers to a LICENSE file. Neither the tagged repository tree nor the verified published crate contains that file; the repository API identifies no license. | **Block:** resolve the discrepancy with the maintainer or another reliable source; review compliance and transitive licenses. An SPDX manifest declaration is relevant evidence but not a completed license review. |
 | Security and maintenance | Upstream repository is not archived. Hosted cargo-audit passed the combined comparison lockfile with the two existing visible unmaintained warnings for `sodiumoxide` and `unsafe-libyaml`; no vulnerabilities were reported. Upstream parser recovery and mutable syntax operations warrant threat-driven review, not an assertion of a vulnerability. | **Block:** independent review of trust boundaries, resource use and exact final graph; refresh audit before adoption. Audit does not cover unreported issues or prove safety. |
-| MSRV and platforms | The candidate declares Rust 1.70; repository MSRV is 1.89. Our hosted comparison with published crates passed five tests at Rust 1.89 and 1.97 on Linux. Upstream [Rust CI](https://github.com/jelmer/yaml-edit/actions/runs/41247765720) on the tagged commit reports successful Windows, macOS and Ubuntu jobs. | Helpful evidence, not final product MSRV/platform evidence. **Block:** native product matrix on the final graph and candidate. |
+| MSRV and platforms | The candidate declares Rust 1.70; repository MSRV is 1.89. Our hosted published-crate comparison passed six tests at Rust 1.89 and 1.97 on Linux and 1.97 on Windows, with Windows warnings described above. Upstream [Rust CI](https://github.com/jelmer/yaml-edit/actions/runs/41247765720) on the tagged commit reports successful Windows, macOS and Ubuntu jobs. | Helpful initial evidence, not final product MSRV/platform evidence. **Block:** resolve Windows build warnings and run the native product matrix on the final graph and candidate. |
 | Filesystem safety | The library is an in-memory editor, not our path/identity/atomic replacement layer. | **Block:** separately design, test and review the writer and fallback before any in-place migration. |
 
 ### Evidence needed to close the review
@@ -67,13 +67,21 @@ compared each archive's entire `src/` tree with its Git tag. Only `src/` was
 compared: manifests, packaging, generated files and other content were not
 claimed identical. Hosted Linux Rust 1.97 ran 5 comparison tests and 19
 `yaml-edit` probe tests; Rust 1.89 ran the 5 comparison tests. Research graph
-cargo-audit passed with the two existing unmaintained warnings. These tests
-used synthetic schemas and did not write user files or contact providers.
+cargo-audit passed with the two existing unmaintained warnings. In the later
+[run 46649598222](https://github.com/jtanori/SecretSurfer/actions/runs/46649598222)
+at `c4722e6`, the expanded six comparison tests passed on hosted Linux at Rust
+1.89 and 1.97 and on hosted Windows at 1.97; the 19 probe tests also passed on
+Linux. Windows emitted an unused `pid` warning in the existing shell provider
+and linker warning `LNK4098` for conflicting default C runtimes; investigate
+before relying on a Windows release build. The macOS job was still queued when
+this assessment was recorded. These tests used synthetic schemas and did not
+write user files or contact providers. Hosted Windows is a useful initial
+baseline, not our final native writer/platform matrix.
 
 | Option | Findings | Decision for this scope |
 | --- | --- | --- |
 | [`yaml-edit` 0.3.6](https://github.com/jelmer/yaml-edit/tree/v0.3.6) | SHA-256 `5df55a38673279c691015377f55503186026bc41d448892b01886cb7475cd121`; all 61 `src/` files matched the unsigned source tag. Its published archive has no license file; manifest says Apache-2.0 and README refers to the missing LICENSE. The 19 tests include accepted anchors that need a separate refusal gate, and a trailing-comment case the probe refuses. | **Preferred for continued research only.** More project-specific evidence than the alternatives, but licensing, comment safety and independent review block adoption. |
-| [`saneyaml` 0.3.1](https://github.com/jskoiz/saneyaml/tree/v0.3.1) | SHA-256 `6e74c3993fc6dedb2b911ff35e214dc47a725993504349af833483ce6ccfd937`; all 17 `src/` files matched the unsigned tag; published archive includes MIT `LICENSE.md`. A fixed synthetic block/flow migration passed our semantic verifier and per-operation insertion-only check; CRLF sample retained CRLF. In a trailing-comment case it inserted the routing block **before** the old tail comment, which can change apparent attachment despite unchanged comment bytes and semantically correct YAML. Upstream documents and tracks resource/semantic issues in this exact version, including [#75](https://github.com/jskoiz/saneyaml/issues/75) and [#76–79](https://github.com/jskoiz/saneyaml/issues/76); effects depend on the entry points and inputs used. | **Do not select now.** A narrower acceptance gate, rejecting anchors/merges, stricter resource bounds, and fixes/review of applicable upstream issues might make it a viable fallback. Its optional `edit_file`/`finish_to_file` is not approved as our filesystem writer. |
+| [`saneyaml` 0.3.1](https://github.com/jskoiz/saneyaml/tree/v0.3.1) | SHA-256 `6e74c3993fc6dedb2b911ff35e214dc47a725993504349af833483ce6ccfd937`; all 17 `src/` files matched the unsigned tag; published archive includes MIT `LICENSE.md`. A fixed synthetic block/flow migration passed our semantic verifier and per-operation insertion-only check; CRLF sample retained CRLF. In a trailing-comment case it inserted the routing block **before** the old tail comment, which can change apparent attachment despite unchanged comment bytes and semantically correct YAML. Upstream documents and tracks resource/semantic issues in this exact version: [#75](https://github.com/jskoiz/saneyaml/issues/75), [#76](https://github.com/jskoiz/saneyaml/issues/76), [#77](https://github.com/jskoiz/saneyaml/issues/77), [#78](https://github.com/jskoiz/saneyaml/issues/78), [#79](https://github.com/jskoiz/saneyaml/issues/79). These are unresolved upstream reports, not independently reproduced here; effects depend on entry points and inputs. | **Do not select now.** A narrower acceptance gate, rejecting anchors/merges, stricter resource bounds, and fixes/review of applicable upstream issues might make it a viable fallback. Its optional `edit_file`/`finish_to_file` is not approved as our filesystem writer. |
 | [`astral-yaml-serde` 0.0.3](https://github.com/astral-sh/astral-yaml/tree/v0.0.3) | SHA-256 `09953299405a6bf2ff72e906f98d99c1ec5eaf53834e436d10e528a3cb103323`; all 40 published `src/` files matched its tag. The tested `EditableYaml::parse` converts CRLF to LF before any edit; the published archive contains no license file, although its manifest declares MIT OR Apache-2.0. | **Do not use this editable API/version for lossless in-place migration:** its normalization violates the required unchanged-byte behavior on accepted CRLF files. A lower-level or later API is not ruled out, but was not established suitable. |
 | [`saphyr`](https://github.com/saphyr-rs/saphyr) / `serde_yaml` | Their documented tree/load and emit APIs are semantic parsers/serializers; we have not established a lossless comment-preserving editing path. Plain deserialize/re-serialize cannot satisfy our preservation contract. | **Not a drop-in lossless editor.** May remain useful as independent semantic comparators, subject to their own reviews. |
 | Self-built restricted editor | See [sizing and design](self-built-yaml-editor-0.2.md): explicit supported grammar, insertion witness, independent semantic checks, refusal and fallback. | **Fallback, not selected or implemented.** Much of its writer, platform and review cost is shared with the library options; an ad hoc scanner is not enough. |
@@ -82,10 +90,18 @@ The `saneyaml` tests do not prove safe comment attachment or general byte
 preservation: they are a deliberately small comparison, not a production
 implementation. A trailing comment's association is context-dependent; our
 result shows a material **risk**, not a claim that every such edit changes the
-original author's intent. The high-level editor and low-level API have different
+original author's intent. In a separate synthetic check `saneyaml::edit` accepted
+an anchor that our `yaml-edit` probe rejected; that is an API observation, not a
+vulnerability. Either candidate needs an independently reviewed construct gate.
+The high-level editor and low-level API have different
 resource-option behavior; do not generalize an upstream issue beyond its named
 entry point. The `astral` finding is specific to 0.0.3's `EditableYaml` API,
-not every later release or lower-level parser.
+not every later release or lower-level parser. A separate source inspection of
+[`v0.0.8` `editable.rs`](https://github.com/astral-sh/astral-yaml/blob/v0.0.8/crates/astral-yaml-serde/src/editable.rs)
+found the same explicitly documented CR/CRLF-to-LF normalization and possible
+BOM insertion in `Editable<T>`; we did not test or verify the published 0.0.8
+artifact, nor review its other APIs. Its newer API therefore does not resolve
+this specific high-level preservation mismatch on the source evidence.
 
 No selection removes the need for an independent reviewer, a guided fallback,
 separate filesystem-writer security review, or final-commit platform and release
