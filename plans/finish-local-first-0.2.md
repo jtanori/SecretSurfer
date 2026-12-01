@@ -51,8 +51,10 @@ incremental changes noted below. Implemented on this branch, **not yet merged**:
 - `doctor` checks local configuration and optionally, explicitly checks
   GitHub/Vercel project connectivity; this does not prove secret read or write
   permissions. Shell commands are not run. PATH hints for the running binary,
-  Git and rustc are inspected without executing them; actual shell resolution,
-  Rust/MSRV and output-path writability remain unverified for #18.
+  Git and rustc are inspected without executing them; actual shell resolution
+  and Rust/MSRV remain unverified. `--example-output` checks a selected example
+  path without reads/writes and uses an advisory Unix effective-access check;
+  non-Unix access and hard-link safety remain unknown for #18.
 - `diff --per-provider` reports names/presence by local/GitHub/Vercel scope;
   remote reads are opt-in, with unknown on denial, incomplete pages and
   ambiguity. A separate `diff --compare-from FILE --compare-to FILE` compares
@@ -93,8 +95,13 @@ incremental changes noted below. Implemented on this branch, **not yet merged**:
   out-of-scope deletes, and revalidates metadata before mutation. It is not yet
   connected to CLI writes; legacy `push` still uses the existing provider path.
   Revalidation cannot eliminate the race between the last read and mutation.
-- No guided remote discovery, safe schema amendment, persistent per-secret
-  destination routing, or add/set/inspect/remove lifecycle exists yet.
+- `discover` previews existing configured remote scopes offline and optionally
+  uses terminal selection and explicit consent for a single names-only GitHub or
+  Vercel read. It does not configure new remotes or save discovered mappings;
+  Vercel returns a project-wide listing that can contain values, discarded in
+  memory. Branch-scoped records are excluded. Safe schema amendment, persistent
+  per-secret destination routing, guided remote setup, and add/set/inspect/remove
+  lifecycle remain unimplemented.
   Existing `push` fans out to every effective provider; inherited providers
   are base-first. Vercel's existing single-record fallback may retarget a
   record, and deletion may affect more targets than the selected stage.

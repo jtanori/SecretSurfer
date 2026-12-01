@@ -177,6 +177,16 @@ pub trait SecretProvider: Send + Sync {
     /// List all keys (never values).
     async fn list_keys(&self) -> Result<Vec<String>, ProviderError>;
 
+    /// Read provider-facing names for one explicitly selected scope. The default
+    /// performs no operations; callers must obtain informed consent first.
+    /// A successful result is scoped and complete under the provider's stated
+    /// limitations; ambiguity, malformed metadata and partial lists must error.
+    async fn discover_names(&self, _scope: &str) -> Result<Vec<String>, ProviderError> {
+        Err(ProviderError::Unsupported(
+            "scoped discovery is unavailable".into(),
+        ))
+    }
+
     /// Report a name's presence per scope without exposing or comparing values.
     /// Providers must explicitly implement this; the default executes nothing.
     async fn inspect_presence(&self, _key: &str) -> Result<Vec<ScopedPresence>, ProviderError> {

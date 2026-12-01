@@ -57,20 +57,9 @@
 //! GitHub API, so the guard fails closed rather than silently dropping the
 //! credential and continuing.
 //!
-//! Cross-origin *redirects* need no equivalent guard: `reqwest` removes
-//! `Authorization` when a redirect changes host or port (reqwest
-//! `src/redirect.rs`, `remove_sensitive_headers`). Scheme is not part of that
-//! comparison, but an `https` → `http` downgrade changes the default port
-//! (443 → 80) and so is caught anyway.
-//!
-//! The one residual case is a redirect that keeps host *and* an explicit port
-//! while downgrading the scheme (`https://h:8080` → `http://h:8080`), which
-//! reqwest follows with the header intact unless `ClientBuilder::https_only` is
-//! set — not set here, because the test suite points the base at `http` mock
-//! servers. Note that is a *redirect*-path gap only. The `Link` path is not
-//! exposed to it, because the guard compares scheme as well as host and port
-//! and scopes to the API base path (segment boundaries), so it is stricter
-//! than the redirect handling it relies on.
+//! HTTP redirects are disabled. In particular, a redirect must never bypass
+//! the origin and base-path checks or downgrade a credential-bearing request.
+//! Configure the final API base explicitly instead.
 
 use async_trait::async_trait;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
@@ -147,6 +136,7 @@ impl GitHubActionsProvider {
             ));
         }
         let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(30))
             .connect_timeout(Duration::from_secs(10))
             .build()
@@ -410,10 +400,9 @@ impl GitHubActionsProvider {
             .headers()
             .get("x-github-request-id")
             .map(|v| v.as_bytes().to_vec());
-        // SW-10: the remote body is consumed and dropped. It is never parsed,
-        // never classified and never displayed — a non-UTF-8 or arbitrarily
-        // large error body cannot influence the error text at all.
-        drop(resp.bytes().await);
+        // SW-10: discard without buffering the untrusted error body. It is
+        // never parsed, classified or displayed, even if it is very large.
+        drop(resp);
         let mut secrets: Vec<&str> = vec![&self.token];
         if let Some(v) = submitted {
             secrets.push(v);
@@ -483,6 +472,16 @@ impl GitHubActionsProvider {
     /// List every secret name in `scope`, following the API's `Link`
     /// pagination until exhausted (max 100 pages as a sanity bound).
     async fn list_scope_names(&self, scope: &Scope) -> Result<Vec<String>, ProviderError> {
+        self.list_scope_names_with_scope_guard(scope, false).await
+    }
+
+    // Discovery requires consent for exactly one scope, including pagination.
+    // Legacy callers retain their previous same-origin pagination behavior.
+    async fn list_scope_names_with_scope_guard(
+        &self,
+        scope: &Scope,
+        strict_scope: bool,
+    ) -> Result<Vec<String>, ProviderError> {
         let context = format!("list secrets in {}", scope.describe());
         let mut names = Vec::new();
         let mut expected_total = None;
@@ -513,11 +512,7 @@ impl GitHubActionsProvider {
                     "{context}: could not interpret pagination header"
                 )));
             }
-            let body: Value = resp.json().await.map_err(|e| {
-                ProviderError::Other(format!(
-                    "{context}: failed to parse GitHub response (page {page}): {e}"
-                ))
-            })?;
+            let body = super::read_bounded_json(resp).await?;
             let secrets = body
                 .get("secrets")
                 .and_then(|v| v.as_array())
@@ -545,13 +540,71 @@ impl GitHubActionsProvider {
                     .ok_or_else(|| {
                         ProviderError::Other(format!("{context}: secret record missing a name"))
                     })?;
+                if name.len() > 255 || names.len() >= 10_000 {
+                    return Err(ProviderError::Other(
+                        "GitHub secret listing exceeds limits".into(),
+                    ));
+                }
                 names.push(name.to_string());
             }
             match next {
-                Some(n) => url = n,
+                Some(n) => {
+                    if strict_scope {
+                        self.assert_on_api_origin(&n).map_err(|_| {
+                            ProviderError::Validation("Invalid discovery pagination target".into())
+                        })?;
+                        let next_url = url::Url::parse(&n).map_err(|_| {
+                            ProviderError::Validation("Invalid discovery pagination target".into())
+                        })?;
+                        let scope_url = url::Url::parse(&format!(
+                            "{}{}",
+                            self.api_base,
+                            self.secrets_path(scope)
+                        ))
+                        .map_err(|_| {
+                            ProviderError::Validation("Invalid discovery pagination target".into())
+                        })?;
+                        if next_url.path() != scope_url.path()
+                            || next_url.fragment().is_some()
+                            || !next_url.username().is_empty()
+                            || next_url.password().is_some()
+                        {
+                            return Err(ProviderError::Validation(
+                                "Invalid discovery pagination target".into(),
+                            ));
+                        }
+                        let mut next_page = None;
+                        let mut per_page = None;
+                        for (key, value) in next_url.query_pairs() {
+                            match key.as_ref() {
+                                "page" if next_page.is_none() => {
+                                    next_page = Some(value.parse::<u32>().map_err(|_| {
+                                        ProviderError::Validation(
+                                            "Invalid discovery pagination target".into(),
+                                        )
+                                    })?);
+                                }
+                                "per_page" if per_page.is_none() && value == "100" => {
+                                    per_page = Some(())
+                                }
+                                _ => {
+                                    return Err(ProviderError::Validation(
+                                        "Invalid discovery pagination target".into(),
+                                    ))
+                                }
+                            }
+                        }
+                        if next_page != Some(page + 1) {
+                            return Err(ProviderError::Validation(
+                                "Invalid discovery pagination target".into(),
+                            ));
+                        }
+                    }
+                    url = n;
+                }
                 None => {
                     if expected_total.is_some_and(|total| total != names.len() as u64)
-                        || (expected_total.is_none() && secrets.len() == 100)
+                        || (expected_total.is_none() && secrets.len() >= 100)
                     {
                         return Err(ProviderError::Other(format!(
                             "{context}: incomplete listing"
@@ -697,6 +750,22 @@ impl SecretProvider for GitHubActionsProvider {
 
     async fn list_keys(&self) -> Result<Vec<String>, ProviderError> {
         self.list_schema_keys().await
+    }
+
+    async fn discover_names(&self, scope: &str) -> Result<Vec<String>, ProviderError> {
+        let scope = match scope {
+            "repository" => Scope::Repository,
+            "environment" => Scope::Environment(self.environment.clone().ok_or_else(|| {
+                ProviderError::Validation("No GitHub environment is configured".into())
+            })?),
+            _ => return Err(ProviderError::Validation("Invalid discovery scope".into())),
+        };
+        let mut names = self.list_scope_names_with_scope_guard(&scope, true).await?;
+        if names.iter().any(|name| !super::valid_discovery_name(name)) {
+            return Err(ProviderError::Validation("Invalid discovery name".into()));
+        }
+        names.sort();
+        Ok(names)
     }
 
     async fn inspect_presence(&self, key: &str) -> Result<Vec<ScopedPresence>, ProviderError> {

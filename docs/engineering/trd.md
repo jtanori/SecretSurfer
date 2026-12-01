@@ -62,6 +62,28 @@ concurrent path/content changes can still race preflight. Non-Unix updates of
 existing files are refused because the fallback is not hard-link-safe. See the
 CLI reference for platform and partial-write limitations.
 
+### Selected remote name discovery and output diagnostics
+
+`discover` reads a bounded legacy-schema snapshot and previews inherited
+remote scopes without network access. Terminal-only `--choose` binds the
+selection and consent to that snapshot, its specific API base and one scope;
+the provider is constructed only after confirmation. GitHub lists raw names
+from exactly the chosen repository or configured environment; Vercel's
+project-wide API response may contain values and other targets, which are
+discarded/filter-selected in memory. Branch-scoped Vercel records are excluded.
+Malformed, partial or ambiguous listings fail closed; names are never silently
+mapped to schema IDs or written. HTTP redirects are disabled for both provider
+clients and remote collection JSON is bounded to 8 MiB per response; this also
+changes the behavior of legacy operations that relied on redirects or oversized
+listings. API-base credentials, queries and fragments are not accepted in
+discovery; non-loopback cleartext is refused.
+
+Doctor's explicit `--example-output` check reports protected or unsafe path
+preflights without reading the output or writing a probe. Unix asks the OS for
+effective-user directory write/search access, which is advisory rather than a
+safe-write guarantee; non-Unix access is unknown, with hard-link and path-race
+limitations. See the CLI reference for precise exit and platform behavior.
+
 ### Explicit local value comparison
 
 `diff --compare-from FILE --compare-to FILE` reads bounded, verified local file

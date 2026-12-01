@@ -1238,6 +1238,312 @@ pub(crate) async fn provider_status(
     Ok(if incomplete { 1 } else { 0 })
 }
 
+// A menu choice holds the configuration from the schema snapshot used to display
+// it. Positional IDs are informational only and never grant later permission.
+struct DiscoveryChoice {
+    id: String,
+    label: String,
+    scope: String,
+    api_base: String,
+    config: ProviderConfig,
+}
+
+// Present the real configured API endpoint before consent. Credentials in URL
+// userinfo, query or fragment are forbidden; cleartext is limited to loopback
+// so mock servers can be used without normalizing production HTTP as safe.
+fn discovery_api_base(variable: &str, default: &str, token_variable: &str) -> Result<String> {
+    let raw = std::env::var(variable)
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| default.to_string());
+    let raw = raw.trim_end_matches('/');
+    if raw.len() > 2048
+        || raw
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace() || c == '\\')
+    {
+        bail!("Invalid discovery API base URL");
+    }
+    if std::env::var(token_variable)
+        .ok()
+        .is_some_and(|token| !token.is_empty() && raw.contains(&token))
+    {
+        bail!("Discovery API base URL must not contain credentials");
+    }
+    let url =
+        url::Url::parse(raw).map_err(|_| anyhow::anyhow!("Invalid discovery API base URL"))?;
+    if !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        bail!("Discovery API base URL must not contain credentials, query or fragment");
+    }
+    let local = matches!(url.host(), Some(url::Host::Ipv4(ip)) if ip.is_loopback())
+        || matches!(url.host(), Some(url::Host::Ipv6(ip)) if ip.is_loopback());
+    if url.scheme() != "https" && !(url.scheme() == "http" && local) {
+        bail!("Discovery requires HTTPS, except for loopback IP test endpoints");
+    }
+    // Present and use one canonical URL, not two independently resolved forms.
+    let canonical = url.as_str().trim_end_matches('/');
+    if std::env::var(token_variable)
+        .ok()
+        .is_some_and(|token| !token.is_empty() && canonical.contains(&token))
+    {
+        bail!("Discovery API base URL must not contain credentials");
+    }
+    Ok(canonical.to_string())
+}
+
+fn discovery_choices(
+    schema: &secretweaver::schema::types::SecretWeaverSchema,
+    stage: &str,
+) -> Result<Vec<DiscoveryChoice>> {
+    let chain = resolver::inheritance_chain(schema, stage)?;
+    let mut choices = Vec::new();
+    for owner in &chain {
+        for (index, cfg) in schema.stages[owner].providers.iter().enumerate() {
+            let id = format!("{}:{}", sanitize_display(owner), index + 1);
+            match cfg {
+                ProviderConfig::GitHubActions {
+                    repository,
+                    environment,
+                    token_env_var,
+                } => {
+                    let base = discovery_api_base(
+                        "SW_GITHUB_API_URL",
+                        "https://api.github.com",
+                        token_env_var.as_deref().unwrap_or("GITHUB_TOKEN"),
+                    )?;
+                    let label = format!("GitHub repository {}", sanitize_display(repository));
+                    choices.push(DiscoveryChoice {
+                        id: id.clone(),
+                        label: label.clone(),
+                        scope: "repository".into(),
+                        api_base: base.clone(),
+                        config: cfg.clone(),
+                    });
+                    if let Some(environment) = environment {
+                        if environment.trim().is_empty() {
+                            bail!("GitHub discovery requires a nonempty configured environment");
+                        }
+                        choices.push(DiscoveryChoice {
+                            id,
+                            label: format!("{label} environment {}", sanitize_display(environment)),
+                            scope: "environment".into(),
+                            api_base: base,
+                            config: cfg.clone(),
+                        });
+                    }
+                }
+                ProviderConfig::Vercel {
+                    project_id,
+                    team_id,
+                    target,
+                    token_env_var,
+                } => {
+                    let base = discovery_api_base(
+                        "SW_VERCEL_API_URL",
+                        "https://api.vercel.com",
+                        token_env_var,
+                    )?;
+                    let label = format!(
+                        "Vercel project {} / team {}",
+                        sanitize_display(project_id),
+                        team_id
+                            .as_deref()
+                            .map(sanitize_display)
+                            .unwrap_or_else(|| "default account (unverified)".into())
+                    );
+                    let targets: Vec<&str> = if target.is_empty() {
+                        vec!["production", "preview", "development"]
+                    } else {
+                        target.iter().map(String::as_str).collect()
+                    };
+                    let mut seen = std::collections::HashSet::new();
+                    for scope in targets {
+                        if !["production", "preview", "development"].contains(&scope)
+                            || !seen.insert(scope)
+                        {
+                            bail!("Invalid or duplicate Vercel discovery target");
+                        }
+                        choices.push(DiscoveryChoice {
+                            id: id.clone(),
+                            label: label.clone(),
+                            scope: scope.into(),
+                            api_base: base.clone(),
+                            config: cfg.clone(),
+                        });
+                    }
+                }
+                _ => {}
+            }
+            if choices.len() > 256 {
+                bail!("Too many remote discovery choices");
+            }
+        }
+    }
+    Ok(choices)
+}
+
+fn show_discovery_choices(choices: &[DiscoveryChoice], output: &mut impl Write) -> Result<()> {
+    writeln!(
+        output,
+        "Remote discovery preview: no provider has been contacted."
+    )?;
+    for (index, choice) in choices.iter().enumerate() {
+        writeln!(
+            output,
+            "  {}. {} [{}] / scope {} / API base {}",
+            index + 1,
+            choice.label,
+            choice.id,
+            choice.scope,
+            choice.api_base
+        )?;
+    }
+    if choices.is_empty() {
+        writeln!(
+            output,
+            "No supported remote scopes are configured for this stage."
+        )?;
+    }
+    writeln!(output, "GitHub exposes secret names, not values. Vercel may return values in its project-wide listing; they are discarded. Vercel branch-scoped records are excluded.")?;
+    writeln!(output, "No schema or provider is changed. Names are provider-facing, not automatic schema mappings.")?;
+    Ok(())
+}
+
+fn choose_discovery(
+    choices: &[DiscoveryChoice],
+    input: &mut impl BufRead,
+    output: &mut impl Write,
+) -> Result<Option<usize>> {
+    show_discovery_choices(choices, output)?;
+    if choices.is_empty() {
+        return Ok(None);
+    }
+    let selected = loop {
+        let answer = prompt(input, output, "Select one number (Enter or q cancels): ")?;
+        if answer.is_empty() || answer.eq_ignore_ascii_case("q") {
+            return Ok(None);
+        }
+        if let Some(index) = answer
+            .parse::<usize>()
+            .ok()
+            .and_then(|n| n.checked_sub(1))
+            .filter(|n| *n < choices.len())
+        {
+            break index;
+        }
+        writeln!(output, "Choose a number from the list, or cancel.")?;
+    };
+    let choice = &choices[selected];
+    writeln!(
+        output,
+        "Selected: {} [{}] / scope {} / API base {}",
+        choice.label, choice.id, choice.scope, choice.api_base
+    )?;
+    if matches!(choice.config, ProviderConfig::Vercel { .. }) {
+        writeln!(output, "This requests the project-wide environment-variable listing, then filters the selected target locally; the response may contain secret values.")?;
+    } else {
+        writeln!(output, "This requests read access to secret names in the selected GitHub scope; GitHub does not return Actions secret values.")?;
+    }
+    if !yes(&prompt(
+        input,
+        output,
+        "Contact this exact target now? [y/N]: ",
+    )?) {
+        return Ok(None);
+    }
+    Ok(Some(selected))
+}
+
+/// Discover names for one selected remote scope. Selection and consent are
+/// bound to the same in-memory schema/config snapshot used for the request.
+pub(crate) async fn discover(
+    config: &str,
+    stage: &str,
+    format: &OutputFormat,
+    choose: bool,
+) -> Result<i32> {
+    if matches!(format, OutputFormat::GithubActions) {
+        bail!("discover supports human and json preview output");
+    }
+    let yaml = read_bounded(
+        open_input_file(Path::new(config))
+            .map_err(|_| anyhow::anyhow!("Cannot safely read the selected schema"))?,
+    )
+    .map_err(|_| anyhow::anyhow!("Cannot safely read the selected schema"))?;
+    let schema = parser::parse_schema(&yaml)
+        .map_err(|_| anyhow::anyhow!("Cannot validate the selected legacy schema"))?;
+    let choices = discovery_choices(&schema, stage)?;
+    if !choose {
+        if matches!(format, OutputFormat::Json) {
+            let rows: Vec<_> = choices.iter().enumerate().map(|(i, choice)| serde_json::json!({"number":i+1,"id":choice.id,"provider":choice.label,"scope":choice.scope,"api_base":choice.api_base})).collect();
+            println!(
+                "{}",
+                serde_json::to_string_pretty(
+                    &serde_json::json!({"contacted":false,"stage":sanitize_display(stage),"choices":rows,"vercel_branch_scoped_excluded":true,"note":"Preview only. Vercel listing may include values; discovery discards them. Provider-facing names are not schema mappings."})
+                )?
+            );
+        } else {
+            show_discovery_choices(&choices, &mut std::io::stdout().lock())?;
+            println!(
+                "Run discover --stage {} --choose in a terminal to choose and confirm one scope.",
+                sanitize_display(stage)
+            );
+        }
+        return Ok(0);
+    }
+    discover_interactive(
+        &choices,
+        &mut std::io::stdin().lock(),
+        &mut std::io::stdout().lock(),
+    )
+    .await
+}
+
+async fn discover_interactive(
+    choices: &[DiscoveryChoice],
+    input: &mut impl BufRead,
+    output: &mut impl Write,
+) -> Result<i32> {
+    let selected = choose_discovery(choices, input, output)?;
+    let Some(index) = selected else {
+        writeln!(output, "Discovery cancelled; no provider was contacted.")?;
+        return Ok(0);
+    };
+    let choice = &choices[index];
+    // Construct only after consent, using the exact base that was displayed
+    // rather than looking it up again. No schema key aliases are applied here.
+    let provider: Box<dyn secretweaver::providers::traits::SecretProvider> = match &choice.config {
+        ProviderConfig::GitHubActions { repository, environment, token_env_var } => {
+            let token = std::env::var(token_env_var.as_deref().unwrap_or("GITHUB_TOKEN"))
+                .map_err(|_| anyhow::anyhow!("Discovery could not start; check credentials and configuration. No names were returned."))?;
+            Box::new(providers::github_actions::GitHubActionsProvider::new(repository, environment.clone(), &token)
+                .map_err(|_| anyhow::anyhow!("Discovery could not start; check credentials and configuration. No names were returned."))?
+                .with_api_base(&choice.api_base))
+        }
+        ProviderConfig::Vercel { project_id, team_id, target, token_env_var } => {
+            Box::new(providers::vercel::VercelProvider::new(project_id, team_id.clone(), target.clone(), token_env_var)
+                .map_err(|_| anyhow::anyhow!("Discovery could not start; check credentials and configuration. No names were returned."))?
+                .with_api_base(&choice.api_base))
+        }
+        _ => bail!("This provider cannot be used for discovery"),
+    };
+    let names = provider.discover_names(&choice.scope).await.map_err(|_| anyhow::anyhow!("Discovery is unknown: access denied, unavailable, incomplete or ambiguous metadata. No names were returned; check permissions and scope."))?;
+    writeln!(
+        output,
+        "Provider-facing names for {} [{}] / {}:",
+        choice.label, choice.id, choice.scope
+    )?;
+    for name in &names {
+        writeln!(output, "  {}", sanitize_display(name))?;
+    }
+    writeln!(output, "{} names found. Values are not shown. This is not a schema mapping, a write plan, or proof of write permissions; no changes were made.", names.len())?;
+    Ok(0)
+}
+
 // Inspect PATH without executing anything found there. This is only a hint:
 // aliases, shell functions, Windows extensions, ACLs and filesystem races can
 // make a shell resolve or execute a different command.
@@ -1310,11 +1616,113 @@ fn environment_checks() -> Vec<(&'static str, &'static str, &'static str)> {
     vec![binary, git, rust]
 }
 
+// A no-write path diagnostic for `example`, not authorization to write. It
+// intentionally does not read an existing output file or trust mode bits as a
+// proof of access. All identity/path checks can race another process.
+fn example_output_checks(
+    config: &str,
+    schema: &secretweaver::schema::types::SecretWeaverSchema,
+    output: &Path,
+) -> Vec<(&'static str, &'static str, &'static str)> {
+    use std::path::Component;
+    let invalid = || {
+        vec![("example output path", "fail", "The selected example path is unsafe or its parent is missing/inaccessible; choose a direct path in an existing directory without symlinks or '..'.")]
+    };
+    if !matches!(output.components().next_back(), Some(Component::Normal(_)))
+        || output
+            .components()
+            .any(|c| matches!(c, Component::ParentDir))
+    {
+        return invalid();
+    }
+    let mut probe = PathBuf::new();
+    let components: Vec<_> = output.components().collect();
+    let mut exists = false;
+    for (index, component) in components.iter().enumerate() {
+        probe.push(component.as_os_str());
+        match std::fs::symlink_metadata(&probe) {
+            Ok(md) if md.file_type().is_symlink() => return invalid(),
+            Ok(md) if index + 1 < components.len() && !md.is_dir() => return invalid(),
+            Ok(md) if index + 1 == components.len() && !md.is_file() => return invalid(),
+            Ok(_) if index + 1 == components.len() => exists = true,
+            Ok(_) => {}
+            Err(err)
+                if index + 1 == components.len() && err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return invalid(),
+        }
+    }
+    let intended = match intended_path(output) {
+        Ok(p) => p,
+        Err(_) => return invalid(),
+    };
+    if same_destination(output, &intended, Path::new(config)) {
+        return vec![(
+            "example output path",
+            "fail",
+            "The selected example path matches the schema; choose another destination.",
+        )];
+    }
+    let schema_dir = providers::schema_dir_of(Path::new(config));
+    for stage in schema.stages.values() {
+        for cfg in &stage.providers {
+            if let ProviderConfig::EnvFile { path, .. } =
+                providers::resolve_against_schema_dir(&schema_dir, cfg)
+            {
+                if same_destination(output, &intended, Path::new(&path)) {
+                    return vec![("example output path", "fail", "The selected example path matches a configured secret file; choose another destination.")];
+                }
+            }
+        }
+    }
+    let path_check = if exists {
+        ("example output path", "warning", "The selected example file exists. Default creation refuses it; review --existing choices and contents before changing it.")
+    } else {
+        ("example output path", "pass", "The selected example path is currently absent and does not match a known protected path. This is not a write authorization.")
+    };
+    let parent = output
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    vec![path_check, example_output_access(parent)]
+}
+
+#[cfg(unix)]
+fn example_output_access(parent: &Path) -> (&'static str, &'static str, &'static str) {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(path) = std::ffi::CString::new(parent.as_os_str().as_bytes()) else {
+        return ("example output access", "unknown", "Cannot check output-directory access; try the example preview and inspect permissions.");
+    };
+    // No file is created. AT_EACCESS checks effective credentials rather than
+    // the real UID. This is advisory and says nothing about subsequent races,
+    // filesystem availability, quotas, or whether a replacement is safe.
+    let result = unsafe {
+        libc::faccessat(
+            libc::AT_FDCWD,
+            path.as_ptr(),
+            libc::W_OK | libc::X_OK,
+            libc::AT_EACCESS,
+        )
+    };
+    if result == 0 {
+        ("example output access", "pass", "The OS currently permits directory write and search access; no file was created. Filesystem restrictions or later changes can still prevent writing.")
+    } else if std::io::Error::last_os_error().kind() == std::io::ErrorKind::PermissionDenied {
+        ("example output access", "fail", "The OS denied directory write/search access; choose another directory or inspect permissions.")
+    } else {
+        ("example output access", "unknown", "Could not verify directory write/search access; inspect permissions and filesystem availability.")
+    }
+}
+
+#[cfg(not(unix))]
+fn example_output_access(_: &Path) -> (&'static str, &'static str, &'static str) {
+    ("example output access", "unknown", "Directory writability is not verified on this platform; inspect access and use an example preview.")
+}
+
 pub(crate) async fn doctor(
     config: &str,
     stage: &str,
     format: &OutputFormat,
     check_remotes: bool,
+    example_output: Option<&Path>,
 ) -> Result<i32> {
     if matches!(format, OutputFormat::GithubActions) {
         bail!("doctor supports human and json output");
@@ -1336,6 +1744,11 @@ pub(crate) async fn doctor(
         }
         Ok(schema) => {
             checks.push(("schema", "pass", "Schema is readable and valid."));
+            if let Some(output) = example_output {
+                let output_checks = example_output_checks(config, &schema, output);
+                failed |= output_checks.iter().any(|(_, status, _)| *status == "fail");
+                checks.extend(output_checks);
+            }
             if DependencyGraph::build(&schema).is_err() {
                 checks.push((
                     "dependencies",
@@ -1516,6 +1929,113 @@ secrets:
                 .unwrap()
                 .contains("synthetic-private-value"));
         }
+    }
+
+    #[test]
+    fn discovery_selection_requires_a_number_and_explicit_confirmation() {
+        let choices = vec![DiscoveryChoice {
+            id: "base:1".into(),
+            label: "GitHub repository owner/repo".into(),
+            scope: "repository".into(),
+            api_base: "https://api.github.com".into(),
+            config: ProviderConfig::GitHubActions {
+                repository: "owner/repo".into(),
+                environment: None,
+                token_env_var: None,
+            },
+        }];
+        for input in ["\n", "q\n", "1\nn\n", "1\n\n"] {
+            let mut output = Vec::new();
+            assert_eq!(
+                choose_discovery(&choices, &mut Cursor::new(input), &mut output).unwrap(),
+                None
+            );
+            assert!(String::from_utf8(output)
+                .unwrap()
+                .contains("no provider has been contacted"));
+        }
+        let mut output = Vec::new();
+        assert_eq!(
+            choose_discovery(&choices, &mut Cursor::new("0\n2\n1\nyes\n"), &mut output).unwrap(),
+            Some(0)
+        );
+        let output = String::from_utf8(output).unwrap();
+        assert!(output.contains("GitHub repository owner/repo [base:1] / scope repository / API base https://api.github.com"));
+        assert!(output.contains("Choose a number"));
+        assert!(choose_discovery(&choices, &mut Cursor::new("1\n"), &mut Vec::new()).is_err());
+    }
+
+    #[tokio::test]
+    async fn discovery_contacts_only_after_consent_and_discards_response_values() {
+        use wiremock::{
+            matchers::{method, path},
+            Mock, MockServer, ResponseTemplate,
+        };
+        let server = MockServer::start().await;
+        Mock::given(method("GET")).and(path("/v10/projects/project/env"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({"envs":[
+                {"id":"1","key":"FOUND","target":["production"],"value":"synthetic-private-value"},
+                {"id":"2","key":"OTHER","target":["preview"],"value":"another-private-value"}
+            ]}))).mount(&server).await;
+        std::env::set_var("TEST_GUIDED_DISCOVERY_TOKEN", "synthetic-token");
+        let choices = vec![DiscoveryChoice {
+            id: "base:1".into(),
+            label: "Vercel project project / team team".into(),
+            scope: "production".into(),
+            api_base: server.uri(),
+            config: ProviderConfig::Vercel {
+                project_id: "project".into(),
+                team_id: Some("team".into()),
+                target: vec!["production".into(), "preview".into()],
+                token_env_var: "TEST_GUIDED_DISCOVERY_TOKEN".into(),
+            },
+        }];
+        for answers in ["\n", "1\nno\n"] {
+            let mut output = Vec::new();
+            assert_eq!(
+                discover_interactive(&choices, &mut Cursor::new(answers), &mut output)
+                    .await
+                    .unwrap(),
+                0
+            );
+            assert!(server.received_requests().await.unwrap().is_empty());
+        }
+        let mut output = Vec::new();
+        assert_eq!(
+            discover_interactive(&choices, &mut Cursor::new("1\nyes\n"), &mut output)
+                .await
+                .unwrap(),
+            0
+        );
+        let text = String::from_utf8(output).unwrap();
+        assert!(text.contains("project-wide environment-variable listing"));
+        assert!(text.contains("FOUND"));
+        assert!(!text.contains("OTHER"));
+        assert!(!text.contains("synthetic-private-value"));
+        assert!(!text.contains("another-private-value"));
+        assert!(!text.contains("synthetic-token"));
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].method.as_str(), "GET");
+        let denied = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v10/projects/project/env"))
+            .respond_with(ResponseTemplate::new(403).set_body_string("synthetic-private-error"))
+            .mount(&denied)
+            .await;
+        let mut denied_choices = choices;
+        denied_choices[0].api_base = denied.uri();
+        let mut output = Vec::new();
+        let err = discover_interactive(&denied_choices, &mut Cursor::new("1\ny\n"), &mut output)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("unknown"));
+        assert!(!err.to_string().contains("synthetic-private-error"));
+        assert!(!String::from_utf8(output)
+            .unwrap()
+            .contains("synthetic-private-error"));
+        assert_eq!(denied.received_requests().await.unwrap().len(), 1);
+        std::env::remove_var("TEST_GUIDED_DISCOVERY_TOKEN");
     }
 
     #[test]

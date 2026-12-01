@@ -184,6 +184,7 @@ impl VercelProvider {
             )));
         }
         let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(30))
             .connect_timeout(Duration::from_secs(10))
             .build()
@@ -330,9 +331,7 @@ impl VercelProvider {
         if !resp.status().is_success() {
             return Err(self.error_from_response(resp, "list env vars", None).await);
         }
-        let body: Value = resp.json().await.map_err(|e| {
-            ProviderError::Other(format!("Vercel env list response unreadable: {e}"))
-        })?;
+        let body = super::read_bounded_json(resp).await?;
         // Malformed pagination metadata must not turn a partial listing into
         // a false absence claim.
         if let Some(pagination) = body.get("pagination").filter(|v| !v.is_null()) {
@@ -1064,6 +1063,45 @@ impl SecretProvider for VercelProvider {
         keys.sort();
         keys.dedup();
         Ok(keys)
+    }
+
+    async fn discover_names(&self, scope: &str) -> Result<Vec<String>, ProviderError> {
+        if !self.target.iter().any(|target| target == scope) {
+            return Err(ProviderError::Validation("Invalid discovery scope".into()));
+        }
+        let records = self.list_envs().await?;
+        let mut ids = std::collections::HashSet::new();
+        let mut names = std::collections::HashSet::new();
+        for record in records {
+            if !ids.insert(record.id) {
+                return Err(ProviderError::Validation(
+                    "Duplicate discovery record".into(),
+                ));
+            }
+            if record.git_branch.is_some() {
+                continue;
+            }
+            let distinct_targets: std::collections::HashSet<_> = record.target.iter().collect();
+            if record.target.is_empty()
+                || distinct_targets.len() != record.target.len()
+                || record
+                    .target
+                    .iter()
+                    .any(|t| !VALID_TARGETS.contains(&t.as_str()))
+            {
+                return Err(ProviderError::Validation("Unknown discovery target".into()));
+            }
+            if record.target.iter().any(|target| target == scope)
+                && (!super::valid_discovery_name(&record.key) || !names.insert(record.key))
+            {
+                return Err(ProviderError::Validation(
+                    "Invalid or duplicate discovery name".into(),
+                ));
+            }
+        }
+        let mut names: Vec<_> = names.into_iter().collect();
+        names.sort();
+        Ok(names)
     }
 
     async fn inspect_presence(&self, key: &str) -> Result<Vec<ScopedPresence>, ProviderError> {

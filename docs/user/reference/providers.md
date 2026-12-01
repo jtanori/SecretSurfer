@@ -33,6 +33,14 @@ Non-implemented providers parse successfully in `secretweaver.yaml` (so
 `check` can validate forward-looking schemas) but the provider factory in
 `src/providers/mod.rs` returns `ProviderError::Unsupported` for them.
 
+GitHub and Vercel HTTP clients do not follow redirects, including same-origin
+redirects. Configure the final API base explicitly; this prevents credential
+forwarding on redirects but may require updating older proxy/enterprise setups.
+Remote collection JSON responses are capped at 8 MiB, and GitHub listings at
+10,000 names; oversized or incomplete listings fail instead of implying
+absence. The opt-in [`discover`](cli-reference.md#discover) flow selects one
+scope and reports provider-facing names without retaining or printing values.
+
 **Undeclared source keys are refused by default, across providers:** a
 `push` whose source file carries keys absent from the schema fails before
 any write, naming the keys; `--allow-undeclared` deliberately opts out of

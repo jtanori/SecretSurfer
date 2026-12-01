@@ -2,6 +2,8 @@
 
 mod check_tests;
 mod completions_tests;
+mod discovery_tests;
+mod doctor_output_tests;
 mod example_update_tests;
 mod generate_tests;
 mod github_actions_tests;

@@ -64,6 +64,48 @@ pub fn is_unwritable_value(value: &str) -> bool {
     unwritable_value_reason(value).is_some()
 }
 
+/// Bound remote collection responses before decoding. API errors and response
+/// bodies may contain secret material, so this helper returns static errors.
+pub(crate) async fn read_bounded_json(
+    mut response: reqwest::Response,
+) -> Result<serde_json::Value, ProviderError> {
+    const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
+    if response
+        .content_length()
+        .is_some_and(|length| length > MAX_RESPONSE_BYTES as u64)
+    {
+        return Err(ProviderError::Other(
+            "Remote collection response is too large".into(),
+        ));
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| ProviderError::Other("Remote collection response could not be read".into()))?
+    {
+        if chunk.len() > MAX_RESPONSE_BYTES - bytes.len() {
+            return Err(ProviderError::Other(
+                "Remote collection response is too large".into(),
+            ));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    serde_json::from_slice(&bytes)
+        .map_err(|_| ProviderError::Other("Remote collection response is invalid JSON".into()))
+}
+
+/// Accept only bounded dotenv-compatible names from untrusted discovery APIs.
+/// A malformed record invalidates the entire listing, never a partial report.
+pub(crate) fn valid_discovery_name(name: &str) -> bool {
+    if name.len() > 256 {
+        return false;
+    }
+    let mut chars = name.chars();
+    matches!(chars.next(), Some(c) if c.is_ascii_alphabetic() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
 /// Construct a provider from its schema configuration.
 ///
 /// `secrets` carries the schema's secret definitions so providers that

@@ -87,6 +87,7 @@ secretweaver validate --stage local -c secretweaver.yaml
 | `example`  | Preview or create an empty-value dotenv example      | ✅  |
 | `import-env` | Preview or merge dotenv content into a local file   | ✅  |
 | `migrate-routing` | Preview a routing migration (no changes)      | Preview |
+| `discover` | Preview remote scopes; confirm a names-only discovery | Partial |
 | `doctor`   | Check local setup and optionally remote connectivity | ✅  |
 | `check`    | Validate the schema file itself (types, refs, cycles)| ✅  |
 | `validate` | Validate a stage's secrets against the schema        | ✅  |

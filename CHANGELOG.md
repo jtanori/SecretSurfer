@@ -40,17 +40,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   merge and overwrite choices preview existing-file changes; Unix merge and
   overwrite refuse non-empty existing values, while non-Unix updates remain
   preview-only until hard-link-safe replacement is available.
+- `discover` previews configured remote scopes offline; terminal-only
+  `--choose` explicitly confirms one GitHub or Vercel names-only read. No
+  schema mappings are saved and Vercel may return values that are discarded.
 - `doctor --stage` checks local setup and optionally checks configured GitHub
   and Vercel project connectivity with `--check-remotes`. Secret permissions
   remain unknown; shell commands are never run. It also inspects PATH for
   SecretWeaver, Git and Rust candidates without executing them; Rust version
-  and output-directory writability are not yet checked. JSON is available.
+  remains unknown. `--example-output` offers a no-write path check and an
+  advisory Unix directory-access check. JSON is available.
 - `diff --per-provider` reports stage-relevant names per provider and scope;
   remote reads require `--include-remote`, unknown states fail the report,
   and values are never compared.
 
 ### Fixed
 
+- GitHub and Vercel clients no longer follow HTTP redirects, preventing
+  credential-bearing requests from being forwarded to an unreviewed endpoint.
+  Configure the final API base explicitly. Remote listing responses are now
+  bounded and oversized collections fail closed.
 - **Release workflow provenance and CI configuration** (#73): set the
   source-date epoch before building, include every uploaded asset and each
   target's build-input record in `SHA256SUMS`, and define the release-derived

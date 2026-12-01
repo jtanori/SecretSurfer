@@ -190,6 +190,15 @@ enum Commands {
         #[arg(long)]
         choose_destinations: bool,
     },
+    /// Preview configured remote scopes, or explicitly choose one to discover names.
+    Discover {
+        /// Stage whose inherited remote providers will be offered.
+        #[arg(short, long)]
+        stage: String,
+        /// Choose and confirm one remote scope in a terminal (read-only).
+        #[arg(long)]
+        choose: bool,
+    },
     /// Diagnose local configuration, optionally contacting configured remotes.
     Doctor {
         /// Stage whose setup should be checked.
@@ -198,6 +207,9 @@ enum Commands {
         /// Explicitly check project/repository connectivity for all remotes inherited by the stage.
         #[arg(long)]
         check_remotes: bool,
+        /// Inspect this prospective example output path without creating or reading it.
+        #[arg(long)]
+        example_output: Option<PathBuf>,
     },
     /// Show schema metadata (project, stages, secrets, groups).
     Info,
@@ -315,10 +327,31 @@ async fn run(cli: Cli) -> Result<i32> {
             }
             onboarding::preview_migration(&cli.config, &cli.format, choose_destinations)
         }
+        Commands::Discover { stage, choose } => {
+            if choose
+                && (cli.ci
+                    || !matches!(cli.format, OutputFormat::Human)
+                    || !io::stdin().is_terminal()
+                    || !io::stdout().is_terminal())
+            {
+                bail!("Remote discovery selection requires a terminal, human output, and no --ci; no provider was contacted");
+            }
+            onboarding::discover(&cli.config, &stage, &cli.format, choose).await
+        }
         Commands::Doctor {
             stage,
             check_remotes,
-        } => onboarding::doctor(&cli.config, &stage, &cli.format, check_remotes).await,
+            example_output,
+        } => {
+            onboarding::doctor(
+                &cli.config,
+                &stage,
+                &cli.format,
+                check_remotes,
+                example_output.as_deref(),
+            )
+            .await
+        }
         Commands::Info => cmd_info(&cli.config),
         Commands::Completions { shell } => cmd_completions(shell),
     }

@@ -141,10 +141,45 @@ used only with the names-only `push
 --dry-run` described below; routed writes and other routed commands remain
 unsupported.
 
+### `discover`
+
+```bash
+secretweaver discover --stage production                 # offline target preview
+secretweaver discover --stage production --format json   # offline preview
+secretweaver discover --stage production --choose        # terminal selection and confirmation
+```
+
+The default is an offline preview of configured GitHub Actions and Vercel
+scopes, including inherited providers, their API bases and project/repository
+identifiers. No credentials or provider values are shown, and no provider is
+contacted. `--choose` requires human output, an interactive terminal and no
+`--ci`. Select exactly one displayed scope and explicitly confirm before the
+read. Cancellation or EOF never initiates a request. The choice and target are
+bound to the same in-memory configuration snapshot; menu numbers and the
+positional `stage:index` IDs are not persistent routing IDs. No shell adapter
+is run, no files are changed, and discovery does not configure a provider or
+persist a schema mapping. Routed draft schemas are not supported here.
+
+GitHub returns provider-facing names only, not values; repository and configured
+environment scopes are separate choices. Pagination must stay within the
+selected scope and advance sequentially. Names are not reverse-mapped through
+schema `key_name` overrides. Vercel requires a project-wide environment listing
+that may return values for **other targets** as well; values are discarded,
+then names are filtered to the selected target. Branch-scoped records are
+excluded. Withheld values cannot be recovered; use a trusted local or manual
+source. Missing credentials, 403/404, partial pages, malformed or ambiguous
+metadata and invalid names return an error/unknown, never an empty success.
+Names alone do not prove write access, value equality, or safe mutation. Empty
+and masked values are never displayed. API endpoints must use HTTPS except for
+loopback-IP test endpoints; URLs with userinfo, query or fragment are rejected.
+Never put credentials in an API base path. A default Vercel account is not
+independently verified. Discovery output is human-only after selection.
+
 ### `doctor`
 
 ```bash
 secretweaver doctor --stage local
+secretweaver doctor --stage local --example-output .env.example
 secretweaver doctor --stage production --check-remotes --format json
 ```
 
@@ -164,7 +199,19 @@ a different SecretWeaver candidate are warnings; a Rust candidate's version
 and MSRV remain unknown. Rust 1.89 or later is needed to build from source,
 not to run the installed binary. These are hints, not proof of shell resolution,
 identity or executability: aliases, shell functions, platform extensions, ACLs
-and races can change the result. Output-directory writability is not checked.
+and races can change the result.
+
+`--example-output PATH` explicitly checks a prospective `example` destination
+without reading the output file or creating any probe. It flags obvious unsafe
+paths and protected schema/configured secret paths (including Unix hard links),
+and warns if an example already exists. On Unix it also asks the OS whether
+the parent currently permits effective-user write and search access; on other
+platforms this check is unknown. An access pass is only a point-in-time hint,
+not proof of a safe or successful write: filesystem restrictions, race
+conditions, quotas and existing contents still matter. Non-Unix hard-link
+aliases cannot be reliably identified by this check. A detected unsafe path or
+denied Unix directory access exits 1. Without this option output paths and
+writability are not checked.
 
 JSON contains `passed`, `checks`, `configured_providers`, and `remote_checks`;
 warnings and unknown checks not explicitly requested do not fail the command.
