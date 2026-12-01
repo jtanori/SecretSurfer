@@ -3,14 +3,18 @@
 This standalone research crate exercises `yaml-edit` with **synthetic inputs
 only**. It is not part of SecretWeaver's production dependency graph or normal
 CI. It does not write files or contact providers. Do not use its `candidate`
-function as a migration editor: it does not refuse all unsupported YAML, prove
-comment attachment or unrelated-byte preservation, or enforce stale-file,
-symlink, backup, atomicity and durability rules.
+function as a migration editor: its preliminary lexer gate has not been proven
+to reject every unsupported YAML construct, and its insertion-only checks do
+not prove comment attachment or semantic safety. It also does not enforce
+stale-file, symlink, backup, atomicity or durability rules.
 
-The tests cover sampled flow/block mutations, comments, CRLF, a missing final
-newline, a block scalar, Unicode, inheritance, duplicate keys, multi-document
-input and an anchor. They check candidate semantics against the migration plan;
-that check alone cannot establish losslessness. See
+The tests cover sampled flow/block mutations, comments, CRLF and mixed line
+endings, a missing final newline, a block scalar, Unicode, inheritance,
+duplicate keys, multi-document input and the preliminary construct-refusal gate.
+The prototype checks each edit is a single contiguous byte-range insertion and checks candidate
+semantics against the migration plan; those checks cannot establish safe
+comment attachment. It refuses inputs or outputs larger than 1 MiB and caps
+its in-memory proposal at 128 providers and 1,024 routes. See
 [`plans/yaml-editor-assessment-0.2.md`](../../plans/yaml-editor-assessment-0.2.md)
 for observed behavior, unresolved blockers and the actual test environment.
 

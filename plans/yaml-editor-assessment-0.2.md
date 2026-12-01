@@ -39,21 +39,31 @@ against the final dependency graph and candidate version.
 ## Synthetic source-path probe (2026-11-11)
 
 The standalone `experiments/yaml-edit-probe` crate exercises a possible
-in-memory mutation, without any file writes or provider operations. Six tests
+in-memory mutation, without any file writes or provider operations. Eleven tests
 passed in the isolated Linux sandbox with the unofficial Rust 1.97 repack:
-block and flow provider maps; CRLF and missing-final-newline samples; flow root
-and block scalar samples; inherited, multiple providers and quoted Unicode
-names; duplicate-key validation and multi-document refusal; and anchor behavior.
+block and flow provider maps; CRLF, mixed-line-ending and missing-final-newline
+samples; flow root and block scalar samples; inherited, multiple providers and
+quoted Unicode names; duplicate-key validation and multi-document refusal;
+and a preliminary unsupported-construct gate and insertion-only checks.
 For sampled block/flow examples the tests compare the complete generated text;
 for other cases they check only specific properties plus our semantic verifier.
 The small samples are not an exhaustive fidelity or security test.
 
 Notable findings: the upstream parser and validator both accept an anchor,
 and our semantic verifier also accepts the sampled anchored candidate. An
-explicit independent unsupported-construct gate is therefore mandatory. In the
-sample with a trailing `# tail` comment, adding the root routing block places
-that comment immediately before the new block; although its bytes survive, its
-apparent attachment can change. A future editor must define and test attachment
+explicit independent unsupported-construct gate is therefore mandatory. The
+prototype now rejects lexer tokens for anchors, aliases, tags, merge keys,
+directives and document markers before parsing and after mutation, and checks
+that each document mutation is a single insertion. These checks are deliberately
+conservative (even single document markers are refused), but have not been
+proven complete or robust against parser discrepancies. Prototype input/output
+is capped at 1 MiB; proposals are capped at 128 providers and 1,024 routes.
+
+In the sample with a trailing `# tail` comment, adding the root routing block
+places that comment immediately before the new block; although its bytes
+survive, its apparent attachment can change. A pure insertion can even change
+the text within an existing comment, as an explicit negative test demonstrates.
+A future editor must define and test safe insertion locations and attachment
 behavior rather than equating an unchanged byte subsequence with preservation.
 No tested mutation authorizes applying a schema.
 
