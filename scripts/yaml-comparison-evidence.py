@@ -23,7 +23,9 @@ MANIFESTS = {
 
 def emit(name, raw):
     encoded = base64.b64encode(gzip.compress(raw, mtime=0)).decode("ascii")
-    chunks = [encoded[n:n + 3000] for n in range(0, len(encoded), 3000)]
+    # GitHub caps notices per step; larger chunks keep the three evidence
+    # streams below that cap. Payloads contain only public dependency metadata.
+    chunks = [encoded[n:n + 30000] for n in range(0, len(encoded), 30000)]
     for i, chunk in enumerate(chunks):
         print(f"::notice title=RESEARCH_{name}_{i:03d}_OF_{len(chunks):03d}::{chunk}")
 
