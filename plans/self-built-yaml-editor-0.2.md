@@ -30,9 +30,11 @@ its macOS job was queued when recorded. The earlier `ee4b670` version passed
 20 tests on macOS, but its Windows tests failed because checkout converted the
 text fixtures to CRLF before the tests constructed CRLF cases. Test-only
 fixture normalization was then added and the Windows tests passed; production
-input is never normalized. These results do not establish final platform
-coverage. The fixed synthetic corpus records six accepted and eight refused
-cases, not a population acceptance rate.
+input is never normalized. The later [run 46664849121](https://github.com/jtanori/SecretSurfer/actions/runs/46664849121)
+passed all 20 comparison tests on hosted Linux, Windows and macOS, the Linux
+Rust 1.89 job, the 19 separate probe tests and the research audit. These
+results do not establish final platform coverage. The fixed synthetic corpus
+records six accepted and eight refused cases, not a population acceptance rate.
 
 ## Decision boundary
 
