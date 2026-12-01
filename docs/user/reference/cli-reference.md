@@ -52,19 +52,34 @@ Both paths refuse to overwrite an existing schema. The generated schema passes
 secretweaver example --stage local                         # preview on stdout
 secretweaver example --stage local --write                 # create .env.example
 secretweaver example --stage local --output path --write   # create another file
+secretweaver example --stage local --existing merge        # preview a merge
+secretweaver example --stage local --existing merge --write
+secretweaver example --stage local --existing overwrite     # preview replacement
 ```
 
 Includes required, optional and conditionally required keys for the selected
 stage and its inheritance chain, with empty values. It never reads providers
-or copies schema defaults, examples, descriptions, or secret values. The
-preview makes no changes. `--write` is explicit, creates a new file only, and
-refuses existing paths and configured dotenv secret-file destinations; it does
-not merge or overwrite. The output path is relative to the current directory
-and its parent must already exist. Destination paths containing `..` are
-refused; use a direct path instead. On Unix, the directory walk refuses symlink
-components and the new file is mode 0600. On other platforms, symlinks are
-checked before creation, but an ancestor-swap race remains. A write error may
-leave an incomplete new file. Invalid dotenv key names fail the command.
+or copies schema defaults, examples, descriptions, or secret values. Without
+`--write`, nothing changes. The default `--existing refuse` never overwrites;
+`keep` leaves an existing file alone, `merge` adds missing empty entries while
+preserving existing comments and formatting, and `overwrite` replaces the
+file, including its comments. Preview the chosen action before adding `--write`.
+
+Merge and overwrite refuse malformed or duplicate entries and **any non-empty
+existing value**, including quoted whitespace and masks, rather than risking
+user data. Unquoted surrounding whitespace is treated as dotenv formatting.
+Existing comments are not scanned for secrets; review them before sharing.
+The schema and configured dotenv secret files are refused as destinations,
+including existing hard links on Unix. Paths containing `..` and visible symlink
+components are refused; the parent must already exist. New Unix files are mode
+0600. Unix replacement checks for changes just before writing but is not a
+compare-and-swap: concurrent writers can still race it, and a post-commit error
+may leave durability uncertain. New-file failures can leave a partial file.
+
+On non-Unix systems, existing-file merge/overwrite is **preview-only**: the
+current fallback cannot safely protect hard-linked files. New-file creation
+and `keep` remain available, with an ancestor-swap race in non-Unix path checks.
+Invalid dotenv key names fail the command.
 
 ### `import-env`
 

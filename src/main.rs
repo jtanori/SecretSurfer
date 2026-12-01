@@ -62,6 +62,14 @@ enum OutputFormat {
     GithubActions,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+enum ExampleExisting {
+    Refuse,
+    Keep,
+    Merge,
+    Overwrite,
+}
+
 #[derive(Clone, Copy, Debug, ValueEnum)]
 enum ImportConflict {
     Keep,
@@ -145,7 +153,10 @@ enum Commands {
         /// Destination, relative to the current directory.
         #[arg(short, long, default_value = ".env.example")]
         output: PathBuf,
-        /// Create the file; never overwrite an existing path. Without this, only preview.
+        /// How to handle an existing example; the default refuses to change it.
+        #[arg(long, value_enum, default_value = "refuse")]
+        existing: ExampleExisting,
+        /// Apply the chosen action. Without this, only preview.
         #[arg(long)]
         write: bool,
     },
@@ -260,8 +271,9 @@ async fn run(cli: Cli) -> Result<i32> {
         Commands::Example {
             stage,
             output,
+            existing,
             write,
-        } => onboarding::example(&cli.config, &stage, &output, write),
+        } => onboarding::example(&cli.config, &stage, &output, existing, write),
         Commands::ImportEnv {
             from,
             output,

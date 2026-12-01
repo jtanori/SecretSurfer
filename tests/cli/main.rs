@@ -2,6 +2,7 @@
 
 mod check_tests;
 mod completions_tests;
+mod example_update_tests;
 mod generate_tests;
 mod github_actions_tests;
 mod import_env_tests;

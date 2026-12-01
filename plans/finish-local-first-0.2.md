@@ -41,8 +41,11 @@ incremental changes noted below. Implemented on this branch, **not yet merged**:
   schema or remote providers. It warns about Git; it does not inspect or change
   `.gitignore`. Documented concurrent-writer and non-Unix path-race limits
   need the security review below.
-- `example` creates only a new values-free example after `--write`, or previews
-  it; existing-file merge/overwrite choices are not implemented.
+- `example` previews or creates a values-free example. Existing-file keep,
+  merge and overwrite have explicit previews; Unix updates refuse non-empty or
+  ambiguous entries and preserve comments on merge. Non-Unix existing-file
+  updates are preview-only because the current fallback is not hard-link-safe;
+  a safe cross-platform implementation and native-platform evidence remain.
 - `doctor` checks local configuration and optionally, explicitly checks
   GitHub/Vercel project connectivity; this does not prove secret read or write
   permissions. Shell commands are not run. PATH hints for the running binary,

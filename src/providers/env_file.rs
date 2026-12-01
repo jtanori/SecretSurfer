@@ -491,6 +491,20 @@ pub fn inspect_dotenv_names(content: &str) -> Result<Vec<String>, ProviderError>
     Ok(names)
 }
 
+/// Inspect an existing example without returning its values. Only entirely
+/// empty assignments are safe for automated merge/replacement; even whitespace
+/// or masked placeholders might be user data, so refuse them without echoing.
+pub fn inspect_empty_example(content: &str) -> Result<Vec<String>, ProviderError> {
+    let names = inspect_dotenv_names(content)?;
+    let entries = parse_entries(content, std::path::Path::new("<example>"))?;
+    if entries.iter().any(|entry| !entry.value.is_empty()) {
+        return Err(ProviderError::Validation(
+            "The existing example contains a non-empty value".into(),
+        ));
+    }
+    Ok(names)
+}
+
 /// The names-only action for one entry in a prepared dotenv import.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImportAction {

@@ -28,7 +28,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   data into a selected local file, with explicit conflict handling and mask
   protection; it never contacts providers or changes the schema.
 - `example --stage` previews a values-free dotenv example; `--write` creates
-  a new file without overwriting an existing one or a configured secret file.
+  a new file without overwriting an existing one by default. Explicit keep,
+  merge and overwrite choices preview existing-file changes; Unix merge and
+  overwrite refuse non-empty existing values, while non-Unix updates remain
+  preview-only until hard-link-safe replacement is available.
 - `doctor --stage` checks local setup and optionally checks configured GitHub
   and Vercel project connectivity with `--check-remotes`. Secret permissions
   remain unknown; shell commands are never run. It also inspects PATH for

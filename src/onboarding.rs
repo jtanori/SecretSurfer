@@ -8,7 +8,7 @@ use secretweaver::providers;
 use secretweaver::schema::{dependency::DependencyGraph, parser, types::ProviderConfig};
 use secretweaver::stage::resolver;
 
-use crate::{sanitize_display, OutputFormat};
+use crate::{sanitize_display, ExampleExisting, OutputFormat};
 
 fn valid_env_name(name: &str) -> bool {
     let mut chars = name.chars();
@@ -26,6 +26,28 @@ fn intended_path(path: &Path) -> Result<PathBuf> {
     Ok(std::fs::canonicalize(parent)
         .context("Destination parent directory must exist")?
         .join(name))
+}
+
+// Compare intended names and, where available, existing file identities.
+// This is a preflight check, not protection against a concurrent path swap.
+fn same_destination(output: &Path, intended: &Path, other: &Path) -> bool {
+    if intended_path(other).is_ok_and(|candidate| candidate == intended) {
+        return true;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if let (Ok(a), Ok(b)) = (std::fs::metadata(output), std::fs::metadata(other)) {
+            return a.dev() == b.dev() && a.ino() == b.ino();
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        if let (Ok(a), Ok(b)) = (std::fs::canonicalize(output), std::fs::canonicalize(other)) {
+            return a == b;
+        }
+    }
+    false
 }
 
 // Pin each directory and refuse symlink components, including if a component
@@ -425,7 +447,13 @@ pub(crate) fn import_env(
     Ok(0)
 }
 
-pub(crate) fn example(config: &str, stage: &str, output: &Path, write: bool) -> Result<i32> {
+pub(crate) fn example(
+    config: &str,
+    stage: &str,
+    output: &Path,
+    existing: ExampleExisting,
+    write: bool,
+) -> Result<i32> {
     let schema = parser::load_schema(Path::new(config)).map_err(|_| {
         anyhow::anyhow!(
             "Cannot read or validate the schema; check the file before generating an example"
@@ -453,43 +481,164 @@ pub(crate) fn example(config: &str, stage: &str, output: &Path, write: bool) -> 
         content.push_str("=\n");
     }
 
-    if !write {
+    if !write && existing == ExampleExisting::Refuse {
         print!("{}", content);
         eprintln!(
-            "Preview only; pass --write to create {} (existing files are never overwritten).",
+            "Preview only; pass --write to create {} (existing files are never overwritten by default).",
             sanitize_display(&output.display().to_string())
         );
         return Ok(0);
     }
 
     let destination = intended_path(output)?;
-    // A non-existent configured secret file must not be accidentally created as
-    // an example, even though create_new would otherwise permit it.
+    // Protect both configured secret files and the schema, including existing
+    // hard links on Unix. The normal write helpers still reject symlink paths.
+    if same_destination(output, &destination, Path::new(config)) {
+        bail!("Example destination is the schema file; choose a different path");
+    }
     let schema_dir = providers::schema_dir_of(Path::new(config));
     for stage_config in schema.stages.values() {
         for provider in &stage_config.providers {
             if let ProviderConfig::EnvFile { path, .. } =
                 providers::resolve_against_schema_dir(&schema_dir, provider)
             {
-                let path = Path::new(&path);
-                if let Ok(candidate) = intended_path(path) {
-                    if candidate == destination {
-                        bail!("Example destination is a configured secret file; choose a different path");
-                    }
+                if same_destination(output, &destination, Path::new(&path)) {
+                    bail!(
+                        "Example destination is a configured secret file; choose a different path"
+                    );
                 }
             }
         }
     }
 
-    let mut file = create_new_file(output)
-        .context("Cannot create example (existing paths are never overwritten)")?;
-    file.write_all(content.as_bytes())
-        .context("Could not write the complete example; the new file may be incomplete")?;
+    let exists = match std::fs::symlink_metadata(output) {
+        Ok(_) => true,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(_) => bail!("Cannot inspect the example destination"),
+    };
+    if !exists {
+        if !write {
+            print!("{}", content);
+            eprintln!("Preview only; pass --write to create the example.");
+            return Ok(0);
+        }
+        let mut file = create_new_file(output)
+            .context("Cannot create example (existing paths are never overwritten)")?;
+        file.write_all(content.as_bytes())
+            .context("Could not write the complete example; the new file may be incomplete")?;
+        println!(
+            "Created {} with empty values.",
+            sanitize_display(&output.display().to_string())
+        );
+        return Ok(0);
+    }
+    if existing == ExampleExisting::Refuse {
+        bail!("Cannot create example (existing paths are never overwritten by default)");
+    }
+    // Check even a no-op keep, so a symlink or special file is not presented
+    // as a supported example destination. Never display existing contents.
+    let original = read_bounded(
+        open_input_file(output)
+            .map_err(|_| anyhow::anyhow!("Cannot safely open the existing example"))?,
+    )
+    .map_err(|_| anyhow::anyhow!("Cannot safely read the existing example"))?;
+    if existing == ExampleExisting::Keep {
+        println!("Existing example kept; no changes made.");
+        return Ok(0);
+    }
+    let old_names = providers::env_file::inspect_empty_example(&original).map_err(|_| {
+        anyhow::anyhow!("Existing example is invalid, ambiguous, or contains a non-empty value; no changes made")
+    })?;
+    let new_names = providers::env_file::inspect_empty_example(&content)
+        .map_err(|_| anyhow::anyhow!("Generated example is invalid"))?;
+    let old_set: std::collections::HashSet<_> = old_names.iter().collect();
+    let new_set: std::collections::HashSet<_> = new_names.iter().collect();
+    let mut proposed = if existing == ExampleExisting::Merge {
+        original.clone()
+    } else {
+        content
+    };
     println!(
-        "Created {} with empty values.",
+        "Example preview for {} (names only):",
         sanitize_display(&output.display().to_string())
     );
-    Ok(0)
+    if existing == ExampleExisting::Merge {
+        let eol = if original.contains("\r\n") {
+            "\r\n"
+        } else {
+            "\n"
+        };
+        for name in &new_names {
+            if old_set.contains(name) {
+                println!("  {}: keep", sanitize_display(name));
+            } else {
+                println!("  {}: add", sanitize_display(name));
+                if !proposed.is_empty() && !proposed.ends_with('\n') {
+                    proposed.push_str(eol);
+                }
+                proposed.push_str(name);
+                proposed.push('=');
+                proposed.push_str(eol);
+            }
+        }
+    } else {
+        for name in &old_names {
+            if !new_set.contains(name) {
+                println!("  {}: remove", sanitize_display(name));
+            }
+        }
+        for name in &new_names {
+            println!(
+                "  {}: {}",
+                sanitize_display(name),
+                if old_set.contains(name) {
+                    "replace empty entry"
+                } else {
+                    "add"
+                }
+            );
+        }
+        println!("  Existing comments and formatting will be replaced.");
+    }
+    eprintln!("Review existing example comments before sharing; they are not scanned for secrets.");
+    if !write {
+        #[cfg(unix)]
+        println!("Preview only; pass --write to apply the selected action.");
+        #[cfg(not(unix))]
+        println!("Preview only; updating existing examples is not supported on this platform.");
+        return Ok(0);
+    }
+    if proposed == original {
+        println!("No changes needed.");
+        return Ok(0);
+    }
+    // The non-Unix provider fallback uses in-place writes and cannot reliably
+    // detect hard-link aliases. Refuse instead of risking a configured secret
+    // file or schema; preview and new-file creation remain available.
+    #[cfg(not(unix))]
+    {
+        bail!("Updating an existing example is not supported on this platform; preview or create a new file instead");
+    }
+    #[cfg(unix)]
+    {
+        let current = read_bounded(open_input_file(output).map_err(|_| {
+            anyhow::anyhow!("Example changed or became inaccessible; refusing to write")
+        })?)
+        .map_err(|_| anyhow::anyhow!("Cannot safely reread the example"))?;
+        if current != original {
+            bail!("Example changed since preview; retry");
+        }
+        providers::env_file::replace_existing_dotenv(output, &proposed).map_err(|_| {
+            anyhow::anyhow!(
+                "Could not replace example; it may have changed, or durability may be uncertain"
+            )
+        })?;
+        println!(
+            "Updated {} with empty values.",
+            sanitize_display(&output.display().to_string())
+        );
+        Ok(0)
+    }
 }
 
 fn provider_label(cfg: &ProviderConfig) -> String {

@@ -46,6 +46,22 @@ Design rules:
   (dependency-free `anyhow`/`thiserror` split: libraries → `thiserror`,
   binary → `anyhow`).
 
+### Local example generation
+
+`example` derives names from the selected stage and inheritance requirements,
+including conditional names, without provider reads or schema values. New files
+require `--write` and exclusive creation. Existing files default to refusal;
+explicit keep is a no-op, while merge and overwrite inspect bounded dotenv input,
+reject malformed/duplicate entries and non-empty parsed values, and produce a
+names-only preview. Merge preserves existing bytes and appends missing empty
+entries; overwrite discards comments and formatting. Comments are not scanned
+for secrets. Protected schema and configured dotenv paths are checked before
+writing, with Unix inode checks for hard links. Unix updates use the existing
+atomic-replacement helper and a pre-write stale-content check, not a CAS;
+concurrent path/content changes can still race preflight. Non-Unix updates of
+existing files are refused because the fallback is not hard-link-safe. See the
+CLI reference for platform and partial-write limitations.
+
 ## 2. Key Type Contracts
 
 - `SecretWeaverSchema { version, project, stages: IndexMap<_, StageConfig>, secrets: IndexMap<_, SecretDefinition>, groups }` — IndexMap preserves schema order in output.
