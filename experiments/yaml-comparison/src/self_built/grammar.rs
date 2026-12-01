@@ -421,8 +421,11 @@ mod tests {
     }
     #[test]
     fn repository_example_is_in_the_restricted_grammar() {
-        let source = include_str!("../../../../examples/secretweaver.example.yaml");
-        let layout = recognize(source).unwrap();
+        // Git may check this text fixture out as CRLF on Windows; make the
+        // fixture's intended LF form explicit before testing both variants.
+        let source =
+            include_str!("../../../../examples/secretweaver.example.yaml").replace("\r\n", "\n");
+        let layout = recognize(&source).unwrap();
         assert_eq!(layout.providers.len(), 3);
         assert_eq!(layout.stages.len(), 3);
         assert_eq!(layout.secrets.len(), 8);

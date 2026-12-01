@@ -89,6 +89,15 @@ mod tests {
     use secretweaver::schema::migration::propose;
     const SIMPLE: &str = "version: \"1\"\nproject:\n  name: test\nstages:\n  local:\n    providers:\n      - type: env_file\n        path: .env.local\nsecrets:\n  API_KEY:\n    required: [local]\n";
     const MULTI: &str = "version: \"1\"\nproject:\n  name: test\nstages:\n  local:\n    providers:\n      - type: env_file\n        path: .env.local\n      - type: env_file\n        path: .env.extra\n  staging:\n    providers:\n      - type: env_file\n        path: .env.staging\nsecrets:\n  API_KEY:\n    required: [local, staging]\n  OTHER_KEY:\n    required: [staging]\n";
+
+    // Checkout settings may change fixture newlines. Normalize the *test
+    // fixture only* before explicitly constructing and checking LF/CRLF cases.
+    fn example_lf() -> String {
+        include_str!("../../../../examples/secretweaver.example.yaml").replace("\r\n", "\n")
+    }
+    fn expected_lf() -> String {
+        include_str!("fixtures/example-expected.yaml").replace("\r\n", "\n")
+    }
     #[test]
     fn simple_result_is_exact() {
         let plan = propose(SIMPLE).unwrap();
@@ -122,13 +131,13 @@ mod tests {
     #[test]
     fn example_matches_complete_golden_output_and_independent_parser() {
         use serde_json::{json, Value};
-        let source = include_str!("../../../../examples/secretweaver.example.yaml");
-        let plan = propose(source).unwrap();
-        let output = candidate(source, &plan).unwrap();
-        assert_eq!(output, include_str!("fixtures/example-expected.yaml"));
+        let source = example_lf();
+        let plan = propose(&source).unwrap();
+        let output = candidate(&source, &plan).unwrap();
+        assert_eq!(output, expected_lf());
         // A second parser is used only for this bounded synthetic test, not by
         // the editor. It supplements rather than replaces a parser review.
-        let mut expected: Value = saneyaml::from_str(source).unwrap();
+        let mut expected: Value = saneyaml::from_str(&source).unwrap();
         let mut routes = serde_json::Map::new();
         for (id, provider) in plan.providers() {
             let list = expected["stages"][provider.owner_stage()]["providers"]
@@ -154,12 +163,12 @@ mod tests {
 
     #[test]
     fn repository_example_preserves_uniform_crlf_and_rejects_mixed_endings() {
-        let lf = include_str!("../../../../examples/secretweaver.example.yaml");
+        let lf = example_lf();
         let crlf = lf.replace('\n', "\r\n");
         let plan = propose(&crlf).unwrap();
         assert_eq!(
             candidate(&crlf, &plan).unwrap(),
-            include_str!("fixtures/example-expected.yaml").replace('\n', "\r\n")
+            expected_lf().replace('\n', "\r\n")
         );
         let mixed = crlf.replacen("\r\n", "\n", 1);
         assert!(grammar::recognize(&mixed).is_err());
@@ -167,7 +176,7 @@ mod tests {
 
     #[test]
     fn example_variants_refuse_comments_near_edit_sites_and_unknown_yaml() {
-        let src = include_str!("../../../../examples/secretweaver.example.yaml");
+        let src = example_lf();
         let cases = [
             src.replace(
                 "        path: \".env.local\"\n",
@@ -187,13 +196,14 @@ mod tests {
             src.replace("  name: \"my-saas-app\"", "  name: \"bad\\\" # injection\""),
         ];
         for case in cases {
+            assert_ne!(case, src, "fixture mutation did not take effect");
             assert!(grammar::recognize(&case).is_err());
         }
     }
 
     #[test]
     fn small_synthetic_coverage_corpus() {
-        let sample = include_str!("../../../../examples/secretweaver.example.yaml");
+        let sample = example_lf();
         // Curated fixed cases, not a representative real-world refusal rate.
         let cases = [
             ("simple", SIMPLE.to_owned(), true),
