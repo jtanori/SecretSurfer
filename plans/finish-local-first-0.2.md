@@ -122,13 +122,15 @@ Local checks on the current branch used the unofficial isolated Rust 1.97
 repack: fmt, clippy, non-doctest unit/integration tests and mocked providers
 passed. The existing `write_atomic_is_component_swap_resistant` race test has
 failed intermittently in this environment and passed on retry; do not hide or
-waive it. GitHub Actions has resumed running, but the latest inspected branch
-run reported formatting/Clippy component-installation failures and an audit
-failure reporting a vulnerability. A fix for the component configuration is
-included in this batch; it needs a new hosted run. The precise audit advisory
-is not yet confirmed because hosted logs were inaccessible from this sandbox.
-No complete passing Actions run, native platform matrix, local rustdoc/doctest,
-live provider checks, or final release evidence is claimed for this batch.
+waive it. GitHub Actions has resumed running: on head `035b2d4` the formatting,
+Clippy, build-and-test, MSRV, docs, lockfile and supply-chain jobs passed, but
+cargo-audit failed on `url` 2.5.8 (RUSTSEC-2026-0592). This branch now selects
+`url` 2.5.9 and its required `form_urlencoded` 1.2.3; published-crate build and
+cargo-audit results on the updated head remain pending. The sandbox can only
+exercise these two new packages from upstream source paths with modified
+manifests. No complete passing Actions run, native platform matrix, local
+rustdoc/doctest, live provider checks, or final release evidence is claimed
+for the updated head.
 
 ## Technical contracts
 

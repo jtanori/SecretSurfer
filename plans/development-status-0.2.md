@@ -59,13 +59,19 @@ or deletes without explicit authorization for the particular run and target.
   or macOS, doctest, supply-chain audit, or release evidence. The existing
   `write_atomic_is_component_swap_resistant` race test has failed intermittently
   in this environment and passed on retry; investigate rather than waive it.
-- GitHub Actions is running again. On prior head `dc4393b`, the inspected run
-  reported successful build-and-test, both MSRV jobs and docs, but failed fmt,
-  fmt-fix and Clippy because the pinned toolchain lacked those components. This
-  batch addresses that configuration; hosted verification is pending. The same
-  run's audit reported **one vulnerability**. The exact advisory was not
-  confirmed because detailed hosted logs were inaccessible from this sandbox.
-  Investigate and remediate it; do not ignore or waive the audit failure.
+- GitHub Actions is running again. On head `035b2d4`, fmt, fmt-fix, Clippy,
+  build-and-test, both MSRV jobs, docs, lockfile and supply-chain checks passed.
+  The audit failed on `url` 2.5.8, RUSTSEC-2026-0592 (nested `blob:` URL
+  origin stack overflow). The manifest and lockfile now select `url` 2.5.9 and
+  its required `form_urlencoded` 1.2.3. Both new package checksums were taken
+  from the crates.io index. The sandbox cannot download those published crates;
+  source-path tests use upstream tag `v2.5.9` with modified manifests instead.
+  The nested-blob regression passed with that source and failed as expected
+  against the checksum-verified old 2.5.8 archive (negative control). A hosted
+  build, audit and other applicable checks on the updated head are required;
+  do not treat this version change alone as a passing audit.
+  `sodiumoxide` and `unsafe-libyaml` remain acknowledged, visible unmaintained
+  warnings, with their existing tracked removal work. No advisory was ignored.
 - The YAML experiment has synthetic test evidence only; its source-path build
   used modified manifests rather than verified published artifacts. No
   production editor has been selected and insertion witnesses do not prove

@@ -45,9 +45,9 @@
 #      "We will get to it" is not a rationale — that is an `acknowledge`.
 #
 # ── Current state ───────────────────────────────────────────────────────
-# No advisory is being suppressed: `cargo audit` reports zero vulnerabilities
-# against the committed Cargo.lock, and the two informational advisories
-# below are acknowledged, not silenced.
+# No advisory is being suppressed. The two informational advisories below
+# are acknowledged, not silenced; the current lockfile must still pass the
+# independent cargo-audit gate.
 
 [[exceptions]]
 id = "RUSTSEC-2024-0449"

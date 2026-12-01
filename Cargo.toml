@@ -46,7 +46,7 @@ indexmap = { version = "2", features = ["serde"] }
 
 # Validation
 regex = "1"
-url = "2"
+url = "2.5.9"
 base64 = "0.23"
 
 # Error handling

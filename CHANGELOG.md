@@ -59,6 +59,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Updated `url` to 2.5.9 and `form_urlencoded` to 1.2.3 in response to
+  RUSTSEC-2026-0592, which affects nested `blob:` URL origin handling. The
+  audit gate remains enabled; its result on the new lockfile is still required.
 - CI formatting and Clippy jobs install their components for the repository's
   pinned Rust toolchain, including the arena-branch formatting helper. The
   separate dependency-audit gate remains in force.

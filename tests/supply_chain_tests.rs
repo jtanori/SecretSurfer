@@ -138,3 +138,15 @@ fn ci_formatter_and_clippy_install_components_for_the_pinned_toolchain() {
         );
     }
 }
+
+/// RUSTSEC-2026-0592: a nested blob origin must not recursively compute the
+/// origin of another blob URL. Keep the fixture short so an affected build
+/// fails this assertion rather than intentionally overflowing a test thread.
+#[test]
+fn nested_blob_url_origins_are_opaque() {
+    let nested = format!("{}https://example.invalid/", "blob:".repeat(32));
+    let parsed = url::Url::parse(&nested).expect("synthetic nested URL should parse");
+    assert!(matches!(parsed.origin(), url::Origin::Opaque(_)));
+    let ordinary = url::Url::parse("blob:https://example.invalid/id").unwrap();
+    assert!(matches!(ordinary.origin(), url::Origin::Tuple(..)));
+}
