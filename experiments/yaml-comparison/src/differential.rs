@@ -97,16 +97,18 @@ fn refused_inputs_are_not_silently_promoted_by_parser_acceptance() {
 
 #[test]
 fn duplicate_keys_show_parser_acceptance_without_editor_refusal_gate() {
-    // Duplicate keys are a known limitation: both the production backend and
-    // the comparator accept them (last value wins) and the current probe
-    // does not yet reject them. Parser acceptance must not be mistaken for
-    // editor safety; a future gate should refuse this before any parser.
+    // Duplicate keys highlight parser disagreement: the production backend
+    // (serde_yaml) accepts the last value, while the comparator (saneyaml)
+    // rejects duplicates with DuplicateKey. The current probe does not yet
+    // reject them. Parser acceptance must not be mistaken for editor safety;
+    // a future gate should refuse this before any parser.
     let source = BLOCK.replacen("version: '1'", "version: '1'\nversion: '1'", 1);
     let backend: Value = serde_yaml::from_str(&source).expect("backend accepts duplicate");
-    let comparator: Value = saneyaml::from_str(&source).expect("comparator accepts duplicate");
-    assert_eq!(backend, comparator);
     assert_eq!(backend["version"], "1");
+    let comparator_err = saneyaml::from_str::<Value>(&source).expect_err("comparator should reject duplicate");
+    assert!(format!("{comparator_err:?}").contains("duplicate"));
     // The current probe accepts this; the test documents the gap rather than
     // asserting a refusal that does not yet exist.
-    let _ = secretweaver_yaml_edit_probe::candidate(&source);
+    let probe_result = secretweaver_yaml_edit_probe::candidate(&source);
+    println!("duplicate probe result: {}", if probe_result.is_ok() { "accepted (gap)" } else { "refused" });
 }
