@@ -138,6 +138,29 @@ unknown defects or substitute for source review.
   issue and observed truncation mean that claim is not an adequate security
   guarantee for this use case.
 
+## Incremental editor milestone
+
+The research-only `yaml-edit` probe now applies a coarse byte preflight before
+its lexer and migration planner: it refuses most C0 controls and DEL, limits
+input and line size, leading indentation, and the total number of raw flow
+opening characters. This is intentionally over-restrictive (including inside
+comments and quoted text); it is **not** a YAML depth check, a demonstrated
+resource bound, or a production input gate. The existing construct refusal,
+per-operation insertion journal and semantic verification remain separate.
+
+On code commit `6729e1f`, [research run 46721213445](https://github.com/jtanori/SecretSurfer/actions/runs/46721213445)
+passed all 21 editor-probe tests on hosted Linux (Rust 1.97 and configured MSRV
+1.89) and Windows (Rust 1.97). These include generating an in-memory candidate
+from the repository example in both LF and CRLF, verifying it against its
+plan and refusing a changed source snapshot. The research graph audit and
+comparison jobs passed on Linux; the macOS job was queued when recorded, so
+there is no macOS result for this run. [Standard CI 46721213440](https://github.com/jtanori/SecretSurfer/actions/runs/46721213440)
+passed on that code commit. These are synthetic tests, not independent review,
+parser agreement, untrusted-input safety, a production integration or native
+final-writer evidence. No file or provider writes were added. The next editor
+work is to establish a differential accepted/refused corpus, a full operation
+and comment-attachment contract, and independently review the pre-parse gate.
+
 ## Remaining decision gates
 
 1. Complete ordinary Apache-2.0 distribution and attribution checks and
