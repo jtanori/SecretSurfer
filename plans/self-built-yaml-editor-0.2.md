@@ -12,6 +12,16 @@ ready for users. Its actual coverage, independent review, comment handling,
 parser agreement and fallback remain unproven. Prefer exploring this path next;
 keep `yaml-edit` as a research fallback. Neither option is production approved.
 
+At code commit `ad47126`, [research run 46653951713](https://github.com/jtanori/SecretSurfer/actions/runs/46653951713)
+passed all 16 combined comparison tests (10 self-built, 6 editor comparison)
+on hosted Linux at Rust 1.89 and 1.97, and hosted Windows and macOS at 1.97.
+The 19 separate yaml-edit probe tests and research graph audit also passed on
+Linux. Standard [CI 46653951914](https://github.com/jtanori/SecretSurfer/actions/runs/46653951914)
+passed; its release job was skipped. Windows emitted the existing unused `pid`
+and linker `LNK4098` warnings, which remain to be investigated. These hosted
+in-memory tests are not a native filesystem-writer matrix, independent review,
+fuzz campaign, or product-release evidence.
+
 ## Decision boundary
 
 The self-built spike is now the preferred next investigation, not an adoption

@@ -75,9 +75,11 @@ at `c4722e6`, the expanded six comparison tests passed on hosted Linux at Rust
 1.89 and 1.97 and on hosted Windows at 1.97; the 19 probe tests also passed on
 Linux. Windows emitted an unused `pid` warning in the existing shell provider
 and linker warning `LNK4098` for conflicting default C runtimes; investigate
-before relying on a Windows release build. The macOS job was cancelled while
-queued, without executing steps; the overall run failed and provides no macOS
-evidence. These tests used synthetic schemas and did not
+before relying on a Windows release build. The macOS job in that run was
+cancelled while queued and did not execute. A later [research run 46653951713](https://github.com/jtanori/SecretSurfer/actions/runs/46653951713)
+passed 16 comparison tests on hosted macOS, Windows and Linux, and on Linux
+MSRV 1.89; it is still synthetic, in-memory evidence, not the final platform
+matrix. These tests used synthetic schemas and did not
 write user files or contact providers. Hosted Windows is a useful initial
 baseline, not our final native writer/platform matrix.
 
