@@ -131,8 +131,9 @@ The option requires a terminal, human output, and no `--ci`; it never treats
 piped input as consent. The schema must be a regular file of at most 1 MiB;
 symlink path components are refused. On
 non-Unix systems the path check is best-effort and a concurrent path swap may
-race the read. Large route expansions are refused rather than returning a
-partial plan. Routed schemas can be used only with the names-only `push
+race the read. Large route expansions, including excessive repeated route-name
+bytes, are refused rather than returning a partial plan. Routed schemas can be
+used only with the names-only `push
 --dry-run` described below; routed writes and other routed commands remain
 unsupported.
 

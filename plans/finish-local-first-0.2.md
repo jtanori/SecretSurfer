@@ -74,7 +74,10 @@ incremental changes noted below. Implemented on this branch, **not yet merged**:
 - `migrate-routing` previews proposed provider IDs and fan-out for all declared
   keys, locally and without changing files. `--choose-destinations` lets a
   terminal user narrow routes in the preview, but choices are discarded; the
-  CLI cannot yet persist or apply them. Unknown/ambiguous YAML and editor
+  CLI cannot yet persist or apply them. An in-memory semantic candidate check
+  binds a proposal to its source snapshot, but does not prove lossless editing
+  or authorize writes. `plans/yaml-editor-assessment-0.2.md` records an initial
+  editor assessment; no editor is selected. Unknown/ambiguous YAML and editor
   safety remain to be handled by the eventual migration writer. A frozen
   previous-parser fixture checks rejection of the routing marker.
 - A separate opt-in Vercel provider API previews write/delete target impact,

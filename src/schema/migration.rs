@@ -8,14 +8,18 @@ use anyhow::{bail, Context, Result};
 use indexmap::IndexMap;
 use std::collections::HashSet;
 
-use super::{parser, types::ProviderConfig};
+use super::{parser, routing, types::ProviderConfig};
 use crate::stage::resolver;
+use serde_yaml::{Mapping, Value};
 
 /// An offline migration proposal, including every effective inherited provider
 /// and every declared key. The initial proposal preserves legacy fan-out for
 /// declared keys, even when a key has no requirement for the selected stage.
 /// Legacy `--allow-undeclared` cannot be retained in routed mode.
 pub struct MigrationPlan {
+    // Keep the exact source snapshot in memory to bind verification to what was
+    // planned. It may contain sensitive metadata; never format or persist it.
+    source: String,
     providers: IndexMap<String, MigrationProvider>,
     stages: IndexMap<String, MigrationStage>,
 }
@@ -64,6 +68,74 @@ impl MigrationPlan {
         &self.stages
     }
 
+    /// Check a candidate's parsed semantics against this exact source snapshot
+    /// and the current selected routes, without returning YAML or diagnostics
+    /// derived from it. This is a *necessary*, not sufficient, migration
+    /// check: it does not establish byte/comment/ordering/quoting preservation,
+    /// detect every unsupported YAML construct, authorize a write, or check
+    /// whether the source file has changed. A future editor must separately
+    /// enforce those properties and refuse unsafe inputs before writing.
+    pub fn verify_candidate_semantics(&self, candidate: &str) -> Result<()> {
+        const MAX_CANDIDATE_BYTES: usize = 8 * 1_048_576;
+        if candidate.len() > MAX_CANDIDATE_BYTES {
+            bail!("Migration candidate is too large to verify");
+        }
+        let invalid =
+            || anyhow::anyhow!("Migration candidate does not match the reviewed proposal");
+        let mut expected: Value = serde_yaml::from_str(&self.source).map_err(|_| invalid())?;
+        let root = expected.as_mapping_mut().ok_or_else(invalid)?;
+        let stages = root
+            .get_mut(Value::String("stages".into()))
+            .and_then(Value::as_mapping_mut)
+            .ok_or_else(invalid)?;
+        let mut owners: IndexMap<&str, Vec<&str>> = IndexMap::new();
+        for (id, provider) in &self.providers {
+            owners.entry(&provider.owner_stage).or_default().push(id);
+        }
+        for (owner, ids) in owners {
+            let stage = stages
+                .get_mut(Value::String(owner.to_owned()))
+                .and_then(Value::as_mapping_mut)
+                .ok_or_else(invalid)?;
+            let providers = stage
+                .get_mut(Value::String("providers".into()))
+                .and_then(Value::as_sequence_mut)
+                .ok_or_else(invalid)?;
+            if providers.len() != ids.len() {
+                return Err(invalid());
+            }
+            for (provider, id) in providers.iter_mut().zip(ids) {
+                let provider = provider.as_mapping_mut().ok_or_else(invalid)?;
+                if provider
+                    .insert(Value::String("id".into()), Value::String(id.to_owned()))
+                    .is_some()
+                {
+                    return Err(invalid());
+                }
+            }
+        }
+        let mut stages = Mapping::new();
+        for (stage, data) in &self.stages {
+            let routes = serde_yaml::to_value(&data.routes).map_err(|_| invalid())?;
+            stages.insert(Value::String(stage.clone()), routes);
+        }
+        let mut block = Mapping::new();
+        block.insert(Value::String("version".into()), Value::String("1".into()));
+        block.insert(Value::String("stages".into()), Value::Mapping(stages));
+        if root
+            .insert(Value::String("routing".into()), Value::Mapping(block))
+            .is_some()
+        {
+            return Err(invalid());
+        }
+        let actual: Value = serde_yaml::from_str(candidate).map_err(|_| invalid())?;
+        if actual != expected {
+            return Err(invalid());
+        }
+        routing::validate_candidate(candidate).map_err(|_| invalid())?;
+        Ok(())
+    }
+
     /// Explicitly narrow a proposed route, including to an empty list.
     /// Unknown stages, keys, duplicate IDs and non-effective IDs fail without
     /// changing the proposal. Destination order follows the effective chain.
@@ -99,6 +171,9 @@ pub fn propose(yaml: &str) -> Result<MigrationPlan> {
     const MAX_SCHEMA_BYTES: usize = 1_048_576;
     const MAX_ROUTES: usize = 25_000;
     const MAX_DESTINATIONS: usize = 100_000;
+    // Bound the repeated route names as well as the number of routes: a
+    // small schema can otherwise expand one huge name across many stages.
+    const MAX_EXPANDED_NAME_BYTES: usize = 8 * 1_048_576;
     if yaml.len() > MAX_SCHEMA_BYTES {
         bail!("Schema is too large for migration planning");
     }
@@ -111,6 +186,15 @@ pub fn propose(yaml: &str) -> Result<MigrationPlan> {
         .is_none_or(|n| n > MAX_ROUTES)
     {
         bail!("Too many routes for migration planning");
+    }
+    let name_bytes = schema
+        .secrets
+        .keys()
+        .try_fold(0usize, |sum, name| sum.checked_add(name.len()))
+        .and_then(|sum| sum.checked_mul(schema.stages.len()))
+        .context("Too many route name bytes for migration planning")?;
+    if name_bytes > MAX_EXPANDED_NAME_BYTES {
+        bail!("Too many route name bytes for migration planning");
     }
     let mut total_destinations = 0usize;
     let mut providers = IndexMap::new();
@@ -161,5 +245,9 @@ pub fn propose(yaml: &str) -> Result<MigrationPlan> {
             },
         );
     }
-    Ok(MigrationPlan { providers, stages })
+    Ok(MigrationPlan {
+        source: yaml.to_owned(),
+        providers,
+        stages,
+    })
 }
