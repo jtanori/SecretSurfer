@@ -112,5 +112,16 @@ mod tests {
             routing < comment,
             "tail placement changed; re-review this case"
         );
+        let expected = "# header\nversion: \"1\"\nproject: {name: test}\nstages:\n  local:\n    providers:\n      - type: env_file # kind\n        path: '.env.local' # path\n        id: provider-1\nsecrets:\n  API_KEY: {required: [local]}\nrouting:\n  stages:\n    local:\n      API_KEY:\n        - provider-1\n  version: \"1\"\n# tail\n";
+        assert_eq!(out, expected);
+    }
+
+    #[test]
+    fn saneyaml_accepts_anchors_without_project_specific_refusal_gate() {
+        let source = BLOCK.replace("project: {name: test}", "project: &p {name: test}");
+        assert!(saneyaml::edit(&source).is_ok());
+        assert!(secretweaver_yaml_edit_probe::candidate(&source).is_err());
+        // This is an API behavior observation, not a vulnerability finding.
+        // Neither parser acceptance nor a semantic match authorizes a write.
     }
 }

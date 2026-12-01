@@ -94,9 +94,10 @@ incremental changes noted below. Implemented on this branch, **not yet merged**:
   supported constructs, safe editing or authorize writes. An experimental editor tests
   narrowed routes and conservatively refuses certain risky comment placements;
   it is not a production editor or a write path. The assessment in
-  `plans/yaml-editor-assessment-0.2.md` records its unresolved dependencies and
-  limitations; no editor is selected. Unknown/ambiguous YAML and file safety
-  remain to be handled by the eventual migration writer. A frozen previous-parser
+  `plans/yaml-editor-assessment-0.2.md` compares published candidates and
+  selects `yaml-edit` only for further research; no production editor is
+  approved. Unknown/ambiguous YAML and file safety remain to be handled by the
+  eventual migration writer. A frozen previous-parser
   fixture checks rejection of the routing marker.
 - A separate opt-in Vercel provider API previews write/delete target impact,
   requires confirmation (plus separate retarget confirmation), rejects

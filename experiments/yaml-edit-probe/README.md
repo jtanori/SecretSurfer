@@ -27,11 +27,12 @@ for observed behavior, unresolved blockers and the actual test environment.
 For exploration in a normal development environment with registry access:
 
 ```sh
-cargo test --manifest-path experiments/yaml-edit-probe/Cargo.toml
+cargo test --locked --manifest-path experiments/yaml-edit-probe/Cargo.toml
 ```
 
-This research manifest pins the top-level `yaml-edit` version but does **not**
-lock its transitive dependencies. The command therefore does not reproduce the
-specific local source-path experiment or establish production supply-chain,
-MSRV, license, advisory, native-platform or release evidence. A production
-decision requires a reviewed locked dependency graph and the tests in the plan.
+The separate research lockfile pins the published dependency graph; this is
+not a production dependency. Hosted published-artifact results are recorded
+in the assessment, and are not equivalent to the earlier altered-manifest
+source-path experiment. A production decision still requires a reviewed final
+graph, licensing, security, native platforms and the remaining tests in the
+plan.

@@ -34,9 +34,10 @@ criteria remain in [finish-local-first-0.2.md](finish-local-first-0.2.md).
 
 For a per-workflow queue of work that can start now, blockers and acceptance
 requirements, see [workflow-execution-matrix-0.2.md](workflow-execution-matrix-0.2.md).
-The author-led [editor review](yaml-editor-assessment-0.2.md) does not approve
-`yaml-edit` for production yet; the [self-built option](self-built-yaml-editor-0.2.md)
-is sized but not approved. The [platform guide](../docs/engineering/platform-testing.md)
+The author-led [editor review](yaml-editor-assessment-0.2.md) compares published
+artifacts and prefers `yaml-edit` for continued research, but does not approve
+it for production; the [self-built option](self-built-yaml-editor-0.2.md) is
+sized but not approved. The [platform guide](../docs/engineering/platform-testing.md)
 provides baseline tests and final-evidence boundaries.
 
 ## Critical path and decisions
@@ -83,10 +84,12 @@ or deletes without explicit authorization for the particular run and target.
   evidence is for that commit, not later changes or final release.
   `sodiumoxide` and `unsafe-libyaml` remain acknowledged unmaintained warnings,
   with existing tracked removal work. No advisory was ignored.
-- The YAML experiment has synthetic test evidence only; its source-path build
-  used modified manifests rather than verified published artifacts. No
-  production editor has been selected and insertion witnesses do not prove
-  comment attachment or filesystem safety.
+- The YAML experiments have synthetic test evidence only. The earlier
+  source-path build used modified manifests; a later hosted research run tested
+  verified published artifacts and a separate locked graph. No production
+  editor has been approved, and insertion witnesses do not prove comment
+  attachment or filesystem safety. The candidate's published license-file
+  discrepancy and independent review remain unresolved.
 - An early Windows baseline can start now; re-test after the new writer exists,
   including NTFS links/junctions, sharing, permissions, replacement and
   concurrent changes on synthetic files. Linux, Intel macOS and native Apple
