@@ -89,8 +89,9 @@ or deletes without explicit authorization for the particular run and target.
   source-path build used modified manifests; a later hosted research run tested
   verified published artifacts and a separate locked graph. No production
   editor has been approved, and insertion witnesses do not prove comment
-  attachment or filesystem safety. The candidate's published license-file
-  discrepancy and independent review remain unresolved.
+  attachment or filesystem safety. Its declared Apache-2.0 license is
+  identifiable despite a missing packaged license file; normal distribution
+  and transitive compliance checks and independent review remain.
 - An early Windows baseline can start now; re-test after the new writer exists,
   including NTFS links/junctions, sharing, permissions, replacement and
   concurrent changes on synthetic files. Linux, Intel macOS and native Apple

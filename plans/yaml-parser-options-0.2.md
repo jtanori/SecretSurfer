@@ -31,13 +31,14 @@ clear the gates, stop and explicitly reconsider the custom option and user
 coverage rather than silently shipping it.
 
 This is a selection of **direction**, not an assertion that the library is
-secure or production-ready. The missing license file in the 0.3.6 tagged
-repository and verified crate archive must be resolved with a reliable source;
-its manifest's Apache-2.0 declaration is relevant but not completed license
-clearance. The actual dependency graph, package provenance, parser agreement,
-resource limits, comment attachment, independent code review, safe writer,
-compatibility, fallback UX and native final-commit platform matrix are separate
-blockers. No release, provider mutation, or local schema write is authorized.
+secure or production-ready. The manifest declares Apache-2.0, and the crate
+page links to its standard terms. The lack of a bundled license file is a
+packaging discrepancy, **not an automatic license veto**; normal compliance,
+redistribution and transitive-graph checks remain. The actual dependency graph,
+package provenance, parser agreement, resource limits, comment attachment,
+independent code review, safe writer, compatibility, fallback UX and native
+final-commit platform matrix are separate gates. No release, provider mutation,
+or local schema write is authorized.
 See [the detailed editor assessment](yaml-editor-assessment-0.2.md) and
 [self-built sizing](self-built-yaml-editor-0.2.md).
 
@@ -48,7 +49,7 @@ See [the detailed editor assessment](yaml-editor-assessment-0.2.md) and
 | Migration preserving existing comments, whitespace and spelling | Lossless CST and edits, but insertion and attachment safety need our gate/review. | Comment-aware parse/emit is not byte-lossless in our sample, changes types and comments; in-place editing API is [open](https://github.com/elioetibr/rust-yaml/issues/40). | Scanner skips comments and emitter regenerates YAML; not lossless. | Preserves original bytes for recognized insertion-only subset; deliberately refuses most comments and YAML constructs. |
 | Secret lifecycle editing | Possible in principle with CST APIs, but not yet specified/tested for our operations. | No established lossless in-place API. | Not an editing API. | Not designed or sized for replacements/deletions. |
 | Parser agreement/security | Recovering parser requires independent errors/construct gates and `serde_yaml` agreement. | `secure()` has documented limits but the tested high-level API accepts duplicate keys despite its configuration; not a trusted verifier without fixes. | Independent implementation may help differential tests, but raw NUL truncation in tested version and alias/resource behavior need gates and review. | Both candidate and verifier rely on existing `serde_yaml`; grammar soundness, pre-parse gate and independent review remain open. |
-| Evidence/licensing | Archive checksum and tag `src/` parity verified; declared Apache-2.0 but missing license file needs resolution. | Published archive/tag `src/` parity and MIT/Apache license files observed; no production graph review. | Published archive/tag `src/` parity and MIT/Apache license files observed; basic-maintenance policy. | No additional editor crate, but more owned parser/grammar and review burden. |
+| Evidence/licensing | Archive checksum and tag `src/` parity verified; declared Apache-2.0, with a missing bundled license file recorded as a packaging discrepancy. Normal redistribution and transitive compliance review still applies. | Published archive/tag `src/` parity and MIT/Apache license files observed; no production graph review. | Published archive/tag `src/` parity and MIT/Apache license files observed; basic-maintenance policy. | No additional editor crate, but more owned parser/grammar and review burden. |
 | Filesystem safety | Separate safe writer required. | Separate safe writer required. | Separate safe writer required. | Separate safe writer required. |
 
 ## Published-parser experiments
@@ -139,8 +140,11 @@ unknown defects or substitute for source review.
 
 ## Remaining decision gates
 
-1. Resolve the `yaml-edit` license-file discrepancy and review all transitive
-   licenses, locked artifact provenance, maintenance and current advisories.
+1. Complete ordinary Apache-2.0 distribution and attribution checks and
+   review all transitive licenses, locked artifact provenance, maintenance and
+   current advisories. Do not treat an absent bundled LICENSE file by itself as
+   an unknown or invalid license; seek additional clarification only if an
+   actual unresolved rights or compliance question remains.
 2. Independently review the candidate version, accepted grammar, parser error
    handling, resource and secret-redaction threat model. Differentially test
    accepted *and refused* cases against the actual production parser and a

@@ -15,11 +15,12 @@ compares `rust-yaml`, `yaml-rust2` and the [self-built spike](self-built-yaml-ed
 The latter remains a research and fallback option, not the primary path.
 `yaml-edit`'s published source matches the reviewed tag, its probe has broader
 migration coverage, and it has no identified hard incompatibility with our
-required line endings. This is not a final vendor selection: license evidence,
-comment attachment, parser agreement, adversarial limits, writer safety and
-an independent review remain blockers. In particular, the incomplete license
-file evidence may prevent adoption. If that cannot be resolved, revisit
-`saneyaml` and the [self-built alternative](self-built-yaml-editor-0.2.md).
+required line endings. This is not a production-adoption decision: comment
+attachment, parser agreement, adversarial limits, writer safety and an
+independent review remain blockers. Licensing still needs ordinary distribution
+and transitive-dependency compliance review, but the missing bundled license
+file alone is not treated as a veto. If the substantive gates cannot be met,
+revisit `saneyaml` and the [self-built alternative](self-built-yaml-editor-0.2.md).
 
 This is an author-led review of published artifacts, tagged source, upstream
 issues and synthetic tests, **not an independent security audit**. It approves
@@ -30,19 +31,23 @@ neither the dependency nor the experimental mutation algorithm for production.
 | Function and preservation | Rowan-based lossless tree and edit APIs are promising; our 19 source-path probe tests passed, but a tested trailing comment changed apparent attachment before the conservative gate was added. Original-byte preservation alone does not preserve meaning or association. | **Block:** independent comment-placement rules and adversarial positive/refusal corpus; require source and resulting semantics and witness validation. |
 | Parsing agreement | Upstream parser recovers; a separate validator reports some invalid cases. Its compatibility document records interpretations differing from other parsers. Our legacy parser is `serde_yaml`; agreement with it is not established. | **Block:** reject parser/validator errors, unsupported YAML and any ambiguity; test differential behavior against the actual legacy and routed parsers, including duplicates and complex constructs. |
 | Package provenance | The hosted research run downloaded the published 0.3.6 archive and verified its index checksum `5df55a38673279c691015377f55503186026bc41d448892b01886cb7475cd121`. All 61 published `src/` files matched tag `v0.3.6` byte-for-byte. The tag points to `780a686e5b882941b710c0ef19fd8d061d03bcc8` and is unsigned. | Source identity evidence improved, but it is not a signed provenance attestation. The research lockfiles are separate from the production graph; review the actual final graph before adoption. |
-| License | The manifest declares Apache-2.0; README refers to a LICENSE file. Neither the tagged repository tree nor the verified published crate contains that file; the repository API identifies no license. | **Block:** resolve the discrepancy with the maintainer or another reliable source; review compliance and transitive licenses. An SPDX manifest declaration is relevant evidence but not a completed license review. |
+| License | The published 0.3.6 manifest and tagged manifest declare SPDX `Apache-2.0`; the [crate page](https://crates.io/crates/yaml-edit) links to the [Apache 2.0 terms](https://choosealicense.com/licenses/apache-2.0/). The README refers to a LICENSE file, but none was found in the tag or published archive. | The SPDX declaration is affirmative license evidence; a missing packaged copy does **not** itself make the license unknown or invalid. Treat the absent file as a packaging discrepancy, not an automatic veto. Before distribution, review obligations, existing notices and the complete transitive graph; include applicable license texts and notices as required. |
 | Security and maintenance | Upstream repository is not archived. Hosted cargo-audit passed the combined comparison lockfile with the two existing visible unmaintained warnings for `sodiumoxide` and `unsafe-libyaml`; no vulnerabilities were reported. Upstream parser recovery and mutable syntax operations warrant threat-driven review, not an assertion of a vulnerability. | **Block:** independent review of trust boundaries, resource use and exact final graph; refresh audit before adoption. Audit does not cover unreported issues or prove safety. |
 | MSRV and platforms | The candidate declares Rust 1.70; repository MSRV is 1.89. Our hosted published-crate comparison passed six tests at Rust 1.89 and 1.97 on Linux and 1.97 on Windows, with Windows warnings described above. Upstream [Rust CI](https://github.com/jelmer/yaml-edit/actions/runs/41247765720) on the tagged commit reports successful Windows, macOS and Ubuntu jobs. | Helpful initial evidence, not final product MSRV/platform evidence. **Block:** resolve Windows build warnings and run the native product matrix on the final graph and candidate. |
 | Filesystem safety | The library is an in-memory editor, not our path/identity/atomic replacement layer. | **Block:** separately design, test and review the writer and fallback before any in-place migration. |
 
 ### Evidence needed to close the review
 
-1. The published artifact and a separate research lock have now been checked
-   in hosted CI as described below. Resolve its missing license-file discrepancy
-   with the maintainer or another reliable source; complete transitive license
-   compliance and provenance review for the **actual final production graph**.
-   Refresh its audit and MSRV evidence. A research lock or path-patched build
-   cannot stand in for the final graph.
+1. The published artifact and a separate research lock have been checked in
+   hosted CI as described below. The SPDX declaration and publicly available
+   Apache 2.0 text identify the declared license; maintainer confirmation is
+   not required merely because the archive omits a LICENSE file. Before
+   distributing, complete applicable notice/license-text obligations and
+   review transitive license compliance and provenance for the **actual final
+   production graph**. Ask the maintainer or a qualified reviewer if an actual
+   unresolved rights or compliance question arises. Refresh audit and MSRV
+   evidence. A research lock or path-patched build cannot stand in for the
+   final graph.
 2. Expand the synthetic probe: parser/validator error recovery, duplicate and
    explicit keys, anchors/tags/aliases/directives/merges, quoting, comments,
    multiline scalars, nested flow/block collections, UTF-8/CRLF and adversarial
@@ -86,7 +91,7 @@ baseline, not our final native writer/platform matrix.
 
 | Option | Findings | Decision for this scope |
 | --- | --- | --- |
-| [`yaml-edit` 0.3.6](https://github.com/jelmer/yaml-edit/tree/v0.3.6) | SHA-256 `5df55a38673279c691015377f55503186026bc41d448892b01886cb7475cd121`; all 61 `src/` files matched the unsigned source tag. Its published archive has no license file; manifest says Apache-2.0 and README refers to the missing LICENSE. The 19 tests include accepted anchors that need a separate refusal gate, and a trailing-comment case the probe refuses. | **Preferred for continued research only.** More project-specific evidence than the alternatives, but licensing, comment safety and independent review block adoption. |
+| [`yaml-edit` 0.3.6](https://github.com/jelmer/yaml-edit/tree/v0.3.6) | SHA-256 `5df55a38673279c691015377f55503186026bc41d448892b01886cb7475cd121`; all 61 `src/` files matched the unsigned source tag. Its published archive has no license file; manifest declares Apache-2.0 and the standard terms are publicly available. The 19 tests include accepted anchors that need a separate refusal gate, and a trailing-comment case the probe refuses. | **Selected conditional direction, not production approved.** Comment safety and independent review are unresolved; normal licensing, attribution and distribution checks still apply. |
 | [`saneyaml` 0.3.1](https://github.com/jskoiz/saneyaml/tree/v0.3.1) | SHA-256 `6e74c3993fc6dedb2b911ff35e214dc47a725993504349af833483ce6ccfd937`; all 17 `src/` files matched the unsigned tag; published archive includes MIT `LICENSE.md`. A fixed synthetic block/flow migration passed our semantic verifier and per-operation insertion-only check; CRLF sample retained CRLF. In a trailing-comment case it inserted the routing block **before** the old tail comment, which can change apparent attachment despite unchanged comment bytes and semantically correct YAML. Upstream documents and tracks resource/semantic issues in this exact version: [#75](https://github.com/jskoiz/saneyaml/issues/75), [#76](https://github.com/jskoiz/saneyaml/issues/76), [#77](https://github.com/jskoiz/saneyaml/issues/77), [#78](https://github.com/jskoiz/saneyaml/issues/78), [#79](https://github.com/jskoiz/saneyaml/issues/79). These are unresolved upstream reports, not independently reproduced here; effects depend on entry points and inputs. | **Do not select now.** A narrower acceptance gate, rejecting anchors/merges, stricter resource bounds, and fixes/review of applicable upstream issues might make it a viable fallback. Its optional `edit_file`/`finish_to_file` is not approved as our filesystem writer. |
 | [`astral-yaml-serde` 0.0.3](https://github.com/astral-sh/astral-yaml/tree/v0.0.3) | SHA-256 `09953299405a6bf2ff72e906f98d99c1ec5eaf53834e436d10e528a3cb103323`; all 40 published `src/` files matched its tag. The tested `EditableYaml::parse` converts CRLF to LF before any edit; the published archive contains no license file, although its manifest declares MIT OR Apache-2.0. | **Do not use this editable API/version for lossless in-place migration:** its normalization violates the required unchanged-byte behavior on accepted CRLF files. A lower-level or later API is not ruled out, but was not established suitable. |
 | [`saphyr`](https://github.com/saphyr-rs/saphyr) / `serde_yaml` | Their documented tree/load and emit APIs are semantic parsers/serializers; we have not established a lossless comment-preserving editing path. Plain deserialize/re-serialize cannot satisfy our preservation contract. | **Not a drop-in lossless editor.** May remain useful as independent semantic comparators, subject to their own reviews. |
@@ -134,7 +139,9 @@ precise production transitive graph of any one candidate.
   dependencies. This does **not** establish the MSRV, license or advisory
   status of the ultimately resolved transitive graph. The tagged repository
   tree and published archive have no LICENSE file despite the manifest's
-  declaration and README's reference; resolve this before adding.
+  declaration and README's reference. This is a packaging discrepancy, not
+  evidence that Apache-2.0 is invalid; account for its terms and notices in
+  the normal distribution review.
 - The upstream workflow defines Linux, Windows and macOS jobs, including the
   YAML test suite; the linked run above passed on the chosen tag. This does
   not prove our own platform coverage. The YAML suite is a submodule; assess
