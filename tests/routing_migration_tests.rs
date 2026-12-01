@@ -1,0 +1,108 @@
+//! Migration planning is local and does not serialize or modify a schema.
+use secretweaver::schema::{migration::propose, types::ProviderConfig};
+
+const LEGACY: &str = r#"
+# This comment must not be rewritten by planning.
+version: "1"
+project: {name: test}
+stages:
+  base:
+    providers:
+      - {type: env_file, path: base.env}
+      - {type: github_actions, repository: owner/repo}
+  child:
+    inherits_from: base
+    providers:
+      - {type: env_file, path: child.env}
+  other:
+    providers:
+      - {type: shell, name: other-shell, push_command: danger, pull_command: danger, list_command: danger}
+secrets:
+  BASE_KEY: {required: [base]}
+  OTHER_KEY: {required: [other]}
+  CONDITIONAL:
+    required_when:
+      - {condition: "BASE_KEY exists", stages: [child]}
+"#;
+
+#[test]
+fn migration_exposes_base_first_fanout_for_all_declared_keys() {
+    let plan = propose(LEGACY).unwrap();
+    assert_eq!(plan.providers().len(), 4);
+    assert!(
+        matches!(plan.providers()["provider-1"].config(), ProviderConfig::EnvFile {path, ..} if path == "base.env")
+    );
+    assert_eq!(plan.providers()["provider-4"].owner_stage(), "other");
+    let child = &plan.stages()["child"];
+    assert_eq!(
+        child.provider_ids(),
+        ["provider-1", "provider-2", "provider-3"]
+    );
+    for key in ["BASE_KEY", "OTHER_KEY", "CONDITIONAL"] {
+        assert_eq!(
+            child.routes()[key],
+            ["provider-1", "provider-2", "provider-3"]
+        );
+    }
+    assert_eq!(plan.stages()["other"].routes()["BASE_KEY"], ["provider-4"]);
+    assert!(!format!("{plan:?}").contains("danger"));
+}
+
+#[test]
+fn explicit_selection_is_validated_before_changing_any_route() {
+    let mut plan = propose(LEGACY).unwrap();
+    let selected = |names: &[&str]| names.iter().map(|v| v.to_string()).collect::<Vec<_>>();
+    assert!(plan
+        .select_destinations("child", "BASE_KEY", &selected(&["provider-4"]))
+        .is_err());
+    assert!(plan
+        .select_destinations(
+            "child",
+            "BASE_KEY",
+            &selected(&["provider-1", "provider-1"])
+        )
+        .is_err());
+    assert!(plan.select_destinations("child", "UNKNOWN", &[]).is_err());
+    assert!(plan
+        .select_destinations("unknown", "BASE_KEY", &[])
+        .is_err());
+    assert_eq!(
+        plan.stages()["child"].routes()["BASE_KEY"],
+        ["provider-1", "provider-2", "provider-3"]
+    );
+    plan.select_destinations(
+        "child",
+        "BASE_KEY",
+        &selected(&["provider-3", "provider-1"]),
+    )
+    .unwrap();
+    assert_eq!(
+        plan.stages()["child"].routes()["BASE_KEY"],
+        ["provider-1", "provider-3"]
+    );
+    plan.select_destinations("child", "BASE_KEY", &[]).unwrap();
+    assert!(plan.stages()["child"].routes()["BASE_KEY"].is_empty());
+}
+
+#[test]
+fn migration_rejects_oversized_route_expansion() {
+    let mut stages = String::new();
+    let mut secrets = String::new();
+    for i in 0..160 {
+        stages.push_str(&format!(
+            "  stage_{i}: {{providers: [{{type: env_file, path: .env}}]}}\n"
+        ));
+        secrets.push_str(&format!("  KEY_{i}: {{required: [stage_0]}}\n"));
+    }
+    let yaml =
+        format!("version: \"1\"\nproject: {{name: test}}\nstages:\n{stages}secrets:\n{secrets}");
+    assert!(propose(&yaml).is_err());
+}
+
+#[test]
+fn invalid_or_already_routed_schema_never_echoes_values() {
+    let invalid = LEGACY.replace("name: test", "name: [synthetic-sensitive-literal");
+    let error = propose(&invalid).unwrap_err().to_string();
+    assert!(!error.contains("synthetic-sensitive-literal"));
+    assert!(propose(&(LEGACY.to_owned() + "\nrouting: {}\n")).is_err());
+}

@@ -78,6 +78,7 @@ fn scripts_cover_all_subcommands() {
         "list",
         "generate",
         "diff",
+        "migrate-routing",
         "info",
         "completions",
     ];

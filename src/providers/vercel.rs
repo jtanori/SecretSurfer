@@ -78,7 +78,59 @@ enum Resolved {
     Ambiguous(Vec<(String, Vec<String>)>),
 }
 
+/// A value-free preview of a Vercel mutation. It is bound to one provider
+/// instance and consumed on use; it cannot be constructed by callers.
+/// Previewing only performs a read and is not authorization to mutate.
+pub struct MutationPreview {
+    instance_id: uuid::Uuid,
+    api_base: String,
+    key: String,
+    action: MutationAction,
+    current_targets: Vec<String>,
+    requested_targets: Vec<String>,
+    records: Vec<ImpactRecord>,
+}
+
+impl std::fmt::Debug for MutationPreview {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("MutationPreview { [redacted] }")
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MutationAction {
+    Create,
+    Update,
+    Retarget,
+    Delete,
+    NotFound,
+}
+
+impl MutationPreview {
+    pub fn action(&self) -> MutationAction {
+        self.action
+    }
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+    pub fn current_targets(&self) -> &[String] {
+        &self.current_targets
+    }
+    pub fn requested_targets(&self) -> &[String] {
+        &self.requested_targets
+    }
+}
+
+// Metadata only: do not retain a value or print API-controlled fields.
+#[derive(PartialEq, Eq)]
+struct ImpactRecord {
+    id: String,
+    target: Vec<String>,
+    env_type: String,
+}
+
 pub struct VercelProvider {
+    instance_id: uuid::Uuid,
     project_id: String,
     team_id: Option<String>,
     target: Vec<String>,
@@ -137,6 +189,7 @@ impl VercelProvider {
             .build()
             .map_err(|e| ProviderError::Other(format!("failed to build HTTP client: {e}")))?;
         Ok(Self {
+            instance_id: uuid::Uuid::new_v4(),
             project_id: project_id.to_string(),
             team_id,
             target,
@@ -368,6 +421,288 @@ impl VercelProvider {
                 })
             })
             .collect()
+    }
+
+    /// Preview a value-free write impact after the caller has obtained
+    /// explicit consent for the remote read. This does not authorize a write.
+    pub async fn preview_write(&self, key: &str) -> Result<MutationPreview, ProviderError> {
+        self.preview_mutation(key, false).await
+    }
+
+    /// Preview all targets affected by a record delete. A later delete refuses
+    /// if any affected target exceeds this provider's configured scope.
+    pub async fn preview_delete(&self, key: &str) -> Result<MutationPreview, ProviderError> {
+        self.preview_mutation(key, true).await
+    }
+
+    async fn preview_mutation(
+        &self,
+        key: &str,
+        delete: bool,
+    ) -> Result<MutationPreview, ProviderError> {
+        if key.is_empty() || key.chars().any(char::is_control) {
+            return Err(ProviderError::Validation("Invalid secret name".into()));
+        }
+        let mut requested = self.target.clone();
+        requested.sort();
+        if requested.is_empty()
+            || requested
+                .iter()
+                .any(|t| !VALID_TARGETS.contains(&t.as_str()))
+            || requested.windows(2).any(|pair| pair[0] == pair[1])
+        {
+            return Err(ProviderError::Validation(
+                "Invalid configured Vercel targets".into(),
+            ));
+        }
+        // Do not relay API error strings that might contain response-controlled
+        // text or schema literals. A failure is unknown, never an empty list.
+        let records = self.list_envs().await.map_err(|_| {
+            ProviderError::Other(
+                "Vercel record metadata could not be verified; check access and retry".into(),
+            )
+        })?;
+        let mut all_ids = std::collections::HashSet::new();
+        if records.iter().any(|record| !all_ids.insert(&record.id)) {
+            return Err(ProviderError::Validation(
+                "Duplicate Vercel record identifiers".into(),
+            ));
+        }
+        let mut relevant = Vec::new();
+        for record in records.into_iter().filter(|r| r.key == key) {
+            // Branch-specific management is not supported. Do not guess if a
+            // branch record shares the key with a project-wide operation.
+            if record.git_branch.is_some() {
+                return Err(ProviderError::Validation(
+                    "Branch-scoped record impact is unsupported".into(),
+                ));
+            }
+            let mut targets = record.target;
+            targets.sort();
+            if targets.is_empty()
+                || targets.iter().any(|t| !VALID_TARGETS.contains(&t.as_str()))
+                || targets.windows(2).any(|p| p[0] == p[1])
+            {
+                return Err(ProviderError::Validation(
+                    "Vercel record targets are unknown or invalid".into(),
+                ));
+            }
+            let env_type = record
+                .env_type
+                .filter(|t| matches!(t.as_str(), "plain" | "encrypted" | "sensitive" | "secret"))
+                .ok_or_else(|| {
+                    ProviderError::Validation("Vercel record protection type is unknown".into())
+                })?;
+            relevant.push(ImpactRecord {
+                id: record.id,
+                target: targets,
+                env_type,
+            });
+        }
+        relevant.sort_by(|a, b| a.id.cmp(&b.id));
+        // There are only three supported targets; more nonempty records for
+        // one key must overlap, so reject before the pairwise check.
+        if relevant.len() > VALID_TARGETS.len() {
+            return Err(ProviderError::Validation(
+                "Vercel records overlap in target scope".into(),
+            ));
+        }
+        if relevant.windows(2).any(|pair| pair[0].id == pair[1].id) {
+            return Err(ProviderError::Validation(
+                "Duplicate Vercel record identifiers".into(),
+            ));
+        }
+        // Multiple overlapping records are ambiguous even if one looks exact.
+        for (i, a) in relevant.iter().enumerate() {
+            for b in &relevant[i + 1..] {
+                if a.target.iter().any(|t| b.target.contains(t)) {
+                    return Err(ProviderError::Validation(
+                        "Vercel records overlap in target scope".into(),
+                    ));
+                }
+            }
+        }
+        let matching: Vec<_> = relevant.iter().filter(|r| r.target == requested).collect();
+        let selected = match (matching.as_slice(), relevant.len()) {
+            ([record], _) => Some(*record),
+            ([], 0) => None,
+            ([], 1) => relevant.first(),
+            _ => {
+                return Err(ProviderError::Validation(
+                    "Vercel record selection is ambiguous".into(),
+                ))
+            }
+        };
+        let current_targets = selected.map(|r| r.target.clone()).unwrap_or_default();
+        let action = match (delete, selected) {
+            (true, None) => MutationAction::NotFound,
+            (true, Some(_)) => MutationAction::Delete,
+            (false, None) => MutationAction::Create,
+            (false, Some(record)) if record.target == requested => MutationAction::Update,
+            (false, Some(_)) => MutationAction::Retarget,
+        };
+        Ok(MutationPreview {
+            instance_id: self.instance_id,
+            api_base: self.api_base.clone(),
+            key: key.to_string(),
+            action,
+            current_targets,
+            requested_targets: requested,
+            records: relevant,
+        })
+    }
+
+    /// Apply a previously previewed write only after a separate affirmative
+    /// confirmation. Retargeting requires an additional explicit confirmation.
+    /// A fresh read must exactly match the preview before the request. This
+    /// cannot eliminate changes made between that read and Vercel's mutation.
+    pub async fn apply_previewed_write(
+        &self,
+        preview: MutationPreview,
+        value: &str,
+        confirmed: bool,
+        confirm_retarget: bool,
+    ) -> Result<WriteResult, ProviderError> {
+        if !confirmed || (preview.action == MutationAction::Retarget && !confirm_retarget) {
+            return Err(ProviderError::Validation(
+                "Write or retarget confirmation is required".into(),
+            ));
+        }
+        if !matches!(
+            preview.action,
+            MutationAction::Create | MutationAction::Update | MutationAction::Retarget
+        ) {
+            return Err(ProviderError::Validation("Preview is not a write".into()));
+        }
+        if super::is_unwritable_value(value) {
+            return Err(ProviderError::Validation(
+                "Empty or masked values cannot be written".into(),
+            ));
+        }
+        let fresh = self.revalidate_preview(&preview, false).await?;
+        let body_target = fresh
+            .requested_targets
+            .iter()
+            .map(|t| Value::String(t.clone()))
+            .collect::<Vec<_>>();
+        let selected = fresh
+            .records
+            .iter()
+            .find(|r| r.target == fresh.current_targets);
+        let (method, path, body) = match selected {
+            Some(record) => (
+                reqwest::Method::PATCH,
+                format!(
+                    "/v9/projects/{}/env/{}{}",
+                    Self::encode(&self.project_id),
+                    Self::encode(&record.id),
+                    self.team_query()
+                ),
+                json!({"value": value, "type": if matches!(record.env_type.as_str(), "sensitive" | "secret") { record.env_type.as_str() } else { "encrypted" }, "target": body_target}),
+            ),
+            None if fresh.action == MutationAction::Create => (
+                reqwest::Method::POST,
+                format!(
+                    "/v10/projects/{}/env{}",
+                    Self::encode(&self.project_id),
+                    self.team_query()
+                ),
+                json!({"key": fresh.key, "value": value, "type": "encrypted", "target": body_target}),
+            ),
+            None => {
+                return Err(ProviderError::Other(
+                    "Previewed record could not be resolved".into(),
+                ))
+            }
+        };
+        let resp = self.send(method, &path, Some(body)).await?;
+        if !resp.status().is_success() {
+            return Err(self
+                .error_from_response(resp, "write env var", Some(value))
+                .await);
+        }
+        Ok(if fresh.action == MutationAction::Create {
+            WriteResult::Created
+        } else {
+            WriteResult::Updated
+        })
+    }
+
+    /// Apply a previewed deletion only if confirmed and every affected
+    /// target is in the selected scope. Revalidate just before the request.
+    pub async fn apply_previewed_delete(
+        &self,
+        preview: MutationPreview,
+        confirmed: bool,
+    ) -> Result<DeleteResult, ProviderError> {
+        if !confirmed {
+            return Err(ProviderError::Validation(
+                "Delete confirmation is required".into(),
+            ));
+        }
+        if !matches!(
+            preview.action,
+            MutationAction::Delete | MutationAction::NotFound
+        ) {
+            return Err(ProviderError::Validation(
+                "Preview is not a deletion".into(),
+            ));
+        }
+        if preview
+            .current_targets
+            .iter()
+            .any(|t| !preview.requested_targets.contains(t))
+        {
+            return Err(ProviderError::Validation(
+                "Deletion would affect targets outside the selected scope".into(),
+            ));
+        }
+        let fresh = self.revalidate_preview(&preview, true).await?;
+        if fresh.action == MutationAction::NotFound {
+            return Ok(DeleteResult::NotFound);
+        }
+        let record = fresh
+            .records
+            .iter()
+            .find(|r| r.target == fresh.current_targets)
+            .ok_or_else(|| ProviderError::Other("Previewed record could not be resolved".into()))?;
+        let path = format!(
+            "/v9/projects/{}/env/{}{}",
+            Self::encode(&self.project_id),
+            Self::encode(&record.id),
+            self.team_query()
+        );
+        let resp = self.send(reqwest::Method::DELETE, &path, None).await?;
+        match resp.status().as_u16() {
+            200 | 204 => Ok(DeleteResult::Deleted),
+            404 => Err(ProviderError::Other(
+                "Vercel record changed before deletion".into(),
+            )),
+            _ => Err(self.error_from_response(resp, "delete env var", None).await),
+        }
+    }
+
+    async fn revalidate_preview(
+        &self,
+        preview: &MutationPreview,
+        delete: bool,
+    ) -> Result<MutationPreview, ProviderError> {
+        if preview.instance_id != self.instance_id || preview.api_base != self.api_base {
+            return Err(ProviderError::Validation(
+                "Preview belongs to a different Vercel provider".into(),
+            ));
+        }
+        let fresh = self.preview_mutation(&preview.key, delete).await?;
+        if preview.action != fresh.action
+            || preview.current_targets != fresh.current_targets
+            || preview.requested_targets != fresh.requested_targets
+            || preview.records != fresh.records
+        {
+            return Err(ProviderError::Validation(
+                "Vercel metadata changed since preview; preview again".into(),
+            ));
+        }
+        Ok(fresh)
     }
 
     /// The one-record-per-key rule (D3): exact target-set match wins; a

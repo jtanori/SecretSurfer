@@ -92,6 +92,28 @@ The destination contains secrets: check Git tracking and ignore status before
 committing; the command does not modify `.gitignore`. A provider CLI cannot
 recover values the provider refuses to return.
 
+### `migrate-routing`
+
+```bash
+secretweaver migrate-routing
+secretweaver migrate-routing --format json
+```
+
+Preview proposed stable provider IDs and per-stage routes for an existing
+legacy schema. The initial plan includes every inherited provider and every
+**declared** secret, preserving the legacy fan-out for those names. It does not
+expand per-secret provider scope or key overrides. Routed mode will not support
+legacy `--allow-undeclared` fan-out.
+
+This is **preview only**: the command does not contact providers, run shell
+adapters, modify the schema or persist IDs. Narrowing routes and applying a
+comment-preserving migration are not implemented yet. The schema must be a
+regular file of at most 1 MiB; symlink path components are refused. On
+non-Unix systems the path check is best-effort and a concurrent path swap may
+race the read. Large route expansions are refused rather than returning a
+partial plan. Existing routed schemas remain unsupported by the CLI, including
+`push`.
+
 ### `doctor`
 
 ```bash

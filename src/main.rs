@@ -167,6 +167,8 @@ enum Commands {
         #[arg(long)]
         write: bool,
     },
+    /// Preview a legacy-to-routing migration without changing files.
+    MigrateRouting,
     /// Diagnose local configuration, optionally contacting configured remotes.
     Doctor {
         /// Stage whose setup should be checked.
@@ -274,6 +276,7 @@ async fn run(cli: Cli) -> Result<i32> {
             &overwrite_key,
             write,
         ),
+        Commands::MigrateRouting => onboarding::preview_migration(&cli.config, &cli.format),
         Commands::Doctor {
             stage,
             check_remotes,

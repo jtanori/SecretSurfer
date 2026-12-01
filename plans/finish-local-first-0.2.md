@@ -65,7 +65,17 @@ incremental changes noted below. Implemented on this branch, **not yet merged**:
   bind values to the same source snapshot and perform all required scope,
   impact and consent checks. The normal schema parser still rejects routing
   and IDs: no CLI command accepts routed schemas until their write paths enforce
-  routes. This is not persistent routing or migration.
+  routes. This is not persistent routing.
+- `migrate-routing` previews proposed provider IDs and fan-out for all declared
+  keys, locally and without changing files. The internal planner can narrow
+  routes; the CLI cannot yet select or apply them. Unknown/ambiguous YAML and
+  editor safety remain to be handled by the eventual migration writer. A
+  frozen previous-parser fixture checks rejection of the routing marker.
+- A separate opt-in Vercel provider API previews write/delete target impact,
+  requires confirmation (plus separate retarget confirmation), rejects
+  out-of-scope deletes, and revalidates metadata before mutation. It is not yet
+  connected to CLI writes; legacy `push` still uses the existing provider path.
+  Revalidation cannot eliminate the race between the last read and mutation.
 - No guided remote discovery, safe schema amendment, persistent per-secret
   destination routing, or add/set/inspect/remove lifecycle exists yet.
   Existing `push` fans out to every effective provider; inherited providers

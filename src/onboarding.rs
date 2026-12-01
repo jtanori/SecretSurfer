@@ -514,6 +514,68 @@ fn provider_label(cfg: &ProviderConfig) -> String {
     sanitize_display(&label)
 }
 
+/// Preview only: do not write YAML, construct providers, or contact remotes.
+pub(crate) fn preview_migration(config: &str, format: &OutputFormat) -> Result<i32> {
+    if matches!(format, OutputFormat::GithubActions) {
+        bail!("migration preview supports human and json output");
+    }
+    let source = open_input_file(Path::new(config))
+        .map_err(|_| anyhow::anyhow!("Cannot safely read the selected schema"))?;
+    let yaml = read_bounded(source)
+        .map_err(|_| anyhow::anyhow!("Cannot safely read the selected schema"))?;
+    let plan = secretweaver::schema::migration::propose(&yaml)?;
+    let providers: Vec<_> = plan
+        .providers()
+        .iter()
+        .map(|(id, provider)| {
+            serde_json::json!({"id": id, "owner_stage": sanitize_display(provider.owner_stage()),
+            "provider": provider_label(provider.config())})
+        })
+        .collect();
+    let stages: Vec<_> = plan.stages().iter().map(|(name, stage)| {
+        let routes: Vec<_> = stage.routes().iter().map(|(key, ids)|
+            serde_json::json!({"key": sanitize_display(key), "destinations": ids})).collect();
+        serde_json::json!({"stage": sanitize_display(name), "providers": stage.provider_ids(), "routes": routes})
+    }).collect();
+    let note = "Preview only: no schema or provider was changed. Routes initially preserve legacy fan-out for declared keys; routed mode cannot use --allow-undeclared. Per-secret provider scope and key overrides are not expanded here. Selecting routes and applying migration are not implemented.";
+    if matches!(format, OutputFormat::Json) {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(
+                &serde_json::json!({"applied":false,"providers":providers,"stages":stages,"note":note})
+            )?
+        );
+    } else {
+        println!("Legacy routing migration preview (proposed IDs are not yet persisted):");
+        for provider in &providers {
+            println!(
+                "  {} [{}] from stage {}",
+                provider["provider"].as_str().unwrap_or("?"),
+                provider["id"].as_str().unwrap_or("?"),
+                provider["owner_stage"].as_str().unwrap_or("?")
+            );
+        }
+        for stage in &stages {
+            println!("Stage {}:", stage["stage"].as_str().unwrap_or("?"));
+            for route in stage["routes"].as_array().unwrap() {
+                let ids: Vec<_> = route["destinations"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter_map(|id| id.as_str())
+                    .collect();
+                println!(
+                    "  {} → {}",
+                    route["key"].as_str().unwrap_or("?"),
+                    ids.join(", ")
+                );
+            }
+        }
+        println!("{note}");
+    }
+    Ok(0)
+}
+
 /// Names-only status; a stage's inherited provider instances are kept separate.
 /// Remote reads are opt-in and shell adapters are never executed here.
 pub(crate) async fn provider_status(
