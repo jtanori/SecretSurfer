@@ -11,7 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A draft-only routing validator and names-only write planner check provider
   IDs and explicit per-stage routes without constructing providers or writing.
-  Routed schemas are not yet accepted by the CLI or enforced for writes.
+  A bounded advisory flags obvious overlapping destinations but cannot prove
+  others distinct. Routed schemas are not yet accepted or enforced by the CLI.
 - Interactive `init` provides local-only guided setup, optional selected dotenv
   name discovery, and a values-free schema preview; nonterminal and `--ci`
   invocations continue to create the existing starter template. Remote setup

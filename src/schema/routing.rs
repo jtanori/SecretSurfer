@@ -16,7 +16,7 @@ use serde::Deserialize;
 use serde_yaml::{Mapping, Value};
 
 use super::parser;
-use super::types::{ProviderConfig, SecretWeaverSchema};
+use super::types::{ProviderConfig, SecretDefinition, SecretWeaverSchema};
 use crate::stage::resolver;
 
 /// A validated draft and its private, immutable provider/ID binding.
@@ -52,12 +52,155 @@ impl<'a> WritePlan<'a> {
     pub fn entries(&self) -> &[PlannedSecret<'a>] {
         &self.entries
     }
+
+    /// Identify obvious possible overlaps without I/O or provider creation.
+    /// This is an incomplete warning, never evidence that other destinations
+    /// are distinct or that a write is safe. In particular aliases, symlinks,
+    /// hard links, API account resolution, shell commands and remote records
+    /// remain unknown. Vercel matches are flagged even for disjoint configured
+    /// targets because its current single-record fallback can retarget.
+    /// The bound prevents quadratic work on untrusted or unusually large plans;
+    /// exceeding it returns an error instead of a misleading partial report.
+    pub fn possible_overlaps(&self) -> Result<OverlapReport<'_>> {
+        const MAX_DESTINATIONS: usize = 512;
+        let mut destinations = Vec::new();
+        for secret in &self.entries {
+            for provider in &secret.destinations {
+                if destinations.len() == MAX_DESTINATIONS {
+                    bail!("Too many destinations for static overlap analysis");
+                }
+                destinations.push((secret, provider));
+            }
+        }
+        let mut warnings = Vec::new();
+        for i in 0..destinations.len() {
+            for j in (i + 1)..destinations.len() {
+                let (left, lp) = destinations[i];
+                let (right, rp) = destinations[j];
+                if let Some(kind) = obvious_overlap(left, lp, right, rp) {
+                    warnings.push(PossibleOverlap {
+                        kind,
+                        left_secret: &left.key,
+                        left_provider: lp.id,
+                        right_secret: &right.key,
+                        right_provider: rp.id,
+                    });
+                }
+            }
+        }
+        Ok(OverlapReport { warnings })
+    }
+}
+
+/// Static warnings only. Absence of warnings does not establish safety.
+pub struct OverlapReport<'a> {
+    warnings: Vec<PossibleOverlap<'a>>,
+}
+
+impl std::fmt::Debug for OverlapReport<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("OverlapReport { [redacted] }")
+    }
+}
+
+impl<'a> OverlapReport<'a> {
+    pub fn warnings(&self) -> &[PossibleOverlap<'a>] {
+        &self.warnings
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OverlapKind {
+    EnvFile,
+    GitHubActions,
+    Vercel,
+}
+
+/// Names and IDs only; no provider configuration, secret values or tokens.
+pub struct PossibleOverlap<'a> {
+    pub kind: OverlapKind,
+    pub left_secret: &'a str,
+    pub left_provider: &'a str,
+    pub right_secret: &'a str,
+    pub right_provider: &'a str,
+}
+
+fn github_scope<'a>(
+    secret: &'a PlannedSecret<'_>,
+    environment: Option<&'a str>,
+) -> Option<Option<&'a str>> {
+    let scope = secret
+        .definition
+        .options_for("github_actions")
+        .and_then(|o| o.scope.as_deref());
+    match (scope, environment) {
+        (Some("repository"), _) | (None, None) => Some(None),
+        (Some("environment"), Some(env)) | (None, Some(env)) => Some(Some(env)),
+        _ => None,
+    }
+}
+
+fn obvious_overlap(
+    left: &PlannedSecret<'_>,
+    lp: &PlannedProvider<'_>,
+    right: &PlannedSecret<'_>,
+    rp: &PlannedProvider<'_>,
+) -> Option<OverlapKind> {
+    match (lp.config, rp.config) {
+        (ProviderConfig::EnvFile { path: a, .. }, ProviderConfig::EnvFile { path: b, .. })
+            if a == b && left.key == right.key =>
+        {
+            Some(OverlapKind::EnvFile)
+        }
+        (
+            ProviderConfig::GitHubActions {
+                repository: a,
+                environment: ae,
+                ..
+            },
+            ProviderConfig::GitHubActions {
+                repository: b,
+                environment: be,
+                ..
+            },
+        ) => {
+            let an = left
+                .definition
+                .options_for("github_actions")
+                .and_then(|options| options.key_name.as_deref())
+                .unwrap_or(&left.key);
+            let bn = right
+                .definition
+                .options_for("github_actions")
+                .and_then(|options| options.key_name.as_deref())
+                .unwrap_or(&right.key);
+            let scopes_match = match (
+                github_scope(left, ae.as_deref()),
+                github_scope(right, be.as_deref()),
+            ) {
+                (Some(None), Some(None)) => true,
+                (Some(Some(a)), Some(Some(b))) => a.eq_ignore_ascii_case(b),
+                _ => false,
+            };
+            if a.eq_ignore_ascii_case(b) && an.eq_ignore_ascii_case(bn) && scopes_match {
+                Some(OverlapKind::GitHubActions)
+            } else {
+                None
+            }
+        }
+        (
+            ProviderConfig::Vercel { project_id: a, .. },
+            ProviderConfig::Vercel { project_id: b, .. },
+        ) if a == b && left.key == right.key => Some(OverlapKind::Vercel),
+        _ => None,
+    }
 }
 
 /// A source key and its explicitly selected provider instances. An empty
 /// destinations slice is an intentional no-op, not a request to fan out.
 pub struct PlannedSecret<'a> {
     key: String,
+    definition: &'a SecretDefinition,
     destinations: Vec<PlannedProvider<'a>>,
 }
 
@@ -155,6 +298,7 @@ impl ValidatedRouting {
             }
             entries.push(PlannedSecret {
                 key: name.clone(),
+                definition: &self.schema.secrets[name],
                 destinations,
             });
         }

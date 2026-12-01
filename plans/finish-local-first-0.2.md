@@ -57,9 +57,12 @@ incremental changes noted below. Implemented on this branch, **not yet merged**:
   routes without provider construction or I/O. A names-only write planner
   binds selected IDs to configs from the same validated snapshot, rejects the
   entire input if any name is duplicate, undeclared or unrouted, and returns
-  destinations in base-first order. It performs no writes and does not yet
-  detect target aliases/collisions or validate Vercel impact. Future callers
-  must bind values to the same source snapshot and perform all required scope,
+  destinations in base-first order. An offline, bounded advisory flags obvious
+  same-path/key, GitHub effective-name/scope and Vercel project/key overlaps,
+  including possible Vercel retargets. An empty warning list never proves
+  targets distinct: path aliases, shell behavior, account aliases and live
+  Vercel records remain unknown. It performs no writes. Future callers must
+  bind values to the same source snapshot and perform all required scope,
   impact and consent checks. The normal schema parser still rejects routing
   and IDs: no CLI command accepts routed schemas until their write paths enforce
   routes. This is not persistent routing or migration.
