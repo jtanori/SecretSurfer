@@ -8,8 +8,10 @@ independent security audit or release evidence. It supports the constraints in
 
 ## Review decision
 
-**Decision: prefer `yaml-edit` 0.3.6 for further restricted in-memory
-migration research, but do not adopt it in production or enable writes.** Its
+**Prior comparative decision: prefer `yaml-edit` 0.3.6 among evaluated library
+candidates, but do not adopt it in production or enable writes.** The next
+research priority is now the [self-built restricted grammar spike](self-built-yaml-editor-0.2.md),
+with `yaml-edit` retained as a fallback. Its
 published source matches the reviewed tag, its existing probe has broader
 migration coverage, and it has no identified hard incompatibility with our
 required line endings. This is not a final vendor selection: license evidence,
@@ -73,8 +75,9 @@ at `c4722e6`, the expanded six comparison tests passed on hosted Linux at Rust
 1.89 and 1.97 and on hosted Windows at 1.97; the 19 probe tests also passed on
 Linux. Windows emitted an unused `pid` warning in the existing shell provider
 and linker warning `LNK4098` for conflicting default C runtimes; investigate
-before relying on a Windows release build. The macOS job was still queued when
-this assessment was recorded. These tests used synthetic schemas and did not
+before relying on a Windows release build. The macOS job was cancelled while
+queued, without executing steps; the overall run failed and provides no macOS
+evidence. These tests used synthetic schemas and did not
 write user files or contact providers. Hosted Windows is a useful initial
 baseline, not our final native writer/platform matrix.
 

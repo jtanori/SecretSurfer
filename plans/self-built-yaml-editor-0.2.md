@@ -1,15 +1,24 @@
 # Self-built schema editor — scoped alternative and sizing
 
-Status: **planning only; not approved or implemented**. Companion to
-[yaml-editor-assessment-0.2.md](yaml-editor-assessment-0.2.md) and the binding
-[execution plan](finish-local-first-0.2.md). No estimate below is a commitment.
+Status: **research spike underway; no production editor or schema writes
+approved.** Companion to [yaml-editor-assessment-0.2.md](yaml-editor-assessment-0.2.md)
+and the binding [execution plan](finish-local-first-0.2.md). No estimate below
+is a commitment.
+
+The [in-memory grammar spike](../experiments/yaml-comparison/src/self_built/README.md)
+implements a deliberately tiny full-input recognizer and candidate generator,
+without using an editor library. It rejects the repository example and is not
+ready for users. Its actual coverage, independent review, comment handling,
+parser agreement and fallback remain unproven. Prefer exploring this path next;
+keep `yaml-edit` as a research fallback. Neither option is production approved.
 
 ## Decision boundary
 
-If the `yaml-edit` candidate cannot pass its adoption gates, evaluate other
-maintained lossless editors before authorizing this alternative. A custom editor
-does not remove the need for a filesystem writer, an independent review,
-platform evidence, or a guided fallback. Existing `serde_yaml` can check
+The self-built spike is now the preferred next investigation, not an adoption
+approval. Stop and revisit the assessed library candidates if corpus coverage
+is impractical or the grammar cannot be justified. A custom editor does not
+remove the need for a filesystem writer, an independent review, platform
+evidence, or a guided fallback. Existing `serde_yaml` can check
 semantics but its deserialize/serialize path is not a lossless editor. Regex,
 line matching, indentation guesses or unchanged-byte checks alone are not
 sufficient to identify safe YAML edit sites.

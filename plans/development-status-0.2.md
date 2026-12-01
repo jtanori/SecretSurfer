@@ -35,9 +35,9 @@ criteria remain in [finish-local-first-0.2.md](finish-local-first-0.2.md).
 For a per-workflow queue of work that can start now, blockers and acceptance
 requirements, see [workflow-execution-matrix-0.2.md](workflow-execution-matrix-0.2.md).
 The author-led [editor review](yaml-editor-assessment-0.2.md) compares published
-artifacts and prefers `yaml-edit` for continued research, but does not approve
-it for production; the [self-built option](self-built-yaml-editor-0.2.md) is
-sized but not approved. The [platform guide](../docs/engineering/platform-testing.md)
+artifacts but approves no production editor. The [self-built option](self-built-yaml-editor-0.2.md)
+is now the preferred research spike; `yaml-edit` remains a fallback. Neither is
+approved for production. The [platform guide](../docs/engineering/platform-testing.md)
 provides baseline tests and final-evidence boundaries.
 
 ## Critical path and decisions

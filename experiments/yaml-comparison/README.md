@@ -12,3 +12,7 @@ In a registry-enabled environment, run the independent research graph with
 It is a combined graph for comparison, not a proposal for production
 `Cargo.lock`; the hosted research workflow also audits it without suppressing
 advisories.
+
+The [self-built grammar spike](src/self_built/README.md) adds a separate,
+restricted in-memory recognizer and migration proposal; it does not use these
+editor APIs and explicitly refuses the repository's more realistic example.

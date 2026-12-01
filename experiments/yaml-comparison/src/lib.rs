@@ -1,6 +1,9 @@
 //! Research-only, synthetic in-memory editor comparison. Not a schema writer.
 
 #[cfg(test)]
+mod self_built;
+
+#[cfg(test)]
 mod tests {
     use saneyaml::{ConfigPath, PathSegment};
     use secretweaver::schema::migration::propose;
