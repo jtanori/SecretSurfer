@@ -1,0 +1,52 @@
+# Research-only; never process user data or provider credentials.
+name: YAML parser candidate review
+on:
+  push:
+    branches: [arena/**]
+    paths:
+      - 'experiments/yaml-parser-review/**'
+      - 'scripts/yaml-parser-review-evidence.py'
+      - '.github/workflows/yaml-parser-review.yml'
+permissions:
+  contents: read
+jobs:
+  synthetic-published-artifacts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS: fallback
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: '1.89.0'
+      - name: Generate research lock and test published packages
+        shell: bash
+        run: |
+          set +e
+          if [ ! -f experiments/yaml-parser-review/Cargo.lock ]; then
+            cargo generate-lockfile --manifest-path experiments/yaml-parser-review/Cargo.toml
+          fi
+          cargo test --locked --manifest-path experiments/yaml-parser-review/Cargo.toml -- --nocapture > "$RUNNER_TEMP/parser-tests.log" 2>&1
+          code=$?
+          cat "$RUNNER_TEMP/parser-tests.log"
+          python3 - <<'PY'
+          import base64, gzip, os
+          from pathlib import Path
+          p = Path(os.environ['RUNNER_TEMP']) / 'parser-tests.log'
+          data = p.read_bytes()[-12000:]
+          print('::notice title=PARSER_TESTS::' + base64.b64encode(gzip.compress(data, mtime=0)).decode())
+          lock = Path('experiments/yaml-parser-review/Cargo.lock')
+          if lock.exists():
+              encoded = base64.b64encode(gzip.compress(lock.read_bytes(), mtime=0)).decode()
+              chunks = [encoded[i:i+3000] for i in range(0, len(encoded), 3000)]
+              for i, chunk in enumerate(chunks):
+                  print(f'::notice title=PARSER_LOCK_{i:03d}_OF_{len(chunks):03d}::{chunk}')
+          PY
+          exit "$code"
+      - name: Verify candidate archive hashes and compare tag source
+        if: always()
+        shell: bash
+        run: python3 scripts/yaml-parser-review-evidence.py

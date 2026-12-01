@@ -1,0 +1,13 @@
+# Scratch graph only: not a production dependency or editor.
+[package]
+name = "secretweaver-yaml-parser-review"
+version = "0.0.0"
+edition = "2021"
+rust-version = "1.89"
+publish = false
+
+[workspace]
+
+[dependencies]
+rust-yaml = { version = "=1.1.0", default-features = false }
+yaml-rust2 = { version = "=0.13.0", default-features = false }
