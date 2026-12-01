@@ -98,11 +98,15 @@ A selected key absent from the input is an error. Empty or masked (`***`/`****`)
 including on overwrite. The command rejects malformed, duplicate, NUL-containing,
 non-UTF-8 or over-1-MiB input and does not edit the schema or contact providers.
 It preserves unrelated lines and comments; existing destinations use the
-provider's atomic replacement, while new files are exclusively created. Input
-and output symlink components and `..` are refused. On non-Unix systems an
-ancestor-swap race remains. A concurrent writer can still race the change check;
-coordinate concurrent writers. A new-file write error can leave a partial file,
-and a replacement may report uncertain durability after the commit point.
+provider's atomic replacement on Unix, while new files are exclusively created.
+The schema path and existing hard links to it on Unix are refused as outputs.
+Input and output symlink components and `..` are refused. On non-Unix systems,
+changes to existing files are **preview-only** because the fallback cannot
+safely protect hard-linked files; creating a new file and no-op imports remain
+available. An ancestor-swap race remains on non-Unix. A concurrent writer can
+still race path and change checks on all platforms; coordinate concurrent
+writers. A new-file write error can leave a partial file, and a Unix replacement
+may report uncertain durability after the commit point.
 The destination contains secrets: check Git tracking and ignore status before
 committing; the command does not modify `.gitignore`. A provider CLI cannot
 recover values the provider refuses to return.

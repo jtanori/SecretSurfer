@@ -383,10 +383,10 @@ pub(crate) fn import_env(
         read_bounded(f)?
     };
     let dest_path = intended_path(output)?;
-    if let Ok(schema_path) = intended_path(Path::new(config)) {
-        if dest_path == schema_path {
-            bail!("The destination is the schema file; choose a dotenv file instead");
-        }
+    // The schema may be selected through an existing hard link, not just its
+    // pathname. This preflight is not a defense against concurrent swaps.
+    if same_destination(output, &dest_path, Path::new(config)) {
+        bail!("The destination is the schema file; choose a dotenv file instead");
     }
     let existed = match std::fs::symlink_metadata(output) {
         Ok(_) => true,
@@ -424,16 +424,25 @@ pub(crate) fn import_env(
         return Ok(0);
     }
     if existed {
+        // The non-Unix replacement fallback writes through the existing inode;
+        // it cannot reliably detect hard links to the schema or other files.
+        // Permit preview/no-op, but do not modify an existing file there.
+        #[cfg(not(unix))]
+        bail!("Existing-file import is preview-only on this platform; use a new destination");
+
         // Guard stale previews; a non-cooperating writer can still race this
         // check, so this is not advertised as a compare-and-swap transaction.
-        let current = read_bounded(open_input_file(output).map_err(|_| {
-            anyhow::anyhow!("Destination changed or became inaccessible; refusing to write")
-        })?)?;
-        if current != original {
-            bail!("Destination changed since preview; retry the import");
-        }
-        providers::env_file::replace_existing_dotenv(output, &plan.content)
+        #[cfg(unix)]
+        {
+            let current = read_bounded(open_input_file(output).map_err(|_| {
+                anyhow::anyhow!("Destination changed or became inaccessible; refusing to write")
+            })?)?;
+            if current != original {
+                bail!("Destination changed since preview; retry the import");
+            }
+            providers::env_file::replace_existing_dotenv(output, &plan.content)
             .map_err(|_| anyhow::anyhow!("Could not replace destination; it may have changed, or durability may be uncertain"))?;
+        }
     } else {
         let mut file = create_new_file(output)
             .context("Cannot create destination; an existing path is never overwritten")?;

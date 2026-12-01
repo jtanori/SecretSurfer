@@ -39,8 +39,10 @@ incremental changes noted below. Implemented on this branch, **not yet merged**:
   a chosen local file. It has keep/overwrite/selected-key conflict choices,
   skips empty/masked values, preserves unrelated content, and does not update
   schema or remote providers. It warns about Git; it does not inspect or change
-  `.gitignore`. Documented concurrent-writer and non-Unix path-race limits
-  need the security review below.
+  `.gitignore`. Schema-path and Unix hard-link aliases are refused; non-Unix
+  modifications of existing files are preview-only until a hard-link-safe
+  writer is available. Documented concurrent-writer and non-Unix path-race
+  limits need the security review below.
 - `example` previews or creates a values-free example. Existing-file keep,
   merge and overwrite have explicit previews; Unix updates refuse non-empty or
   ambiguous entries and preserve comments on merge. Non-Unix existing-file

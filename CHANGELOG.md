@@ -27,6 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `import-env` previews or explicitly merges a file or stdin containing dotenv
   data into a selected local file, with explicit conflict handling and mask
   protection; it never contacts providers or changes the schema.
+- `import-env` refuses Unix hard-link aliases of the schema; on non-Unix,
+  modifying an existing destination is preview-only until hard links can be
+  protected safely. New files and unchanged imports remain supported.
 - `diff --compare-from FILE --compare-to FILE` explicitly compares two local
   dotenv snapshots for one configured stage provider and reports names only;
   empty/masked values and missing source requirements are incomplete.

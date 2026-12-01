@@ -9,6 +9,7 @@ fn sw(dir: &TempDir) -> Command {
     cmd
 }
 
+#[cfg(unix)]
 #[test]
 fn stdin_preview_and_explicit_overwrite_preserve_unrelated_text_and_comments() {
     let dir = TempDir::new().unwrap();
@@ -54,6 +55,7 @@ fn stdin_preview_and_explicit_overwrite_preserve_unrelated_text_and_comments() {
     assert_eq!(fs::read_to_string(&dest).unwrap(), "# header\r\nUNCHANGED='keep this exact formatting'\r\nexport KEY=new-secret # keep comment\r\nWITHHELD=existing-secret\r\nNEW=\"other secret\"\r\n");
 }
 
+#[cfg(unix)]
 #[test]
 fn multiline_update_keeps_quoted_trailing_comment_and_unrelated_bytes() {
     let dir = TempDir::new().unwrap();
@@ -83,6 +85,7 @@ fn multiline_update_keeps_quoted_trailing_comment_and_unrelated_bytes() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn updating_quoted_value_with_adjacent_comment_keeps_comment_out_of_value() {
     let dir = TempDir::new().unwrap();
@@ -105,6 +108,7 @@ fn updating_quoted_value_with_adjacent_comment_keeps_comment_out_of_value() {
     assert_eq!(fs::read_to_string(path).unwrap(), "KEY=new #comment\n");
 }
 
+#[cfg(unix)]
 #[test]
 fn overwrite_key_updates_only_selected_conflicts() {
     let dir = TempDir::new().unwrap();
@@ -147,6 +151,7 @@ fn overwrite_key_updates_only_selected_conflicts() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn file_import_defaults_to_keep_and_creates_only_after_confirmation() {
     let dir = TempDir::new().unwrap();
@@ -278,4 +283,106 @@ fn symlink_destination_or_source_is_never_followed() {
         "SAFE=value\n"
     );
     assert!(!dir.path().join("new").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn import_refuses_schema_hard_link_even_for_preview() {
+    let dir = TempDir::new().unwrap();
+    let schema = dir.path().join("secretweaver.yaml");
+    let alias = dir.path().join("alias.env");
+    fs::write(&schema, "SECRET=important\n").unwrap();
+    fs::hard_link(&schema, &alias).unwrap();
+    for write in [false, true] {
+        let mut cmd = sw(&dir);
+        cmd.args([
+            "import-env",
+            "--from",
+            "-",
+            "--output",
+            "alias.env",
+            "--conflict",
+            "overwrite",
+        ]);
+        if write {
+            cmd.arg("--write");
+        }
+        cmd.write_stdin("SECRET=replacement\n")
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains("schema file"));
+        assert_eq!(fs::read_to_string(&schema).unwrap(), "SECRET=important\n");
+        assert_eq!(fs::read_to_string(&alias).unwrap(), "SECRET=important\n");
+    }
+}
+
+#[test]
+fn creates_new_destination_and_allows_existing_noop_on_every_platform() {
+    let dir = TempDir::new().unwrap();
+    sw(&dir)
+        .args([
+            "import-env",
+            "--from",
+            "-",
+            "--output",
+            "new.env",
+            "--write",
+        ])
+        .write_stdin("NAME=value\n")
+        .assert()
+        .success();
+    sw(&dir)
+        .args([
+            "import-env",
+            "--from",
+            "-",
+            "--output",
+            "new.env",
+            "--write",
+        ])
+        .write_stdin("NAME=value\n")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("No changes needed"));
+    assert_eq!(
+        fs::read_to_string(dir.path().join("new.env")).unwrap(),
+        "NAME=value\n"
+    );
+}
+
+#[cfg(not(unix))]
+#[test]
+fn non_unix_existing_file_is_preview_only_and_hard_link_is_unchanged() {
+    let dir = TempDir::new().unwrap();
+    let original = dir.path().join("victim.env");
+    let alias = dir.path().join("alias.env");
+    fs::write(&original, "KEY=old\n").unwrap();
+    fs::hard_link(&original, &alias).unwrap();
+    for write in [false, true] {
+        let mut cmd = sw(&dir);
+        cmd.args([
+            "import-env",
+            "--from",
+            "-",
+            "--output",
+            "alias.env",
+            "--conflict",
+            "overwrite",
+        ]);
+        if write {
+            cmd.arg("--write");
+        }
+        let result = cmd.write_stdin("KEY=new\n").assert();
+        if write {
+            result
+                .failure()
+                .stderr(predicate::str::contains("preview-only"));
+        } else {
+            result
+                .success()
+                .stdout(predicate::str::contains("KEY: update"));
+        }
+        assert_eq!(fs::read_to_string(&original).unwrap(), "KEY=old\n");
+        assert_eq!(fs::read_to_string(&alias).unwrap(), "KEY=old\n");
+    }
 }
