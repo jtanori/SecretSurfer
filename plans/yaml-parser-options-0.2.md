@@ -60,11 +60,12 @@ crate pins `rust-yaml = 1.1.0` and `yaml-rust2 = 0.13.0` with default features
 used published registry packages on Linux with Rust 1.97 and passed five small
 synthetic tests. That job requested 1.89 but the repository's toolchain override
 selected 1.97. After explicitly setting `RUSTUP_TOOLCHAIN`, [run 46705289412](https://github.com/jtanori/SecretSurfer/actions/runs/46705289412)
-passed the five tests with verified Rust 1.89 on hosted Linux and Windows; its
-macOS job was queued when recorded. A later [run 46705401453](https://github.com/jtanori/SecretSurfer/actions/runs/46705401453)
+passed the five tests with verified Rust 1.89 on hosted Linux and Windows. A
+later [run 46705401453](https://github.com/jtanori/SecretSurfer/actions/runs/46705401453)
 passed the strengthened assertions on Linux and Windows and its Linux audit
-job; its macOS job was also queued when recorded. The separate research lock is not the
-production lock. Each
+job, but its macOS job was cancelled while queued without executing steps; the
+overall run failed and provides no macOS result. The separate research lock is
+not the production lock. Each
 archive's SHA-256 matched the index, and every `src/` file matched its tagged
 GitHub archive: `rust-yaml` 41 files, checksum
 `3597280f43f5f5c9b7e7f281eab078651cf3a551a439e86d9506fe3a85d74f1d`;
