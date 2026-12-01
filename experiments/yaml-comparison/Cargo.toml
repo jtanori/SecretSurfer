@@ -1,0 +1,16 @@
+# Research-only: these dependencies are not in the product graph.
+[package]
+name = "secretweaver-yaml-comparison"
+version = "0.0.0"
+edition = "2021"
+rust-version = "1.89"
+publish = false
+
+[workspace]
+
+[dependencies]
+secretweaver = { path = "../.." }
+secretweaver-yaml-edit-probe = { path = "../yaml-edit-probe" }
+saneyaml = "=0.3.1"
+astral-yaml-serde = { version = "=0.0.3", features = ["editable"] }
+serde_json = "1"

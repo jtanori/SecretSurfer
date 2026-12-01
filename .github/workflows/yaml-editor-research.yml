@@ -1,0 +1,38 @@
+# Published-crate research only. No provider credentials, schema writes or
+# production dependency changes. Results do not replace independent review.
+name: YAML editor research
+on:
+  push:
+    branches: [arena/**]
+    paths:
+      - 'experiments/yaml-comparison/**'
+      - 'experiments/yaml-edit-probe/**'
+      - 'scripts/yaml-comparison-evidence.py'
+      - '.github/workflows/yaml-editor-research.yml'
+permissions:
+  contents: read
+jobs:
+  published-crates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: '1.97.0'
+      - name: Resolve research graph and run synthetic comparison
+        shell: bash
+        run: |
+          set -euo pipefail
+          for d in experiments/yaml-comparison experiments/yaml-edit-probe; do
+            if [ ! -f "$d/Cargo.lock" ]; then cp Cargo.lock "$d/Cargo.lock"; fi
+            cargo metadata --manifest-path "$d/Cargo.toml" --format-version 1 > "$RUNNER_TEMP/$(basename "$d")-metadata.json"
+          done
+          cargo test --locked --manifest-path experiments/yaml-comparison/Cargo.toml
+          cargo test --locked --manifest-path experiments/yaml-edit-probe/Cargo.toml --lib
+      - name: Verify published packages and expose research graph
+        if: always()
+        shell: bash
+        run: python3 scripts/yaml-comparison-evidence.py

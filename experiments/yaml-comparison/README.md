@@ -1,0 +1,8 @@
+# YAML editor comparison (research only)
+
+These synthetic, in-memory tests compare published `yaml-edit`, `saneyaml` and
+`astral-yaml-serde` packages. The code is not a production editor, does not
+write files or contact providers, and intentionally tests only a small fixed
+schema. Semantic checks and preserved bytes do not prove comment attachment or
+file safety. See `plans/yaml-editor-assessment-0.2.md` for the decision and
+limitations. Do not use any tested operation to modify user schemas.

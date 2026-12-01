@@ -1,0 +1,84 @@
+//! Research-only, synthetic in-memory editor comparison. Not a schema writer.
+
+#[cfg(test)]
+mod tests {
+    use saneyaml::{ConfigPath, PathSegment};
+    use secretweaver::schema::migration::propose;
+    use serde_json::json;
+
+    const BLOCK: &str = "# header\nversion: \"1\"\nproject: {name: test}\nstages:\n  local:\n    providers:\n      - type: env_file # kind\n        path: '.env.local' # path\nsecrets:\n  API_KEY: {required: [local]}\n";
+    const FLOW: &str = "# header\nversion: \"1\"\nproject: {name: test}\nstages: {local: {providers: [{type: env_file, path: '.env.local'}]}} # tail\nsecrets: {API_KEY: {required: [local]}}\n";
+
+    // Deliberately one fixed synthetic schema and one route, not a general
+    // algorithm. The independent semantic verifier checks our intended result.
+    fn saneyaml_candidate(source: &str) -> Result<String, String> {
+        let plan = propose(source).map_err(|_| "legacy parse failed")?;
+        let mut edit = saneyaml::edit(source).map_err(|_| "edit parse failed")?;
+        edit.insert(
+            ConfigPath::new([
+                PathSegment::from("stages"),
+                PathSegment::from("local"),
+                PathSegment::from("providers"),
+                PathSegment::from(0usize),
+            ]),
+            "id",
+            "provider-1",
+        )
+        .map_err(|_| "provider insertion failed")?;
+        edit.insert(
+            ConfigPath::root(),
+            "routing",
+            json!({"version": "1", "stages": {"local": {"API_KEY": ["provider-1"]}}}),
+        )
+        .map_err(|_| "routing insertion failed")?;
+        let candidate = edit.finish().map_err(|_| "finish failed")?;
+        plan.verify_candidate_semantics(&candidate)
+            .map_err(|_| "candidate semantics differ")?;
+        Ok(candidate)
+    }
+
+    #[test]
+    fn saneyaml_produces_semantically_correct_synthetic_block_and_flow_candidates() {
+        for src in [BLOCK, FLOW] {
+            let candidate = saneyaml_candidate(src).expect("synthetic candidate should parse");
+            assert!(candidate.contains("provider-1"));
+            assert!(candidate.contains("# header"));
+        }
+    }
+
+    #[test]
+    fn saneyaml_crlf_and_no_final_newline_are_observed() {
+        let source = BLOCK.replace('\n', "\r\n");
+        let out = saneyaml_candidate(&source).unwrap();
+        assert!(!out.replace("\r\n", "").contains('\n'), "introduced LF");
+        let source = BLOCK.trim_end_matches('\n');
+        let out = saneyaml_candidate(source).unwrap();
+        assert!(out.contains("routing"));
+    }
+
+    #[test]
+    fn astral_editable_normalizes_crlf_in_version_0_0_3() {
+        let source = "key: value\r\n";
+        let parsed = astral_yaml_serde::EditableYaml::parse(source).unwrap();
+        assert_ne!(parsed.source(), source);
+        assert_eq!(parsed.source(), "key: value\n");
+    }
+
+    #[test]
+    fn yaml_edit_research_gate_refuses_unsafe_comment_fixture() {
+        let source = format!("{}# tail\n", BLOCK);
+        assert!(secretweaver_yaml_edit_probe::candidate(&source).is_err());
+    }
+
+    #[test]
+    fn saneyaml_tail_comment_position_requires_independent_review() {
+        let source = format!("{}# tail\n", BLOCK);
+        let out = saneyaml_candidate(&source).unwrap();
+        // Keeping comment bytes is not proof of their attachment. This asserts
+        // observable position, not that the mutation is safe for production.
+        assert!(out.contains("# tail\n"));
+        let comment = out.find("# tail").unwrap();
+        let routing = out.find("routing:").unwrap();
+        assert!(comment < routing, "tail placement changed; re-review this case");
+    }
+}
