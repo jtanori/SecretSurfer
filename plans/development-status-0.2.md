@@ -15,7 +15,7 @@ criteria remain in [finish-local-first-0.2.md](finish-local-first-0.2.md).
   on non-Unix are still preview-only. Path checks can race.
 - The CI formatter, auto-formatter and Clippy jobs now install their components
   for the root-pinned Rust toolchain. A regression test checks this alignment;
-  a new hosted run must verify it. The audit gate is not weakened.
+  hosted CI verified it on `3b7dc33`. The audit gate is not weakened.
 
 ## Current capabilities and remaining work
 
@@ -31,6 +31,13 @@ criteria remain in [finish-local-first-0.2.md](finish-local-first-0.2.md).
 | Policies and conflicts (#75) | Offline one-key value-free conflict assessment of already obtained observations. | Enforce configurable per-provider write policies and report readable-provider conflicts through actual routed/provider workflows. The offline primitive alone does not satisfy the issue. |
 | Routing and migration | Draft validation, stable-ID/route planning, offline routed dry-run and migration preview; selected migration routes can be narrowed in memory. | Persist IDs and routes with a safe editor; implement reviewed migration and route-aware read/write paths; preserve legacy semantics and old-client fail-closed behavior. Migration choices are currently discarded and routed writes are disabled. |
 | Provider safety | Consent-gated scoped names discovery; an opt-in Vercel impact-preview/revalidation API tested with mocks. | Integrate exact target/retarget/delete-impact checks into future routed operations, confirm each operation, and handle partial success/retry. Legacy push still fans out; the safer Vercel API is not wired into CLI writes. |
+
+For a per-workflow queue of work that can start now, blockers and acceptance
+requirements, see [workflow-execution-matrix-0.2.md](workflow-execution-matrix-0.2.md).
+The author-led [editor review](yaml-editor-assessment-0.2.md) does not approve
+`yaml-edit` for production yet; the [self-built option](self-built-yaml-editor-0.2.md)
+is sized but not approved. The [platform guide](../docs/engineering/platform-testing.md)
+provides baseline tests and final-evidence boundaries.
 
 ## Critical path and decisions
 
@@ -54,8 +61,10 @@ or deletes without explicit authorization for the particular run and target.
 
 ## Evidence and blockers
 
-- Isolated Linux checks use an unofficial Rust 1.97 repack and lockfile-verified
-  crates. They are useful regression evidence, not official CI, native Windows
+- Isolated Linux checks use an unofficial Rust 1.97 repack. Most crates came
+  from lockfile-verified archives; the two updated URL packages were tested
+  from modified-manifest source paths as described below. These are useful
+  regression evidence, not official CI, native Windows
   or macOS, doctest, supply-chain audit, or release evidence. The existing
   `write_atomic_is_component_swap_resistant` race test has failed intermittently
   in this environment and passed on retry; investigate rather than waive it.
@@ -67,20 +76,22 @@ or deletes without explicit authorization for the particular run and target.
   from the crates.io index. The sandbox cannot download those published crates;
   source-path tests use upstream tag `v2.5.9` with modified manifests instead.
   The nested-blob regression passed with that source and failed as expected
-  against the checksum-verified old 2.5.8 archive (negative control). A hosted
-  build, audit and other applicable checks on the updated head are required;
-  do not treat this version change alone as a passing audit.
-  `sodiumoxide` and `unsafe-libyaml` remain acknowledged, visible unmaintained
-  warnings, with their existing tracked removal work. No advisory was ignored.
+  against the checksum-verified old 2.5.8 archive (negative control). Hosted
+  [CI run 46615475168](https://github.com/jtanori/SecretSurfer/actions/runs/46615475168)
+  passed on `3b7dc33`, including build/test, fmt, fmt-fix, Clippy, audit,
+  lockfile, docs, supply-chain and both MSRV jobs; release was skipped. This
+  evidence is for that commit, not later changes or final release.
+  `sodiumoxide` and `unsafe-libyaml` remain acknowledged unmaintained warnings,
+  with existing tracked removal work. No advisory was ignored.
 - The YAML experiment has synthetic test evidence only; its source-path build
   used modified manifests rather than verified published artifacts. No
   production editor has been selected and insertion witnesses do not prove
   comment attachment or filesystem safety.
-- Native Windows testing is most useful once the new writer and platform
-  safeguards exist; test NTFS links/junctions, sharing, permissions, replacement
-  and concurrent changes on synthetic files. Linux, Intel macOS and native
-  Apple Silicon evidence also remain required. Windows alone cannot replace
-  independent review or the other platforms.
+- An early Windows baseline can start now; re-test after the new writer exists,
+  including NTFS links/junctions, sharing, permissions, replacement and
+  concurrent changes on synthetic files. Linux, Intel macOS and native Apple
+  Silicon evidence also remain required. Windows alone cannot replace
+  independent review or the other platforms. See the platform guide above.
 - Final release remains **NO-GO** pending current CI/security audit, final
   review, platform and fuzz evidence, artifact integrity/reproducibility, and
   the separately authorized release procedure. No live-provider write is

@@ -6,8 +6,9 @@ secrets each stage of your app needs, *where* they live, and *how* they
 relate — then validates, diffs, pushes and pulls them.
 
 Think of it as a contract for your secrets, enforced in your terminal and
-in CI. The schema file is safe to commit: it contains metadata about your
-secrets, never their values (see
+in CI. The schema is intended for non-secret metadata, but user-entered fields
+can contain arbitrary text: never put credentials or secret values in it, and
+review names and contents before sharing (see
 [docs/user/explanation/why-schema-is-safe.md](docs/user/explanation/why-schema-is-safe.md)).
 
 > This repository implements **Phase 1 (MVP)** of the roadmap in
@@ -26,7 +27,7 @@ secrets, never their values (see
   `--ci` mode and `--format json` / `--format github-actions` output.
 - **Dependency-aware** — `STRIPE_WEBHOOK_SECRET` is only required when
   `STRIPE_SECRET_KEY` is set; cycles are detected at `check` time.
-- **Safe to commit the schema** — it holds names and policies, not values.
+- **Reviewable schema** — intended for names and policies, not secret values; review all user-entered fields before committing.
 - **Single binary** — Rust, no runtime, no services, no daemon.
 
 ## Requirements
@@ -48,28 +49,29 @@ cargo install --path .# install the `secretweaver` binary
 
 ## Quick start
 
+Run the following only in a **new, disposable directory**; the redirection
+creates or overwrites `.env.local`. See the [tutorial](docs/user/tutorials/getting-started.md)
+for an interactive local-first setup and safety details.
+
 ```bash
-secretweaver init                          # write a starter secretweaver.yaml
-printf 'DATABASE_URL=postgresql://localhost/mydb\n' >> .env.local
-$EDITOR .env.local                         # add the rest
+secretweaver --ci init                     # create the starter schema (no prompts)
+# Use only synthetic values for this example; never commit real .env files.
+cat > .env.local <<'EOF'
+DATABASE_URL=postgresql://localhost/mydb
+API_SECRET_KEY=synthetic-test-value-0123456789abcdef
+LOG_LEVEL=debug
+EOF
 secretweaver check                         # is the schema well-formed?
 secretweaver validate --stage local        # are the secrets present and valid?
 ```
 
-Example session:
+For interactive local setup, run `secretweaver init` in a terminal instead;
+it offers selected-file discovery and a values-free preview. Verify your
+project's ignore rules and tracking status before using real secret values.
 
-```text
-$ secretweaver validate --stage local
-Validation Report: local
-
-  ✓ DATABASE_URL        present (required)
-  ○ REDIS_URL           absent (optional)
-  ✓ API_SECRET_KEY      present (required)
-  ✓ ENABLE_BILLING      present (required)
-  ✓ LOG_LEVEL           present (required)
-
-Result: PASS  (0 errors, 0 warnings)
-```
+Validation reports whether each declared requirement is satisfied and returns a
+nonzero exit code on failure. The exact report depends on the chosen schema and
+stage.
 
 Try it against the bundled example:
 
@@ -100,6 +102,13 @@ secretweaver validate --stage local -c secretweaver.yaml
 | `completions` | Print shell completions (bash/zsh/fish/pwsh/elvish) | ✅  |
 
 Global flags (usable before or after the subcommand): `-c/--config` (schema path, default `secretweaver.yaml`), `-f/--format` (`human` | `json` | `github-actions`), `--ci`, `-v/--verbose`. Interactive `init` is local-only and lets you choose secret names, required/optional stages, and basic format hints; `--ci` or a non-terminal keeps the noninteractive starter template.
+
+**Current safety boundary:** legacy `push` targets all effective stage providers,
+including inherited ones, and can partially succeed. Routing migration is
+preview-only; routed writes are disabled. The Vercel impact-preview API is not
+connected to ordinary CLI writes. Review provider targets before any write; see
+the [CLI reference](docs/user/reference/cli-reference.md) and
+[workflow status](plans/workflow-execution-matrix-0.2.md).
 
 Shell completions: `source <(secretweaver completions bash)` (or `zsh`, `fish`,
 `powershell`, `elvish`) — generated at runtime from the CLI definition, so they

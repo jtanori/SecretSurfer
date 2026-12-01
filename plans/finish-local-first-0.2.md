@@ -122,15 +122,16 @@ Local checks on the current branch used the unofficial isolated Rust 1.97
 repack: fmt, clippy, non-doctest unit/integration tests and mocked providers
 passed. The existing `write_atomic_is_component_swap_resistant` race test has
 failed intermittently in this environment and passed on retry; do not hide or
-waive it. GitHub Actions has resumed running: on head `035b2d4` the formatting,
-Clippy, build-and-test, MSRV, docs, lockfile and supply-chain jobs passed, but
-cargo-audit failed on `url` 2.5.8 (RUSTSEC-2026-0592). This branch now selects
-`url` 2.5.9 and its required `form_urlencoded` 1.2.3; published-crate build and
-cargo-audit results on the updated head remain pending. The sandbox can only
-exercise these two new packages from upstream source paths with modified
-manifests. No complete passing Actions run, native platform matrix, local
-rustdoc/doctest, live provider checks, or final release evidence is claimed
-for the updated head.
+waive it. GitHub Actions has resumed running: on `035b2d4` cargo-audit failed on `url`
+2.5.8 (RUSTSEC-2026-0592). After updating to `url` 2.5.9 and
+`form_urlencoded` 1.2.3, [hosted CI run 46615475168](https://github.com/jtanori/SecretSurfer/actions/runs/46615475168)
+passed on `3b7dc33`: build/test, fmt, fmt-fix, Clippy, audit, lockfile, docs,
+supply-chain and both MSRV jobs; release was skipped. The sandbox could only
+exercise those two packages from upstream source paths with modified manifests.
+Hosted results apply to that head, not later changes. No native platform matrix,
+local rustdoc/doctest, live provider checks or final release evidence is claimed.
+For actionable workflow dependencies see [the execution matrix](workflow-execution-matrix-0.2.md);
+for platform procedures see [the platform guide](../docs/engineering/platform-testing.md).
 
 ## Technical contracts
 

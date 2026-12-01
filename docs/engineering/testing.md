@@ -2,7 +2,11 @@
 
 Philosophy, layers, and where things live. The short version: **test the
 contract, not the framework** — and never test SecretWeaver by validating
-SecretWeaver's own YAML twice.
+SecretWeaver's own YAML twice. For synthetic native Linux, Windows, Intel macOS
+and Apple Silicon procedures and virtualization limitations, see the
+[platform testing guide](platform-testing.md). The local-first workflow
+[acceptance matrix](../../plans/workflow-execution-matrix-0.2.md) tracks pending
+cases and blockers; it is not a passing test report.
 
 ## Core Principles
 
@@ -173,7 +177,7 @@ scripts/fuzz_seed.sh                        # refresh the committed corpus (idem
 scripts/fuzz.sh                             # every target, 60 s each
 scripts/fuzz.sh parse_schema 300            # one target, 5 minutes
 cargo +nightly fuzz cmin parse_schema       # minify the corpus
-cargo +nightly fuzz run parse_schema fuzz/artifacts/parse_schema/crash-<…>   # reproduce
+cargo +nightly fuzz run parse_schema "$CRASH_ARTIFACT"   # set to a specific crash artifact first
 ```
 
 **Corpus.** `fuzz/corpus/parse_schema/` is fixture-derived: every document in

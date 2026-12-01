@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- An engineering workflow/blocker matrix, YAML editor assessment and
+  self-built alternative sizing, and a platform testing guide covering native
+  systems and virtualization limits. These are plans and procedures, not
+  release or platform test evidence.
 - A draft-only routing validator and names-only write planner check provider
   IDs and explicit per-stage routes without constructing providers or writing.
   A bounded advisory flags obvious overlapping destinations but cannot prove
@@ -61,7 +65,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Updated `url` to 2.5.9 and `form_urlencoded` to 1.2.3 in response to
   RUSTSEC-2026-0592, which affects nested `blob:` URL origin handling. The
-  audit gate remains enabled; its result on the new lockfile is still required.
+  audit gate remains enabled and passed on commit `3b7dc33`; later and final
+  commits still require their applicable checks.
 - CI formatting and Clippy jobs install their components for the repository's
   pinned Rust toolchain, including the arena-branch formatting helper. The
   separate dependency-audit gate remains in force.

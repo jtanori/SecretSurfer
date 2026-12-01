@@ -11,19 +11,21 @@ reasoning, and the honest limits.
 - **Structure** (groups, dependencies, per-stage defaults)
 - Provider **addresses** (e.g. `.env.local` path, not credentials)
 
-## What it never contains
+## What must not go in the schema
 
-- Values. There is no field in the schema for a secret value — the format
-  has no slot where one could hide. Validation fails if a value-like string
-  sneaks into e.g. an `example:` placeholder? No — `example:` is *yours* to
-  write and may contain a safe, fake placeholder (`sk_test_1234…`).
+The format does not prevent you from putting secrets in user-supplied text.
+`default:`, `example:`, descriptions, patterns, provider settings and other
+fields can contain arbitrary strings. They are stored in plain text. Never put
+real credentials or secret values there; use synthetic placeholders and review
+all schema content before sharing. Validation cannot prove that arbitrary text
+is not a secret.
 
 ## Threat model
 
 | Risk | Mitigation |
 |---|---|
-| Accidentally committing a value into the schema | No value fields exist; `example:`/`default:` must hold placeholders, never real secrets. `list` masks a `sensitive: true` `default:` unless `--show-values`, but that is a *display* guarantee only: the schema file is committed in plain text, so treat both fields as public — review them like code |
-| `.env` committed to git anyway | Default `.gitignore` blocks `.env`/`.env.*`; the CI secret-scan job (M3) flags it; `secretweaver.yaml` never triggers |
+| Accidentally committing a value into the schema | User-entered text can contain values. Treat all schema fields as public and review them before committing; masking a value in command output does not protect the file. |
+| `.env` committed to git anyway | Check your project's ignore rules **and tracking status** before adding values. Ignore rules do not untrack files, and no scanner is guaranteed to detect every secret. |
 | Schema leaks sensitive *names* (e.g. `ACME_ROOT_CA_KEY`) | Usually acceptable; names alone can't be used to authenticate. If even names are sensitive for you, keep the schema in an ignored file (`.secretweaver.local.yaml`) — you lose shared review of the contract |
 | Secret *structure* aids an attacker | Marginally (they learn what integrations you use) — standard accepted trade-off, same as committing `package.json`/`Dockerfile` |
 

@@ -1,122 +1,115 @@
 # Getting Started with SecretWeaver
 
-This tutorial takes you from nothing to a validated, working secrets setup for
-a real project. Time to completion: ~15 minutes.
+This tutorial uses **synthetic values and local files only**. It does not
+connect to or change a remote provider. Install the binary from a checkout as
+shown in the [development guide](../../engineering/development.md#installing-the-binary-locally).
+For full command details and limitations, see the [CLI reference](../reference/cli-reference.md).
 
-> **Requirements**: Rust 1.89+ and the `secretweaver` binary
-> ([installation](../../engineering/development.md#installing-the-binary-locally)):
-> `cargo install --path .` from the repository, or `cargo run -- <args>` while
-> developing.
-
-## 1. Create a sample project
+## 1. Start in a disposable project
 
 ```bash
-mkdir my-app && cd my-app
-secretweaver init          # writes my-app/secretweaver.yaml
+mkdir secretweaver-demo && cd secretweaver-demo
+secretweaver init
 ```
 
-`init` scaffolds a schema with three stages (`local`, `staging`,
-`production`) and three example secrets. Look at it:
+In an interactive terminal, `init` guides you through local stages, secret
+names, required/optional choices and basic format hints. You can choose local
+dotenv files to inspect by name; the tool asks before reading each selected
+file and shows a values-free schema preview before creating it. Cancellation
+or EOF does not create the schema. It does not connect to a remote, edit an
+existing schema or automatically create dotenv files.
+
+For the **rest of this tutorial**, use the predictable starter scaffold in a
+new empty directory instead. `--ci` deliberately disables the interactive
+wizard; it is also the non-TTY behavior:
 
 ```bash
-cat secretweaver.yaml
-```
-
-The key ideas: SecretWeaver stores **metadata about your secrets, never the
-values** — so `secretweaver.yaml` is safe to commit. Values live in `.env`
-files (or providers) that you never commit.
-
-## 2. Define your secrets
-
-Edit `secretweaver.yaml` for your app — for example:
-
-```yaml
-secrets:
-  DATABASE_URL:
-    description: "PostgreSQL connection string"
-    required: [local, staging, production]
-    format: url
-    pattern: "^postgres(ql)?://"
-    sensitive: true
-
-  LOG_LEVEL:
-    description: "Application log level"
-    required: [local, staging, production]
-    format: enum
-    enum_values: [debug, info, warn, error]
-    default:
-      local: debug
-      production: warn
-    sensitive: false
-```
-
-Every field is documented in the
-[schema reference](../reference/schema-reference.md).
-
-## 3. Check the schema itself
-
-```bash
+mkdir ../secretweaver-scaffold-demo && cd ../secretweaver-scaffold-demo
+secretweaver --ci init
 secretweaver check
-# ✓ Schema is valid
-#   Project:  my-project
-#   Stages:   local, staging, production
-#   ...
 ```
 
-`check` catches typos, unknown stage references, bad regexes, enum secrets
-without values, and dependency cycles — before any pipeline sees it.
+The starter has `local`, `staging` and `production` stages and three secret
+names. `init` refuses to overwrite an existing schema. To use your own
+project, review and adjust the scaffold first; a guided editor for existing
+schemas is not implemented yet.
 
-## 4. Provide real values
+The schema is intended for **non-secret metadata**, but it can contain
+user-supplied `default`, `example`, description and provider fields. Never put
+real credentials or values in it; review it before sharing or committing.
+Secret names and project information may also be sensitive. See
+[why the schema can be shared](../explanation/why-schema-is-safe.md).
+
+## 2. Create local synthetic data
+
+Before using real values in any project, verify that the destination is ignored
+and not already tracked by Git; ignoring a file does not untrack it. These
+commands use obviously fake sample data:
 
 ```bash
-cat > .env.local << 'EOF'
-DATABASE_URL=postgresql://localhost:5432/myapp
+cat > .env.local <<'EOF'
+DATABASE_URL=postgresql://localhost:5432/demo
+API_SECRET_KEY=synthetic-test-value-0123456789abcdef
 LOG_LEVEL=debug
 EOF
-```
-
-## 5. Validate your local secrets
-
-```bash
 secretweaver validate --stage local
-# Validation Report: local
-#   ✓ DATABASE_URL        present (required)
-#   ✓ LOG_LEVEL           present (required)
-# Result: PASS  (0 errors, 0 warnings)
 ```
 
-## 6. See it fail (on purpose)
+The starter schema includes validation requirements for these names. Command
+output and exit codes should indicate whether the selected stage passes; do not
+share unreviewed output or files containing real values.
+
+## 3. Inspect local setup and preview an example
 
 ```bash
-echo 'DATABASE_URL=not-a-url' > .env.local
-secretweaver validate --stage local
-# ✗ DATABASE_URL        invalid format: expected valid URL, got 'not-a-url'
-# Result: FAIL  (1 errors, 0 warnings)
-echo $?   # 1
+secretweaver doctor --stage local --example-output .env.example
+secretweaver example --stage local
 ```
 
-Non-zero exit codes are the contract CI relies on — see
-[CI/CD integration](../how-to/ci-cd.md).
+`doctor` does not read or create the selected example output. The `example`
+command previews names with empty values; it does not copy actual values or
+schema defaults. Only add `--write` after reviewing the destination and
+preview. Existing-file options and non-Unix limitations are explained in the
+[CLI reference](../reference/cli-reference.md#example).
 
-Restore the good value.
-
-## 7. Push to another stage's env file
+To preview an import from a **dotenv-formatted** export into a local file:
 
 ```bash
-secretweaver push --stage staging --from .env.local
-# (or --dry-run to preview)
+secretweaver import-env --from exported.env --output .env.local
 ```
 
-For real providers (GitHub Actions, AWS Secrets Manager, …) see the [provider
-matrix](../reference/providers.md) — those land in Phase 2 and 2.1.
+This previews without writing or contacting providers. Applying requires an
+explicit `--write`; inspect conflict behavior, Git tracking and platform limits
+first. Arbitrary CLI status output is not necessarily dotenv data. See
+[`import-env`](../reference/cli-reference.md#import-env).
 
-## 8. Where to go next
+## 4. Preview before synchronizing
 
-- **Task-oriented guides**: [CI/CD setup](../how-to/ci-cd.md),
-  [real-world examples](../how-to/examples.md),
-  [troubleshooting](../how-to/troubleshooting.md)
-- **Reference**: [CLI reference](../reference/cli-reference.md),
-  [schema reference](../reference/schema-reference.md)
-- **Understanding**: [why the schema is safe to commit](../explanation/why-schema-is-safe.md),
-  [FAQ](../explanation/faq.md)
-- **Contributing**: [CONTRIBUTING.md](../../../CONTRIBUTING.md)
+```bash
+secretweaver push --stage staging --from .env.local --dry-run
+```
+
+The starter's staging provider is a local `.env.staging` file. The dry run
+previews rather than writing. **Legacy schemas push to all effective providers
+for the stage**, including inherited providers. If you configure remotes, a
+non-dry-run push can change them and may partially succeed. Always review exact
+provider scopes, targets and consequences before explicitly authorizing a
+write. The new per-secret routing and Vercel safety preview APIs are not yet
+integrated into ordinary CLI writes.
+
+`secretweaver migrate-routing` is an offline preview only: it does not save
+IDs or choices or enable routed writes. `secretweaver discover --stage STAGE`
+previews configured remote scopes offline; an interactive `--choose` requires
+selection and explicit consent for a names-only read. GitHub withholds secret
+values and some Vercel values may be unavailable; unavailable is not the same
+as absent. See [`migrate-routing`](../reference/cli-reference.md#migrate-routing)
+and [`discover`](../reference/cli-reference.md#discover).
+
+## Next steps
+
+- [CLI reference](../reference/cli-reference.md),
+  [schema reference](../reference/schema-reference.md) and
+  [provider capabilities](../reference/providers.md).
+- [CI/CD setup](../how-to/ci-cd.md), [real-world examples](../how-to/examples.md)
+  and [troubleshooting](../how-to/troubleshooting.md).
+- Development status and pending workflows: [execution matrix](../../../plans/workflow-execution-matrix-0.2.md).

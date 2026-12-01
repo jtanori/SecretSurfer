@@ -16,6 +16,11 @@ developing SecretWeaver itself. For the product in use, see
 
 ## Platform Setup
 
+For synthetic cross-platform test steps, early Windows baseline, virtualization
+limits and evidence recording, see [Platform Testing](platform-testing.md).
+Container and VM tests supplement rather than automatically replace native
+platform and final release gates.
+
 ### macOS
 
 ```bash

@@ -5,6 +5,52 @@ approved.** This assessment is not release evidence or a security audit.
 It supports the constraints in `finish-local-first-0.2.md` and must be revisited
 against the final dependency graph and candidate version.
 
+## Review decision
+
+**Decision: do not adopt for production now; retain `yaml-edit` 0.3.6 as the
+first candidate for further evaluation.** There is no established fatal
+incompatibility, but preservation and supply-chain evidence is insufficient
+for an editor of security-sensitive configuration. This is an author-led
+review of the tagged source, index, upstream CI and our probe, **not an
+independent security audit**. It neither approves the dependency nor the
+experimental mutation algorithm. If the blocking checks below cannot be
+satisfied, compare other lossless editors and the scoped
+[self-built alternative](self-built-yaml-editor-0.2.md) before selecting one.
+
+| Criterion | Review finding | Decision / next evidence |
+| --- | --- | --- |
+| Function and preservation | Rowan-based lossless tree and edit APIs are promising; our 19 source-path probe tests passed, but a tested trailing comment changed apparent attachment before the conservative gate was added. Original-byte preservation alone does not preserve meaning or association. | **Block:** independent comment-placement rules and adversarial positive/refusal corpus; require source and resulting semantics and witness validation. |
+| Parsing agreement | Upstream parser recovers; a separate validator reports some invalid cases. Its compatibility document records interpretations differing from other parsers. Our legacy parser is `serde_yaml`; agreement with it is not established. | **Block:** reject parser/validator errors, unsupported YAML and any ambiguity; test differential behavior against the actual legacy and routed parsers, including duplicates and complex constructs. |
+| Package provenance | crates.io Git index lists 0.3.6, checksum `5df55a38673279c691015377f55503186026bc41d448892b01886cb7475cd121`, not yanked, Rust 1.70. The Git tag points to commit `780a686e5b882941b710c0ef19fd8d061d03bcc8` and the annotated tag is unsigned. Upstream publish workflow reports success, but it does not prove byte identity of the source-path probe and published crate. | **Block:** acquire the actual `.crate`, verify its index checksum, inspect contents and compare with the tag; resolve and lock its real transitive graph. This sandbox's attempt to connect to `static.crates.io` failed. |
+| License | Tag manifest and README declare Apache-2.0, but no LICENSE file was found in the tagged repository tree; the repository API identifies no license. | **Block:** inspect published artifact and obtain adequate license evidence, review compliance and all transitive licenses. Manifest declaration alone is not the entire review. |
+| Security and maintenance | Upstream repository is not archived. Our earlier narrow RustSec-name search found no direct `yaml-edit`/`rowan` advisory; it was not a graph audit. Upstream source contains parser recovery, mutable syntax operations and panicking assumptions that warrant threat-driven review, not an assertion of a vulnerability. | **Block:** inspect trust boundaries/resource use and full locked graph; run current cargo-audit and license/provenance checks; obtain an independent reviewer. |
+| MSRV and platforms | The candidate declares Rust 1.70; repository MSRV is 1.89. Upstream [Rust CI](https://github.com/jelmer/yaml-edit/actions/runs/41247765720) on the tagged commit reports successful Windows, macOS and Ubuntu jobs. | Helpful upstream signal only. **Block:** test the actual resolved graph at 1.89 and on our own final platform matrix. |
+| Filesystem safety | The library is an in-memory editor, not our path/identity/atomic replacement layer. | **Block:** separately design, test and review the writer and fallback before any in-place migration. |
+
+### Evidence needed to close the review
+
+1. In a registry-enabled, isolated environment, build a scratch project from
+   the exact published 0.3.6 artifact with default features disabled and a
+   committed/reviewed lockfile. Verify checksum and artifact license; record
+   Cargo tree, licenses, advisory scan and MSRV. Do not treat a path-patched
+   build or an unpinned transitive graph as equivalent. Resolve any license
+   ambiguity with the maintainer or another reliable source, not assumption.
+2. Expand the synthetic probe: parser/validator error recovery, duplicate and
+   explicit keys, anchors/tags/aliases/directives/merges, quoting, comments,
+   multiline scalars, nested flow/block collections, UTF-8/CRLF and adversarial
+   bounds. Compare against the legacy parser and intended routed model, plus
+   independent expected text. Fuzz/property-test insertion boundaries and comment
+   attachment, with deterministic refusal for every unproven layout.
+3. Obtain an independent review of the actual package, exact supported subset,
+   redaction, denial-of-service limits, error handling and writer design. Fix
+   and re-review findings. Run the platform matrix and final locked CI. Only
+   then make an explicit adopt/reject decision for a specified graph and scope.
+
+If these checks fail, the candidate is rejected for the affected scope, not
+silently widened or waived. If registry or reviewer access remains unavailable,
+this decision remains blocked rather than guessed. The self-built plan is a
+sizing alternative, not authorization to start a production custom parser.
+
 ## Candidate: yaml-edit 0.3.6
 
 - Source: [jelmer/yaml-edit v0.3.6](https://github.com/jelmer/yaml-edit/tree/v0.3.6),
@@ -26,10 +72,10 @@ against the final dependency graph and candidate version.
   status of the ultimately resolved transitive graph. The repository tree at
   this tag has no LICENSE file despite manifest/README licensing declarations;
   check the actual published crate and resolve licensing evidence before adding.
-- The upstream workflow defines Linux, Windows and macOS test jobs, including
-  the YAML test suite, but their presence is not proof of passing runs on the
-  chosen tag or of our own platform coverage. The YAML suite is a submodule;
-  assess its exact pinned revision and test coverage if evaluating the library.
+- The upstream workflow defines Linux, Windows and macOS jobs, including the
+  YAML test suite; the linked run above passed on the chosen tag. This does
+  not prove our own platform coverage. The YAML suite is a submodule; assess
+  its exact pinned revision and test coverage when evaluating the library.
 - A filename/path search in the complete RustSec advisory-db tree at commit
   `fd6f39814c4d3c359fdbe223d0280dec4933f78f` (2026-11-11) found no entries
   under crate directories named `yaml-edit` or `rowan`. This narrow lookup is
