@@ -16,6 +16,10 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  # The repository's rust-toolchain.toml pins 1.97.0 and takes precedence
+  # over `rustup default` and the toolchain installed by setup actions. CI jobs
+  # use stable unless explicitly overridden (the MSRV matrix sets this per step).
+  RUSTUP_TOOLCHAIN: stable
 
 # ── Caching ───────────────────────────────────────────────────────────────
 # Every job that invokes cargo restores a cache through Swatinem/rust-cache.
@@ -280,6 +284,8 @@ jobs:
           CODE=${PIPESTATUS[0]}
           if [ "$CODE" -ne 0 ]; then bash scripts/ci_annotate.sh /tmp/msrv.log msrv-${{ matrix.toolchain }} error; fi
           exit "$CODE"
+        env:
+          RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
 
 
   doc:
