@@ -39,13 +39,13 @@ is_excluded_test_path() {
   esac
 }
 
-# A small source-context recognizer for inline #[cfg(test)] modules. It tracks
-# brace depth from the complete working-tree file, not merely changed lines.
-# This is intentionally conservative and handles the common Rust module form.
-is_test_source_line() {
+# Build a per-line map for inline #[cfg(test)] modules from the complete
+# working-tree file. This is one source pass per changed Rust file; candidate
+# additions then use constant-time lookups instead of reopening the file.
+build_test_scope_map() {
   source_file=$1
-  wanted_line=$2
-  [ -f "$source_file" ] || return 1
+  test_line_map=()
+  [ -f "$source_file" ] || return 0
   depth=0
   line_no=0
   pending_test=0
@@ -57,14 +57,8 @@ is_test_source_line() {
     line_no=$((line_no + 1))
     active_test=0
     if [ "$test_module_depth" -gt 0 ] && [ "$depth" -ge "$test_module_depth" ]; then active_test=1; fi
-    if [ "$line_no" -eq "$wanted_line" ]; then
-      [ "$active_test" -eq 1 ] && return 0
-      # Attribute and module declaration can share one line.
-      if [[ "$source_line" == *'#[cfg(test)]'* && "$source_line" == *'mod '* ]]; then
-        return 0
-      fi
-      return 1
-    fi
+    if [[ "$source_line" == *'#[cfg(test)]'* && "$source_line" == *'mod '* ]]; then active_test=1; fi
+    test_line_map[$line_no]=$active_test
 
     if [[ "$source_line" == *'#[cfg(test)]'* ]]; then pending_test=1; fi
     if [ "$pending_test" -eq 1 ] && [[ "$source_line" =~ $module_decl_re ]]; then
@@ -92,7 +86,10 @@ is_test_source_line() {
       test_module_depth=0
     fi
   done < "$source_file"
-  return 1
+}
+
+is_test_source_line() {
+  [ "${test_line_map[$2]:-0}" = 1 ]
 }
 
 scan_added_line() {
@@ -112,15 +109,25 @@ scan_added_line() {
   fi
 
   if [[ "$file" == *.rs ]] && ! is_excluded_test_path "$file"; then
-    in_test=0
-    is_test_source_line "$file" "$line_no" && in_test=1
-    if [ "$in_test" -eq 0 ] && [[ "$text" =~ \.unwrap\(\)|\.expect\(|todo!|unimplemented!|dbg! ]]; then
-      printf 'FAIL %s:%s: forbidden production Rust pattern: %s\n' "$file" "$line_no" "$text"
-      failures=$((failures + 1))
-    fi
-    if [ "$in_test" -eq 0 ] && [[ "$text" =~ (println!|eprintln!) ]]; then
-      printf 'WARN %s:%s: output macro added: %s\n' "$file" "$line_no" "$text"
-      warned=$((warned + 1))
+    forbidden_re='\.unwrap\(\)|\.expect\(|todo!|unimplemented!|dbg!'
+    output_re='(println!|eprintln!)'
+    forbidden=0
+    output_macro=0
+    [[ "$text" =~ $forbidden_re ]] && forbidden=1
+    [[ "$text" =~ $output_re ]] && output_macro=1
+    # Most additions need no source-context lookup; only candidate findings
+    # consult the prebuilt per-file test map.
+    if [ "$forbidden" -eq 1 ] || [ "$output_macro" -eq 1 ]; then
+      in_test=0
+      is_test_source_line "$file" "$line_no" && in_test=1
+      if [ "$in_test" -eq 0 ] && [ "$forbidden" -eq 1 ]; then
+        printf 'FAIL %s:%s: forbidden production Rust pattern: %s\n' "$file" "$line_no" "$text"
+        failures=$((failures + 1))
+      fi
+      if [ "$in_test" -eq 0 ] && [ "$output_macro" -eq 1 ]; then
+        printf 'WARN %s:%s: output macro added: %s\n' "$file" "$line_no" "$text"
+        warned=$((warned + 1))
+      fi
     fi
   fi
 }
@@ -131,22 +138,35 @@ while IFS= read -r -d '' path; do
     Cargo.toml|*/Cargo.toml) manifest_changed=1 ;;
   esac
 
-  if git ls-files --error-unmatch -- "$path" >/dev/null 2>&1; then
+  test_line_map=()
+  if [[ "$path" == *.rs ]] && ! is_excluded_test_path "$path"; then
+    build_test_scope_map "$path"
+  fi
+
+  if git --literal-pathspecs ls-files --error-unmatch -- "$path" >/dev/null 2>&1; then
     # Produce and check each patch explicitly. No parsing of Git's path header
     # means quoted and non-ASCII filenames remain safe.
-    if ! git -c core.quotePath=false diff --no-ext-diff --unified=0 "$merge_base" -- "$path" >"$patch_tmp"; then
+    if ! git -c core.quotePath=false --literal-pathspecs diff --no-ext-diff --unified=0 "$merge_base" -- "$path" >"$patch_tmp"; then
       printf 'error: patch generation failed for %s\n' "$path" >&2
       exit 2
     fi
     current_line=0
+    in_hunk=0
     while IFS= read -r patch_line || [ -n "$patch_line" ]; do
       case "$patch_line" in
         '@@ '* )
           hunk=${patch_line#*+}
           current_line=${hunk%%,*}
           current_line=${current_line%% *}
+          in_hunk=1
           ;;
-        '+++ '*) : ;;
+        '+++ '*)
+          if [ "$in_hunk" -eq 1 ]; then
+            text=${patch_line:1}
+            scan_added_line "$path" "$current_line" "$text"
+            current_line=$((current_line + 1))
+          fi
+          ;;
         +*)
           text=${patch_line:1}
           scan_added_line "$path" "$current_line" "$text"
@@ -157,11 +177,18 @@ while IFS= read -r -d '' path; do
     done < "$patch_tmp"
   else
     # Untracked files have no Git patch; every source line is an addition.
+    # Open explicitly so unreadable or vanished paths cannot look like a clean
+    # empty file after a failed loop redirection.
+    if [ ! -r "$path" ] || ! { exec 3<"$path"; } 2>/dev/null; then
+      printf 'error: unable to read untracked file: %s\n' "$path" >&2
+      exit 2
+    fi
     current_line=0
-    while IFS= read -r text || [ -n "$text" ]; do
+    while IFS= read -r -u 3 text || [ -n "$text" ]; do
       current_line=$((current_line + 1))
       scan_added_line "$path" "$current_line" "$text"
-    done < "$path"
+    done
+    exec 3<&-
   fi
 done < "$paths_tmp"
 
