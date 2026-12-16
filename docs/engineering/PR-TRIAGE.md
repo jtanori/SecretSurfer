@@ -9,8 +9,11 @@ reporting aid, not permission to bypass those gates.
 1. Run `gh pr checks <number>` first. If any check fails, inspect its run with
    `gh run view <run-id> --log-failed`; address CI failures before review polish.
 2. Inspect PR metadata with `gh pr view <number> --json title,state,mergeable,reviewDecision`.
-3. Enumerate unresolved review threads (the report script does this with
-   GitHub GraphQL); include outdated status and the first commenter/comment.
+3. Retrieve all review submissions and their bodies with paginated REST
+   results, then enumerate every unresolved review thread with paginated
+   GraphQL results. Review findings can exist in review bodies without inline
+   threads; include outdated status and the first commenter/comment for threads.
+   Treat any failed or incomplete pagination as unknown, not as zero findings.
 4. Classify every human and bot finding before action. Batch related accepted
    fixes, add regression tests for defects, then re-verify the latest head.
 5. Before reporting merge readiness, confirm current head/base, latest checks,

@@ -1,0 +1,26 @@
+# Plan: address PR #131 review findings
+
+## Goal
+Resolve applicable CodeRabbit findings from review `CHANGES_REQUESTED` on `399f45e`; revalidate against current head `efe41dd` and preserve repo policy.
+
+## Non-Goals
+No unrelated redesign, CI trigger deduplication, speculative scanner framework, or changes to review decisions. Do not treat the old review as a fresh review of later commits.
+
+## Reuse inventory
+- `scripts/review/check-diff.sh`: existing path filters, finding formats, exit codes, and branch diff base.
+- `scripts/review/pr-triage.sh`: existing gh metadata/check reporting and `python3` JSON processing.
+- `docs/engineering/review-and-promotion.md`: canonical release/verification gates and review roles.
+- `.github/workflows/ci.yml`: global stable selection; root `rust-toolchain.toml` pins `1.97.0`.
+
+## Type & signature changes
+No Rust types or APIs. Shell-script interfaces remain unchanged. CI release-profile commands will explicitly use pinned `1.97.0`; MSRV overrides remain per-step.
+
+## Steps
+1. Restore pinned release-profile evidence: explicitly select `1.97.0` for the CI release job's cargo build/test commands (not stable). Verify workflow YAML and check active toolchain selection in that job.
+2. Make scanner cover worktree state: document/implement scanning of committed branch diff plus staged and unstaged additions; ensure its final command-status reflects all scan inputs. Verify with temporary staged, unstaged, and committed violations and a failing diff producer.
+3. Harden scanner patch parsing: detect conflict markers before Rust test/path exclusions; obtain filenames without relying on Git-quoted patch headers; determine `#[cfg(test)]` scope from the complete file at the scanned revision. Verify test/example conflict markers, Unicode path, existing test module additions, and production code after a test module.
+4. Complete PR triage evidence: paginate GraphQL review threads and REST review bodies; report unresolved counts across all pages and include review-body findings. Verify query/JSON parsing with multi-page fixtures and run against PR #131.
+5. Update `PR-TRIAGE.md` to require review-body retrieval and explain completeness/errors. Run shell syntax checks, scanner regression tests, YAML parse, relevant scripts, and review the complete diff; rerun CI on the final head.
+
+## Plan-audit notes
+All seven inline comments and the release-profile architecture finding are represented. The four scanner comments are consolidated into one implementation step plus targeted tests; review-body and thread pagination are separate report requirements. Findings are from old head `399f45e`, so confirm applicability before fixes. Defer any finding already made obsolete by current head with evidence recorded in the PR.

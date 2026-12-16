@@ -375,11 +375,15 @@ jobs:
   release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    # Release-profile verification must exercise the same pinned compiler used
+    # by the repository's release procedure, not the moving stable channel.
+    env:
+      RUSTUP_TOOLCHAIN: "1.97.0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
-          toolchain: stable
+          toolchain: "1.97.0"
       # Own cache: release-profile artifacts never mix with debug ones.
       - name: Restore cargo cache (release)
         id: cargo-cache
