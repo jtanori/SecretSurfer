@@ -27,6 +27,10 @@ if ! git ls-files --others --exclude-standard -z >>"$paths_tmp"; then
   echo "error: unable to enumerate untracked paths" >&2
   exit 2
 fi
+if ! LC_ALL=C sort -zu "$paths_tmp" -o "$paths_tmp"; then
+  echo "error: unable to deduplicate changed paths" >&2
+  exit 2
+fi
 
 failures=0
 warned=0
@@ -140,10 +144,6 @@ while IFS= read -r -d '' path; do
   esac
 
   test_line_map=()
-  if [[ "$path" == *.rs ]] && ! is_excluded_test_path "$path"; then
-    build_test_scope_map "$path"
-  fi
-
   tracked_in_index=0
   if git --literal-pathspecs ls-files --error-unmatch -- "$path" >/dev/null 2>&1; then
     tracked_in_index=1
@@ -153,8 +153,17 @@ while IFS= read -r -d '' path; do
     printf 'error: unable to inspect base-tree path: %s\n' "$path" >&2
     exit 2
   fi
+  path_exists=0
+  if [ -e "$path" ] || [ -L "$path" ]; then path_exists=1; fi
 
-  if [ "$tracked_in_index" -eq 1 ] || [ -s "$tree_path_tmp" ]; then
+  # Source-scope lookup reads the working-tree file. Only do so for a regular
+  # non-symlink file; a symlink target may be outside the checkout.
+  if [[ "$path" == *.rs ]] && ! is_excluded_test_path "$path" &&
+    [ "$path_exists" -eq 1 ] && [ ! -L "$path" ] && [ -f "$path" ]; then
+    build_test_scope_map "$path"
+  fi
+
+  if [ "$tracked_in_index" -eq 1 ] || { [ "$path_exists" -eq 0 ] && [ -s "$tree_path_tmp" ]; }; then
     # A staged deletion is absent from the index, but may still differ from
     # the merge base. Generate its patch so deleted paths are not mistaken for
     # unreadable untracked additions.
