@@ -1,0 +1,56 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: "en-US"
+early_access: false
+tone_instructions: "Be concise and technical. Report only concrete bugs, security flaws, panics, race conditions, API-misuse risks, and performance bottlenecks. Skip style nitpicks."
+reviews:
+  profile: "chill"
+  request_changes_workflow: true
+  high_level_summary: true
+  poem: false
+  review_status: true
+  collapse_walkthrough: true
+  sequence_diagrams: false
+  changed_files_summary: false
+  abort_on_close: true
+  auto_review:
+    enabled: true
+    auto_incremental_review: true
+    drafts: false
+    ignore_title_keywords: ["WIP", "DO NOT MERGE"]
+  path_filters:
+    - "!Cargo.lock"
+    - "!vendor/**"
+    - "!target/**"
+    - "!**/*.snap"
+  path_instructions:
+    - path: "**/*.rs"
+      instructions: |
+        - Security/safety: flag `.unwrap()`, `.expect()`, `panic!()`,
+          `todo!()`, `unimplemented!()` in non-test code; require explicit
+          Result/Option propagation; flag silently dropped errors.
+        - Performance: flag needless `.clone()`/`.to_owned()`/`String`
+          allocations where borrows work; algorithmic regressions
+          (quadratic loops, repeated linear lookups); unnecessary collect() chains.
+        - Quality/scope: flag speculative traits or generics with a single
+          implementation; visibility widened beyond need (pub vs
+          pub(crate)); changes beyond the PR's stated scope.
+  tools:
+    clippy:
+      enabled: false
+    markdownlint:
+      enabled: false
+    languagetool:
+      enabled: false
+    gitleaks:
+      enabled: true
+    semgrep:
+      enabled: true
+knowledge_base:
+  opt_out: false
+  learnings:
+    scope: "auto"
+  code_guidelines:
+    enabled: true
+    filePatterns:
+      - "AGENTS.md"
+      - "**/ADVERSARIAL-REVIEW.md"

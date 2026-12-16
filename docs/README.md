@@ -26,6 +26,8 @@ tutorial (learning) · how-to (tasks) · reference (lookup) · explanation (unde
 | [engineering/trd.md](engineering/trd.md) | Technical design (TRD): architecture, contracts, policies, known limits |
 | [engineering/development.md](engineering/development.md) | Environment setup, build, test, dev workflow, release procedure |
 | [engineering/review-and-promotion.md](engineering/review-and-promotion.md) | Author and agent review gates, merge and post-merge verification |
+| [engineering/ADVERSARIAL-REVIEW.md](engineering/ADVERSARIAL-REVIEW.md) | Rust-specific adversarial code review checklist |
+| [engineering/PR-TRIAGE.md](engineering/PR-TRIAGE.md) | CI-first PR triage sequence and finding classification |
 | [engineering/testing.md](engineering/testing.md) | Test pyramid, layout, conformance suite, property tests, fuzzing, "what we don't test" |
 | [engineering/distribution.md](engineering/distribution.md) | Packaging, installers, release checklist |
 | [engineering/security.md](engineering/security.md) | Threat model, `.env` handling, rotation/policies (Phase 3) |
