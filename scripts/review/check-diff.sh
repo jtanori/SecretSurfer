@@ -14,7 +14,8 @@ merge_base=$(git merge-base "$base" HEAD 2>/dev/null) || {
 
 paths_tmp=$(mktemp "${TMPDIR:-/tmp}/check-diff-paths.XXXXXX") || exit 2
 patch_tmp=$(mktemp "${TMPDIR:-/tmp}/check-diff-patch.XXXXXX") || { rm -f "$paths_tmp"; exit 2; }
-trap 'rm -f "$paths_tmp" "$patch_tmp"' EXIT HUP INT TERM
+tree_path_tmp=$(mktemp "${TMPDIR:-/tmp}/check-diff-tree-path.XXXXXX") || { rm -f "$paths_tmp" "$patch_tmp"; exit 2; }
+trap 'rm -f "$paths_tmp" "$patch_tmp" "$tree_path_tmp"' EXIT HUP INT TERM
 
 # Compare merge-base to the working tree (includes staged and unstaged tracked
 # changes); append untracked paths so their contents are scanned as additions.
@@ -143,7 +144,20 @@ while IFS= read -r -d '' path; do
     build_test_scope_map "$path"
   fi
 
+  tracked_in_index=0
   if git --literal-pathspecs ls-files --error-unmatch -- "$path" >/dev/null 2>&1; then
+    tracked_in_index=1
+  fi
+  : >"$tree_path_tmp"
+  if ! git --literal-pathspecs ls-tree -r -z --name-only "$merge_base" -- "$path" >"$tree_path_tmp"; then
+    printf 'error: unable to inspect base-tree path: %s\n' "$path" >&2
+    exit 2
+  fi
+
+  if [ "$tracked_in_index" -eq 1 ] || [ -s "$tree_path_tmp" ]; then
+    # A staged deletion is absent from the index, but may still differ from
+    # the merge base. Generate its patch so deleted paths are not mistaken for
+    # unreadable untracked additions.
     # Produce and check each patch explicitly. No parsing of Git's path header
     # means quoted and non-ASCII filenames remain safe.
     if ! git -c core.quotePath=false --literal-pathspecs diff --no-ext-diff --unified=0 "$merge_base" -- "$path" >"$patch_tmp"; then
@@ -179,6 +193,12 @@ while IFS= read -r -d '' path; do
     # Untracked files have no Git patch; every source line is an addition.
     # Open explicitly so unreadable or vanished paths cannot look like a clean
     # empty file after a failed loop redirection.
+    # Never follow untracked symlinks or scan non-regular entries: paths in
+    # the worktree are input, and diagnostics may print matching source lines.
+    if [ -L "$path" ] || [ ! -f "$path" ]; then
+      printf 'error: refusing non-regular untracked file: %s\n' "$path" >&2
+      exit 2
+    fi
     if [ ! -r "$path" ] || ! { exec 3<"$path"; } 2>/dev/null; then
       printf 'error: unable to read untracked file: %s\n' "$path" >&2
       exit 2
