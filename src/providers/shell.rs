@@ -239,12 +239,9 @@ impl ShellProvider {
                 }
             };
 
-        // The write result is retained (PR #114 review finding 1): a
-        // command that closes stdin early and exits 0 must not let the
-        // operation report success when the secret was never delivered.
-        if let Err(e) = write_res {
-            return Err(ExecFailure::Stdin(e.to_string()));
-        }
+        // A nonzero command status is the primary failure contract. The
+        // command may exit before consuming stdin, making the concurrent write
+        // fail with BrokenPipe; do not let that race mask its exit code.
         if !status.success() {
             let stderr = String::from_utf8_lossy(&err)
                 .lines()
@@ -262,6 +259,12 @@ impl ShellProvider {
                 code: status.code().unwrap_or(-1),
                 stderr,
             });
+        }
+        // The write result is retained (PR #114 review finding 1): a
+        // command that closes stdin early but exits successfully must not let
+        // the operation report success when the secret was never delivered.
+        if let Err(e) = write_res {
+            return Err(ExecFailure::Stdin(e.to_string()));
         }
         Ok(decode_stdout(&out))
     }
