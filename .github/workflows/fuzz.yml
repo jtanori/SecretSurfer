@@ -74,7 +74,7 @@ jobs:
       # cargo-fuzz needs a nightly rustc (libFuzzer is sanitizer-based) and
       # detects it from the *active* toolchain, hence `+nightly` everywhere.
       - name: Install nightly toolchain
-        uses: dtolnay/rust-toolchain@6a52aad76a94a5fbc50d567bb5be24419801c1fb # nightly
+        uses: dtolnay/rust-toolchain@433b34784f5b975f1a98afdfcd8723899f9db394 # nightly
         with:
           toolchain: nightly
 

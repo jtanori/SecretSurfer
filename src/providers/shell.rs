@@ -239,19 +239,22 @@ impl ShellProvider {
                 }
             };
 
-        // The write result is retained (PR #114 review finding 1): a
-        // command that closes stdin early and exits 0 must not let the
-        // operation report success when the secret was never delivered.
-        if let Err(e) = write_res {
-            return Err(ExecFailure::Stdin(e.to_string()));
-        }
+        // A nonzero command status is the primary failure contract. The
+        // command may exit before consuming stdin, making the concurrent write
+        // fail with BrokenPipe; do not let that race mask its exit code.
         if !status.success() {
-            let stderr = String::from_utf8_lossy(&err)
-                .lines()
-                .collect::<Vec<_>>()
-                .join("\n")
-                .trim()
-                .to_string();
+            // If delivery failed, stderr may contain only a fragment of the
+            // secret, which full-value redaction cannot safely remove.
+            let stderr = if write_res.is_err() {
+                String::new()
+            } else {
+                String::from_utf8_lossy(&err)
+                    .lines()
+                    .collect::<Vec<_>>()
+                    .join("\n")
+                    .trim()
+                    .to_string()
+            };
             // An empty value must not become an empty needle: `replace("")`
             // would insert the marker between every character.
             let stderr = match secret.filter(|v| !v.is_empty()) {
@@ -262,6 +265,12 @@ impl ShellProvider {
                 code: status.code().unwrap_or(-1),
                 stderr,
             });
+        }
+        // The write result is retained (PR #114 review finding 1): a
+        // command that closes stdin early but exits successfully must not let
+        // the operation report success when the secret was never delivered.
+        if let Err(e) = write_res {
+            return Err(ExecFailure::Stdin(e.to_string()));
         }
         Ok(decode_stdout(&out))
     }
@@ -607,6 +616,28 @@ mod tests {
         );
         let err = p2.health_check().await.unwrap_err().to_string();
         assert!(err.contains("exit code 9"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn partial_secret_on_stderr_is_suppressed_when_stdin_write_fails() {
+        let prefix = "TOPSECRET1234";
+        let secret = format!("{prefix}{}", "X".repeat(200_000));
+        // Read and echo only a prefix, then close stdin and fail. The
+        // remaining large write must fail while the exit status stays 7.
+        let p = ShellProvider::new(
+            "partial-leak".into(),
+            "dd bs=1 count=13 1>&2 2>/dev/null; exec 0<&-; exit 7".into(),
+            "exit 1".into(),
+            None,
+            "echo K".into(),
+            Some("echo false".into()),
+        );
+        let err = p.set("K", &secret).await.unwrap_err().to_string();
+        assert!(err.contains("exit code 7"), "{err}");
+        assert!(
+            !err.contains(prefix),
+            "partial secret leaked in error: {err}"
+        );
     }
 
     #[tokio::test]
