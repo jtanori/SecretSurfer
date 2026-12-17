@@ -163,10 +163,18 @@ while IFS= read -r -d '' path; do
     build_test_scope_map "$path"
   fi
 
-  if [ "$tracked_in_index" -eq 1 ] || { [ "$path_exists" -eq 0 ] && [ -s "$tree_path_tmp" ]; }; then
+  base_path_exists=0
+  if [ -s "$tree_path_tmp" ]; then base_path_exists=1; fi
+  replaced_by_directory=0
+  if [ "$base_path_exists" -eq 1 ] && [ -d "$path" ] && [ ! -L "$path" ]; then
+    replaced_by_directory=1
+  fi
+
+  if [ "$tracked_in_index" -eq 1 ] ||
+    { [ "$base_path_exists" -eq 1 ] && { [ "$path_exists" -eq 0 ] || [ "$replaced_by_directory" -eq 1 ]; }; }; then
     # A staged deletion is absent from the index, but may still differ from
-    # the merge base. Generate its patch so deleted paths are not mistaken for
-    # unreadable untracked additions.
+    # the merge base. Also treat a base file replaced by a real directory as
+    # that deletion; its untracked children are scanned in their own entries.
     # Produce and check each patch explicitly. No parsing of Git's path header
     # means quoted and non-ASCII filenames remain safe.
     if ! git -c core.quotePath=false --literal-pathspecs diff --no-ext-diff --unified=0 "$merge_base" -- "$path" >"$patch_tmp"; then
