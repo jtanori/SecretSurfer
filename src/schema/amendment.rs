@@ -383,6 +383,26 @@ fn redact_schema(value: &mut Value) {
             if let Some(example) = definition.get_mut(Value::String("example".to_string())) {
                 *example = Value::String(REDACTED.to_string());
             }
+            // Redact enum_values for sensitive enum secrets.
+            if let Some(sensitive) = definition
+                .get(Value::String("sensitive".to_string()))
+                .and_then(Value::as_bool)
+            {
+                if sensitive {
+                    if let Some(format) = definition
+                        .get(Value::String("format".to_string()))
+                        .and_then(Value::as_str)
+                    {
+                        if format == "enum" {
+                            if let Some(enum_values) =
+                                definition.get_mut(Value::String("enum_values".to_string()))
+                            {
+                                redact_all_scalars(enum_values);
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 

@@ -178,9 +178,14 @@ schema before adopting it.
 
 - **Migrate deliberately:** add provider `id` values first, then give each
   routed secret a complete `destinations` map for every stage where it applies
-  (required, optional, or conditional, including inherited stages). Upgrade
-  every CLI that may read the schema before relying on routing; an older CLI
-  rejects the routed schema rather than silently writing to every provider.
+  (required, optional, or conditional, including inherited stages).
+- **Upgrade CLIs before enabling routed operations:** an older CLI
+  rejects the routed schema (parser compatibility), but parser acceptance is
+  distinct from command readiness. The reviewed CLI parses routing fields and
+  fails closed on `push`, `pull`, `validate`, and other provider-backed
+  commands for routed secrets — it does not perform those operations. Only
+  upgrade every CLI that may read the schema **and** verify that required
+  provider commands support routed operations before relying on routing.
   Preview the complete proposed rewrite and confirm it explicitly.
 - **Roll back schema and CLI together:** an older CLI must reject routed
   schemas. Do **not** delete `destinations` (or `id`) as a downgrade shortcut
