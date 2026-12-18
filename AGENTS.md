@@ -5,6 +5,11 @@ for every change. That document is the canonical checklist; this file is a
 short operational reminder, not an enforcement mechanism.
 
 - Read the issue and affected code; check overlapping PRs before starting.
+- Declare the PR scope contract before coding: linked issue and acceptance
+  criteria, in-scope files/areas, out-of-scope/deferred follow-ups, and
+  verification. Compare changed files against it before each push; split
+  unrelated work. Follow the scope discipline below and in
+  [PR triage](docs/engineering/PR-TRIAGE.md).
 - Before a ready PR and again before merge, fetch and integrate the latest base
   into the existing task branch; handle conflicts without overwriting others.
 - Complete the author checklist and report actual checks, failures and N/A
@@ -96,8 +101,39 @@ gates. Do not push or create a PR without authorization where required.
 ### Phase 4 — PR / CI triage
 
 Follow [PR triage](docs/engineering/PR-TRIAGE.md): CI first (`gh pr checks`,
-then failed logs), classify every finding as IN-SCOPE DEFECT, IN-SCOPE POLISH,
-OUT-OF-SCOPE EXPANSION, or FALSE POSITIVE before acting, batch coherent fixes,
-and re-verify the latest head. Confirm green current checks and review state;
-CI green is not equivalent to review approval, resolved threads, mergeability,
-or deploy readiness.
+then failed logs), apply the three-bucket scope classification, finding
+disposition and two-round cap in the scope discipline below, batch coherent
+fixes, and re-verify the latest head. Confirm green current checks and review
+state; CI green is not equivalent to review approval, resolved threads,
+mergeability, or deploy readiness.
+
+## PR and review scope discipline
+
+Every PR must stay bound to the acceptance criteria of its linked issue (see
+`.github/PULL_REQUEST_TEMPLATE.md`).
+
+- Before coding, read the linked issue's checkboxes and record the declared
+  in-scope files/areas, out-of-scope/deferred items and verification in the PR
+  body.
+- Triage every human and bot review finding into one of three buckets:
+  1. **In-scope defect** — fix in this PR.
+  2. **PR regression** — fix in this PR.
+  3. **Out-of-scope or pre-existing** — open or link a follow-up issue and
+     defer it. Do not expand the PR to fix it here.
+- After **2 review/fix rounds**, pause and do a maintainer scope review instead
+  of continuing round-by-round hardening. Only in-scope defects or PR
+  regressions are fixed after that point.
+- Avoid touching shared infrastructure (schema parser/validation/migration and
+  compatibility fixtures, CLI contracts, provider protocol adapters, amendment
+  replacement paths, CI/release/sandbox-vendor machinery, etc.) unless the
+  linked issue explicitly requires it or the change is necessary for in-scope
+  work or a PR regression (including required documentation/changelog updates).
+  When such a change is necessary, keep it minimal, isolated, and tested.
+- Before each push, compare the changed files against the declared scope. If
+  unrelated areas appeared, split them into a separate issue/PR.
+- Keep one issue per PR; no opportunistic refactors or speculative hardening.
+- In PR review replies, record the disposition of every finding (fixed,
+  deferred to a linked follow-up issue, or rejected with rationale) rather than
+  silently chasing or ignoring it.
+- Consolidate overlapping follow-ups into an existing or single follow-up issue
+  rather than fragmenting deferred work into duplicate vague issues.
