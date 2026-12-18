@@ -67,6 +67,68 @@ fn push_dry_run_does_not_write() {
 }
 
 #[test]
+fn explicit_destination_push_fails_closed_for_dry_run_and_real_push() {
+    let dir = TempDir::new().unwrap();
+    let schema = r#"
+version: "1"
+project:
+  name: "routed"
+stages:
+  local:
+    providers:
+      - type: env_file
+        id: local-file
+        path: ".env.local"
+      - type: env_file
+        id: backup-file
+        path: ".env.backup"
+secrets:
+  TOKEN:
+    required: [local]
+    destinations:
+      local: backup-file
+"#;
+    let config = dir.path().join("secretweaver.yaml");
+    fs::write(&config, schema).unwrap();
+    fs::write(dir.path().join("source.env"), "TOKEN=synthetic\n").unwrap();
+
+    for (dry_run, allow_undeclared) in [(true, false), (false, false), (false, true)] {
+        let mut cmd = sw();
+        cmd.arg("push")
+            .arg("--stage")
+            .arg("local")
+            .arg("--from")
+            .arg(dir.path().join("source.env"))
+            .arg("--config")
+            .arg(&config);
+        if dry_run {
+            cmd.arg("--dry-run");
+        }
+        if allow_undeclared {
+            cmd.arg("--allow-undeclared");
+        }
+        cmd.assert()
+            .failure()
+            .code(1)
+            .stderr(predicate::str::contains("routed push is not enabled"))
+            .stderr(predicate::str::contains("no provider was contacted"));
+    }
+
+    assert!(!dir.path().join(".env.local").exists());
+    assert!(!dir.path().join(".env.backup").exists());
+
+    sw().arg("validate")
+        .arg("--stage")
+        .arg("local")
+        .arg("--config")
+        .arg(&config)
+        .assert()
+        .failure()
+        .code(1)
+        .stderr(predicate::str::contains("no provider was contacted"));
+}
+
+#[test]
 fn push_updates_existing_file() {
     let dir = TempDir::new().unwrap();
     fs::write(dir.path().join("secretweaver.yaml"), SCHEMA).unwrap();

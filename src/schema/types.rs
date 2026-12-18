@@ -52,12 +52,18 @@ pub struct StageConfig {
 pub enum ProviderConfig {
     #[serde(rename = "env_file")]
     EnvFile {
+        /// Stable provider-instance identity, required when routing is enabled.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
         path: String,
         #[serde(default = "default_true")]
         create_if_missing: bool,
     },
     #[serde(rename = "github_actions")]
     GitHubActions {
+        /// Stable provider-instance identity, required when routing is enabled.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
         repository: String,
         #[serde(default)]
         environment: Option<String>,
@@ -66,6 +72,9 @@ pub enum ProviderConfig {
     },
     #[serde(rename = "aws_secrets_manager")]
     AwsSecretsManager {
+        /// Stable provider-instance identity, required when routing is enabled.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
         region: String,
         prefix: String,
         #[serde(default)]
@@ -73,6 +82,9 @@ pub enum ProviderConfig {
     },
     #[serde(rename = "hashicorp_vault")]
     HashiCorpVault {
+        /// Stable provider-instance identity, required when routing is enabled.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
         address: String,
         path: String,
         #[serde(default)]
@@ -80,6 +92,9 @@ pub enum ProviderConfig {
     },
     #[serde(rename = "vercel")]
     Vercel {
+        /// Stable provider-instance identity, required when routing is enabled.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
         project_id: String,
         #[serde(default)]
         team_id: Option<String>,
@@ -93,6 +108,9 @@ pub enum ProviderConfig {
     },
     #[serde(rename = "shell")]
     Shell {
+        /// Stable provider-instance identity, required when routing is enabled.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
         #[serde(default = "default_shell_name")]
         name: String,
         push_command: String,
@@ -107,6 +125,18 @@ pub enum ProviderConfig {
 }
 
 impl ProviderConfig {
+    /// Stable instance identity, present only for schemas using explicit routing.
+    pub fn id(&self) -> Option<&str> {
+        match self {
+            Self::EnvFile { id, .. }
+            | Self::GitHubActions { id, .. }
+            | Self::AwsSecretsManager { id, .. }
+            | Self::HashiCorpVault { id, .. }
+            | Self::Vercel { id, .. }
+            | Self::Shell { id, .. } => id.as_deref(),
+        }
+    }
+
     pub fn type_name(&self) -> &str {
         match self {
             Self::EnvFile { .. } => "env_file",
@@ -205,6 +235,11 @@ pub struct SecretDefinition {
 
     #[serde(default)]
     pub provider_options: HashMap<String, ProviderSecretOptions>,
+
+    /// Explicit single provider instance for each stage where this secret applies.
+    /// `None` preserves legacy fan-out; `Some` opts this secret into routing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub destinations: Option<IndexMap<String, String>>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -320,12 +355,14 @@ mod tests {
     #[test]
     fn display_name_distinguishes_instances() {
         let env = ProviderConfig::EnvFile {
+            id: None,
             path: ".env.local".into(),
             create_if_missing: true,
         };
         assert_eq!(env.display_name(), "env_file (.env.local)");
 
         let gha_env = ProviderConfig::GitHubActions {
+            id: None,
             repository: "org/repo".into(),
             environment: Some("prod".into()),
             token_env_var: None,
@@ -333,6 +370,7 @@ mod tests {
         assert_eq!(gha_env.display_name(), "github_actions (org/repo/prod)");
 
         let gha_repo = ProviderConfig::GitHubActions {
+            id: None,
             repository: "org/repo".into(),
             environment: None,
             token_env_var: None,
@@ -343,6 +381,7 @@ mod tests {
         );
 
         let vercel = ProviderConfig::Vercel {
+            id: None,
             project_id: "prj_x".into(),
             team_id: None,
             target: vec![],
@@ -351,6 +390,7 @@ mod tests {
         assert_eq!(vercel.display_name(), "vercel (prj_x)");
 
         let shell = ProviderConfig::Shell {
+            id: None,
             name: "file-store".into(),
             push_command: "true".into(),
             pull_command: "echo".into(),
@@ -365,6 +405,7 @@ mod tests {
     fn display_name_falls_back_to_type_name() {
         // AWS and Vault are Phase 2.1.
         let aws = ProviderConfig::AwsSecretsManager {
+            id: None,
             region: "eu-west-1".into(),
             prefix: "sw".into(),
             profile: None,
@@ -372,6 +413,7 @@ mod tests {
         assert_eq!(aws.display_name(), "aws_secrets_manager");
 
         let vault = ProviderConfig::HashiCorpVault {
+            id: None,
             address: "https://vault".into(),
             path: "kv".into(),
             auth_method: Default::default(),

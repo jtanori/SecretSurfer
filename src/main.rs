@@ -231,11 +231,23 @@ fn load_schema(path: &str) -> Result<SecretWeaverSchema> {
 ///
 /// Returns the resolved configs alongside the orchestrator, aligned with
 /// its provider order (the push plan prints per-provider targets).
+fn schema_uses_explicit_destinations(schema: &SecretWeaverSchema) -> bool {
+    schema
+        .secrets
+        .values()
+        .any(|secret| secret.destinations.is_some())
+}
+
 fn build_orchestrator(
     schema: &SecretWeaverSchema,
     schema_dir: &Path,
     stage: &str,
 ) -> Result<(Orchestrator, Vec<ProviderConfig>, Vec<String>)> {
+    if schema_uses_explicit_destinations(schema) {
+        anyhow::bail!(
+            "this schema contains explicit provider destinations, but routed provider operations are not enabled in this milestone; no provider was contacted"
+        );
+    }
     let mut usable: Vec<Box<dyn SecretProvider>> = Vec::new();
     let mut configs: Vec<ProviderConfig> = Vec::new();
     let mut skipped: Vec<String> = Vec::new();
@@ -396,6 +408,17 @@ fn cmd_check(config: &str, format: &OutputFormat) -> Result<i32> {
                     );
                     println!("  Secrets:  {} defined", schema.secrets.len());
                     println!("  Groups:   {} defined", schema.groups.len());
+                    let routed_secrets = schema
+                        .secrets
+                        .values()
+                        .filter(|secret| secret.destinations.is_some())
+                        .count();
+                    if routed_secrets > 0 {
+                        println!(
+                            "  Routing:  {} secret(s) use explicit destinations",
+                            routed_secrets
+                        );
+                    }
 
                     match DependencyGraph::build(&schema) {
                         Ok(g) => {
@@ -708,6 +731,11 @@ async fn cmd_push(
     allow_undeclared: bool,
 ) -> Result<i32> {
     let schema = load_schema(config)?;
+    if schema_uses_explicit_destinations(&schema) {
+        anyhow::bail!(
+            "this schema contains explicit provider destinations, but routed push is not enabled in this milestone; no provider was contacted"
+        );
+    }
     let schema_dir = schema_dir(config);
     // Dry-run never touches providers (FR-PRV-7): the plan is built from
     // provider *configs* so it prints without credentials. Real pushes fan
@@ -1363,7 +1391,6 @@ fn cmd_info(config: &str) -> Result<i32> {
         );
     }
     println!();
-
     println!("  {}", "Secrets:".bold());
     let mut required_count = 0;
     let mut optional_count = 0;
@@ -1408,6 +1435,16 @@ fn cmd_info(config: &str) -> Result<i32> {
         );
         let mut provider_opts: Vec<_> = def.provider_options.iter().collect();
         provider_opts.sort_by(|a, b| a.0.cmp(b.0));
+        if let Some(destinations) = &def.destinations {
+            for (stage_name, provider_id) in destinations {
+                println!(
+                    "      {} destination: {} → {}",
+                    "↳".dimmed(),
+                    sanitize_display(stage_name),
+                    sanitize_display(provider_id)
+                );
+            }
+        }
         for (provider, opts) in provider_opts {
             let mut subopts: Vec<String> = Vec::new();
             if let Some(key_name) = &opts.key_name {

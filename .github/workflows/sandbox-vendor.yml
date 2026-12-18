@@ -1,0 +1,39 @@
+name: Update sandbox vendor archive
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "**/Cargo.lock"
+      - "**/Cargo.toml"
+      - ".github/workflows/sandbox-vendor.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sandbox-vendor
+  cancel-in-progress: false
+
+jobs:
+  update-vendor:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out default branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: 1.97.0
+      - name: Configure GitHub authentication for the isolated producer repo
+        run: gh auth setup-git
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and publish lockfile-pinned vendor archive
+        run: bash scripts/update_sandbox_vendor.sh
+        env:
+          VENDOR_REMOTE: origin
+          VENDOR_BRANCH: sandbox-vendor
+          CARGO_TERM_COLOR: always
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
