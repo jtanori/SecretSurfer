@@ -172,30 +172,6 @@ and placement change. `secretweaver info` prints the effective overrides.
 The GitHub Actions provider (#8, ADR-0017) consumes these — parse/validate/
 `info` plumbing shipped first, the provider lands with ADR-0017.
 
-## ADR-0018 — Per-secret, per-stage single provider destination
-**Status**: accepted · **Date**: 2026-12-16 · relates: issue #129
-
-Explicit routing is represented beside each secret as
-`secrets.<NAME>.destinations.<STAGE>: <PROVIDER_ID>`. The value names one
-provider instance declared by that stage or inherited through its stage
-chain. Provider instances use an optional, stable `id` field; IDs must be
-unique within the effective stage chain when routing is used. The selected
-provider is the only destination for that secret/stage. There is no implicit
-fallback to other providers and no multi-destination list in this contract.
-
-Compatibility rule: schemas without a `destinations` field retain their
-existing behavior, including current push fan-out. For schemas that opt into
-a destination for a secret/stage, a missing or invalid destination is an
-error, never legacy fan-out. This new field is subject to the existing strict
-unknown-field/version compatibility behavior, so older binaries may reject
-such schemas; the CLI/docs must explain that before migration.
-
-This is deliberately separate from ADR-0013: `provider_options` remains
-keyed by provider type and continues to configure provider-specific details;
-it does not select destinations. Explicit routes do not authorize live
-writes—the normal explicit-target, preview, and confirmation safeguards
-still apply.
-
 ## ADR-0014 — CI caching via Swatinem/rust-cache, one writer per shared key
 **Status**: accepted · **Phase**: 2 · **Date**: 2026-11-10 · **Issue**: #26
 
@@ -397,3 +373,32 @@ ignore) — visible until the port lands. The sealed-box decrypt mock test pins
 current behavior and must stay green through the port; MSRV 1.89.0 must hold.
 The exception (`security/audit-exceptions.toml`) expires within 180 days and
 must be renewed deliberately or removed by the port (ADR-0016).
+
+## ADR-0020 — Per-secret, per-stage single provider destination
+
+**Status**: accepted · **Date**: 2026-12-16 · relates: issue #129
+
+Explicit routing is represented beside each secret as
+`secrets.<NAME>.destinations.<STAGE>: <PROVIDER_ID>`. The value names one
+provider instance declared by that stage or inherited through its stage
+chain. Provider instances use an optional, stable `id` field; IDs must be
+unique within the effective stage chain when routing is used. The selected
+provider is the only destination for that secret/stage. There is no implicit
+fallback to other providers and no multi-destination list in this contract.
+
+Compatibility rule: schemas without a `destinations` field retain their
+existing behavior, including current push fan-out. For schemas that opt into
+a destination for a secret/stage, a missing or invalid destination is an
+error, never legacy fan-out. This new field is subject to the existing strict
+unknown-field/version compatibility behavior, so older binaries reject such
+schemas; schema authors must check deployed CLI versions before adopting it.
+Migration and rollback must move the schema and CLI together: never remove
+`destinations` as a downgrade shortcut, because an older CLI would silently
+resume fan-out to every provider in the stage. Restore a reviewed prior
+schema revision as a whole or upgrade the CLI instead.
+
+This is deliberately separate from ADR-0013: `provider_options` remains
+keyed by provider type and continues to configure provider-specific details;
+it does not select destinations. Explicit routes do not authorize live
+writes—the normal explicit-target, preview, and confirmation safeguards
+still apply.
