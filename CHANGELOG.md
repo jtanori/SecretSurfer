@@ -80,6 +80,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Single-destination routing schema** (#139, #142, ADR-0020): provider
+  instances may declare a unique `id`, and
+  `secrets.<NAME>.destinations.<STAGE>` selects exactly one effective provider
+  for that secret/stage through stage inheritance. Legacy schemas keep their
+  fan-out behavior; opting into `destinations` requires a complete valid map
+  for every applicable stage and never falls back to fan-out. Obsolete
+  top-level `routing:` and list-form `destinations` are rejected, and a pinned
+  pre-routing parser fixture proves older binaries fail closed on `id` and
+  `destinations`. The schema reference documents strict compatibility plus
+  safe migration/rollback (never strip `destinations` to downgrade).
+- **Confirmed-preview safe schema amendment** (#141):
+  `secretweaver::schema::amendment` prepares a complete canonically formatted
+  rewrite, redacts secret values and credentials from the preview, and
+  discloses that comments and original formatting are not preserved. Nothing
+  is written on preview-only, cancellation, EOF, invalid confirmation, failed
+  strict validation, duplicate/ambiguous input, or stale-source detection.
+  Confirmed apply revalidates the candidate, rechecks the original snapshot,
+  and replaces the file through a symlink-refusing temporary+rename path
+  (Unix pinned directory-fd walk; documented non-Unix TOCTOU residual),
+  preserving the original on pre-commit failure and the existing file mode.
+  Schema amendment is independent of `init`, `check`, and provider operations.
+
 - **Independent v0.2.0 security and release-readiness audit**:
   `docs/engineering/security-audit-2026-11-v0.2.0.md` records a NO-GO decision
   at `9f0edbe`, eleven findings (SW-01…SW-11) with fixes and acceptance
