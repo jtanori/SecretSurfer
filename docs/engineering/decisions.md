@@ -172,6 +172,30 @@ and placement change. `secretweaver info` prints the effective overrides.
 The GitHub Actions provider (#8, ADR-0017) consumes these — parse/validate/
 `info` plumbing shipped first, the provider lands with ADR-0017.
 
+## ADR-0018 — Per-secret, per-stage single provider destination
+**Status**: accepted · **Date**: 2026-12-16 · relates: issue #129
+
+Explicit routing is represented beside each secret as
+`secrets.<NAME>.destinations.<STAGE>: <PROVIDER_ID>`. The value names one
+provider instance declared by that stage or inherited through its stage
+chain. Provider instances use an optional, stable `id` field; IDs must be
+unique within the effective stage chain when routing is used. The selected
+provider is the only destination for that secret/stage. There is no implicit
+fallback to other providers and no multi-destination list in this contract.
+
+Compatibility rule: schemas without a `destinations` field retain their
+existing behavior, including current push fan-out. For schemas that opt into
+a destination for a secret/stage, a missing or invalid destination is an
+error, never legacy fan-out. This new field is subject to the existing strict
+unknown-field/version compatibility behavior, so older binaries may reject
+such schemas; the CLI/docs must explain that before migration.
+
+This is deliberately separate from ADR-0013: `provider_options` remains
+keyed by provider type and continues to configure provider-specific details;
+it does not select destinations. Explicit routes do not authorize live
+writes—the normal explicit-target, preview, and confirmation safeguards
+still apply.
+
 ## ADR-0014 — CI caching via Swatinem/rust-cache, one writer per shared key
 **Status**: accepted · **Phase**: 2 · **Date**: 2026-11-10 · **Issue**: #26
 

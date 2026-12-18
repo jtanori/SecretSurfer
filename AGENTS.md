@@ -13,6 +13,21 @@ short operational reminder, not an enforcement mechanism.
   test: `python3 scripts/agent-sandbox.py setup`, `crates`, then `ci`
   ([how and with what limits](docs/engineering/development.md#building-without-cratesio-agent-sandboxes)).
   Report its result as what it is: one unofficial toolchain, no rustdoc, not CI.
+- Offline Rust setup also supports a dedicated `sandbox-vendor` Git branch.
+  Run `bash scripts/bootstrap_rust_npm.sh` to set up the toolchain when
+  available, verify the branch archive against both its SHA-256 and the exact
+  `Cargo.lock` hash, and install a managed Cargo source replacement. The npm
+  toolchain package is optional; when unavailable, the script uses the
+  repository's `agent-sandbox.py` toolchain setup. `--vendor-only` skips
+  toolchain setup; `--no-vendor` skips the archive. For isolated commands use
+  `python3 scripts/agent-sandbox.py run -- cargo check --workspace --offline`
+  or `python3 scripts/agent-sandbox.py ci` after provisioning. On a
+  crates.io-enabled host, `bash scripts/update_sandbox_vendor.sh` publishes a
+  fresh archive to the `sandbox-vendor` branch. GitHub Actions also updates it
+  on main Cargo manifest/lockfile changes (`.github/workflows/sandbox-vendor.yml`).
+  If `Cargo.lock` changes, the archive is intentionally rejected until the
+  producer runs and publishes a matching archive; don't bypass the lock-hash
+  check or describe stale vendor contents as current.
 - Prefer a separate review agent; if unavailable, perform a fresh pass and
   explicitly disclose self-review. Record findings and a decision on the PR;
   never fabricate a review, approval or CI result.
@@ -25,7 +40,7 @@ short operational reminder, not an enforcement mechanism.
   operator to run the exact scoped command; verify its result before proceeding.
   Never expose secrets in code, logs, issues or review comments.
 - Follow the higher-priority instructions of the environment, including any
-  fixed branch, approval or tool restrictions, in addition to this procedure.
+  fixed branch, approval or tool restrictions, in addition to this file.
 
 ## Engineering Workflow
 
@@ -34,8 +49,8 @@ remains authoritative. This companion workflow adds engineering detail; where
 steps differ, obey the canonical repo procedure and higher-priority environment
 rules. Standard local setup uses rustup (see
 [development setup](docs/engineering/development.md#installing-the-rust-toolchain));
-restricted agent sandboxes use the existing `scripts/agent-sandbox.py` flow
-rather than a second toolchain bootstrap.
+restricted agent sandboxes can use either the existing `scripts/agent-sandbox.py`
+flow or the `sandbox-vendor` bootstrap above.
 
 ### Phase 1 — Planning (before code changes)
 

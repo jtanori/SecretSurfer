@@ -134,7 +134,45 @@ Unknown keys are rejected at parse time with a precise path
 (`secrets.DATABASE_URL: unknown field 'requied' (supported: …)`), at every
 level — top-level, `project`, `stages`, per-provider configuration (only
 fields valid for that provider `type`), `required_when`, `generate`,
-`provider_options` and `groups`. See ADR-0012.
+`provider_options`, `destinations` and `groups`. See ADR-0012 and ADR-0018.
+
+## Explicit per-secret destinations (issue #129)
+
+Existing schemas without explicit destinations keep their current behavior:
+`push` fans out to every effective provider in the stage. To choose one
+provider instance for one secret in one stage, give that provider an `id`
+and put a single stage-to-ID entry on the secret:
+
+```yaml
+stages:
+  production:
+    providers:
+      - type: env_file
+        id: production-file
+        path: .env.production
+      - type: github_actions
+        id: production-github
+        repository: acme/service
+        environment: production
+secrets:
+  DATABASE_URL:
+    required: [production]
+    destinations:
+      production: production-github
+```
+
+An ID identifies a provider instance (not its type) and must be unique among
+providers effective for that stage, including inherited providers. The
+selected provider is the only destination for that secret in that stage; a
+missing or invalid destination in explicit-routing use is an error, not a
+fallback to fan-out. One destination per secret/stage is supported; deliberate
+replication is outside this schema contract. `provider_options` remains
+keyed by provider type and configures provider behavior—it does not route.
+
+This field is new and strict schema validation means older binaries may reject
+schemas that use it. Check deployed CLI versions before adopting it or
+migrating a shared schema. A destination declaration does not itself authorize
+remote writes; normal preview and confirmation requirements still apply.
 
 ## Secret definition
 

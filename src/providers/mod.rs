@@ -77,6 +77,7 @@ pub fn create_provider(
         ProviderConfig::EnvFile {
             path,
             create_if_missing,
+            ..
         } => Ok(Box::new(env_file::EnvFileProvider::new(
             path.clone(),
             *create_if_missing,
@@ -85,6 +86,7 @@ pub fn create_provider(
             repository,
             environment,
             token_env_var,
+            ..
         } => {
             let var = token_env_var.clone().unwrap_or_else(|| "GITHUB_TOKEN".to_string());
             let token = std::env::var(&var).map_err(|_| {
@@ -123,6 +125,7 @@ pub fn create_provider(
             check_command,
             list_command,
             exists_command,
+            ..
         } => Ok(Box::new(shell::ShellProvider::new(
             name.clone(),
             push_command.clone(),
@@ -136,6 +139,7 @@ pub fn create_provider(
             team_id,
             target,
             token_env_var,
+            ..
         } => {
             let provider = vercel::VercelProvider::new(
                 project_id,
@@ -174,9 +178,11 @@ pub fn resolve_against_schema_dir(schema_dir: &Path, config: &ProviderConfig) ->
 
     match config {
         ProviderConfig::EnvFile {
+            id,
             path,
             create_if_missing,
         } => ProviderConfig::EnvFile {
+            id: id.clone(),
             path: resolve(path),
             create_if_missing: *create_if_missing,
         },
@@ -206,6 +212,7 @@ mod tests {
     #[test]
     fn resolves_relative_paths_against_schema_dir() {
         let cfg = ProviderConfig::EnvFile {
+            id: None,
             path: ".env.local".to_string(),
             create_if_missing: true,
         };
@@ -214,6 +221,7 @@ mod tests {
             ProviderConfig::EnvFile {
                 path,
                 create_if_missing,
+                ..
             } => {
                 assert_eq!(path, "/tmp/project/.env.local");
                 assert!(create_if_missing);
@@ -225,6 +233,7 @@ mod tests {
     #[test]
     fn keeps_absolute_paths() {
         let cfg = ProviderConfig::EnvFile {
+            id: None,
             path: "/abs/path/.env".to_string(),
             create_if_missing: false,
         };
@@ -250,6 +259,7 @@ mod tests {
     #[test]
     fn github_actions_requires_token_env_var() {
         let cfg = ProviderConfig::GitHubActions {
+            id: None,
             repository: "octocat/hello-world".to_string(),
             environment: None,
             token_env_var: Some("SW_TEST_DEFINITELY_MISSING_TOKEN".to_string()),
@@ -268,6 +278,7 @@ mod tests {
     fn github_actions_constructs_with_token() {
         std::env::set_var("SW_TEST_GHA_TOKEN", "test-token-value");
         let cfg = ProviderConfig::GitHubActions {
+            id: None,
             repository: "octocat/hello-world".to_string(),
             environment: Some("production".to_string()),
             token_env_var: Some("SW_TEST_GHA_TOKEN".to_string()),
@@ -281,6 +292,7 @@ mod tests {
     #[test]
     fn shell_constructs_with_commands() {
         let cfg = ProviderConfig::Shell {
+            id: None,
             name: "file-store".to_string(),
             push_command: "echo push".to_string(),
             pull_command: "echo pull".to_string(),
@@ -298,6 +310,7 @@ mod tests {
     #[test]
     fn unsupported_providers_are_rejected() {
         let cfg = ProviderConfig::AwsSecretsManager {
+            id: None,
             region: "us-east-1".to_string(),
             prefix: "sw".to_string(),
             profile: None,

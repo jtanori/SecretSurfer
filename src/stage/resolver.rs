@@ -93,6 +93,42 @@ pub fn effective_providers(
     Ok(providers)
 }
 
+/// Return the explicitly selected provider for a secret/stage, if this secret
+/// uses routing. `None` preserves legacy provider behavior. Performs no I/O.
+pub fn selected_provider_for_secret(
+    schema: &SecretWeaverSchema,
+    stage: &str,
+    secret: &str,
+) -> Result<Option<ProviderConfig>> {
+    let Some(definition) = schema.secrets.get(secret) else {
+        anyhow::bail!("unknown secret '{}'", secret);
+    };
+    let Some(destinations) = &definition.destinations else {
+        return Ok(None);
+    };
+    let id = destinations.get(stage).ok_or_else(|| {
+        anyhow::anyhow!(
+            "no explicit destination for secret '{}' in stage '{}'",
+            secret,
+            stage
+        )
+    })?;
+    let effective = effective_providers(schema, stage)?;
+    let matches: Vec<_> = effective
+        .iter()
+        .filter(|provider| provider.id() == Some(id.as_str()))
+        .collect();
+    match matches.as_slice() {
+        [provider] => Ok(Some((**provider).clone())),
+        [] => anyhow::bail!(
+            "provider ID '{}' is not effective for stage '{}'",
+            id,
+            stage
+        ),
+        _ => anyhow::bail!("provider ID '{}' is ambiguous for stage '{}'", id, stage),
+    }
+}
+
 /// The secrets that apply to `stage` through its inheritance chain, in
 /// schema declaration order: one `(name, is_required)` pair each, `Required`
 /// winning over `Optional` as in [`effective_requirements`] (FR-SCH-6).
@@ -121,6 +157,31 @@ mod tests {
             stages_yaml, secrets
         );
         parse_schema(&full).unwrap()
+    }
+
+    #[test]
+    fn legacy_secret_has_no_explicit_destination_and_keeps_fanout_mode() {
+        let schema = schema_with_stages(
+            "  local:\n    providers:\n      - type: env_file\n        path: .env.local\n      - type: env_file\n        path: .env.backup\n",
+            "  TOKEN:\n    required: [local]\n",
+        );
+        assert!(selected_provider_for_secret(&schema, "local", "TOKEN")
+            .unwrap()
+            .is_none());
+        assert_eq!(effective_providers(&schema, "local").unwrap().len(), 2);
+    }
+
+    #[test]
+    fn explicit_destination_can_select_an_inherited_provider() {
+        let schema = schema_with_stages(
+            "  base:\n    providers:\n      - type: env_file\n        id: base-file\n        path: .env.base\n  child:\n    inherits_from: base\n    providers:\n      - type: env_file\n        id: child-file\n        path: .env.child\n",
+            "  TOKEN:\n    required: [base]\n    destinations:\n      child: base-file\n",
+        );
+        let selected = selected_provider_for_secret(&schema, "child", "TOKEN")
+            .unwrap()
+            .unwrap();
+        assert_eq!(selected.id(), Some("base-file"));
+        assert_eq!(selected.type_name(), "env_file");
     }
 
     #[test]

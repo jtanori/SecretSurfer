@@ -13,6 +13,7 @@
 //! - stage inheritance must not contain cycles.
 
 use anyhow::{Context, Result};
+use std::collections::HashSet;
 use std::path::Path;
 
 use super::types::{SecretFormat, SecretWeaverSchema};
@@ -60,6 +61,7 @@ const KNOWN_SECRET: &[&str] = &[
     "generate",
     "tags",
     "provider_options",
+    "destinations",
 ];
 const KNOWN_CONDITIONAL: &[&str] = &["condition", "stages"];
 const KNOWN_GENERATE: &[&str] = &["type", "length", "charset"];
@@ -76,13 +78,21 @@ const KNOWN_PROVIDERS: &[&str] = &[
 
 fn provider_fields(provider_type: &str) -> Option<&'static [&'static str]> {
     match provider_type {
-        "env_file" => Some(&["type", "path", "create_if_missing"]),
-        "github_actions" => Some(&["type", "repository", "environment", "token_env_var"]),
-        "aws_secrets_manager" => Some(&["type", "region", "prefix", "profile"]),
-        "hashicorp_vault" => Some(&["type", "address", "path", "auth_method"]),
-        "vercel" => Some(&["type", "project_id", "team_id", "target", "token_env_var"]),
+        "env_file" => Some(&["type", "id", "path", "create_if_missing"]),
+        "github_actions" => Some(&["type", "id", "repository", "environment", "token_env_var"]),
+        "aws_secrets_manager" => Some(&["type", "id", "region", "prefix", "profile"]),
+        "hashicorp_vault" => Some(&["type", "id", "address", "path", "auth_method"]),
+        "vercel" => Some(&[
+            "type",
+            "id",
+            "project_id",
+            "team_id",
+            "target",
+            "token_env_var",
+        ]),
         "shell" => Some(&[
             "type",
+            "id",
             "name",
             "push_command",
             "pull_command",
@@ -168,7 +178,6 @@ fn reject_unknown_fields(yaml_str: &str) -> Result<()> {
     let root: serde_yaml::Value =
         serde_yaml::from_str(yaml_str).context("Failed to parse YAML schema")?;
     let root_map = checked_mapping(&root, KNOWN_ROOT, "secretweaver.yaml")?;
-
     if let Some(project) = field_present(root_map, "project") {
         checked_mapping(project, KNOWN_PROJECT, "project")?;
     }
@@ -223,6 +232,19 @@ fn reject_unknown_fields(yaml_str: &str) -> Result<()> {
 
             if let Some(defaults) = field_present(sm, "default") {
                 mapping_any(defaults, &format!("{}.default", path))?;
+            }
+
+            if let Some(destinations) = field_present(sm, "destinations") {
+                let dpath = format!("{}.destinations", path);
+                for (stage_name, provider_id) in entries_of(destinations, &dpath)? {
+                    if provider_id.as_str().is_none() {
+                        anyhow::bail!(
+                            "{}.{}: expected a provider instance ID string",
+                            dpath,
+                            stage_name
+                        );
+                    }
+                }
             }
 
             if let Some(po) = field_present(sm, "provider_options") {
@@ -394,6 +416,8 @@ fn validate_schema(schema: &SecretWeaverSchema) -> Result<()> {
         }
     }
 
+    validate_routing(schema)?;
+
     // Validate enum secrets have enum_values.
     for (name, def) in &schema.secrets {
         if def.format == SecretFormat::Enum && def.enum_values.is_empty() {
@@ -441,6 +465,106 @@ fn validate_schema(schema: &SecretWeaverSchema) -> Result<()> {
     }
 
     Ok(())
+}
+
+fn validate_routing(schema: &SecretWeaverSchema) -> Result<()> {
+    // Provider IDs are required only for instances actually selected by an
+    // explicit destination. Legacy schemas retain their prior requirements.
+    for (secret_name, definition) in &schema.secrets {
+        let Some(destinations) = &definition.destinations else {
+            continue;
+        };
+        for (stage_name, provider_id) in destinations {
+            if !schema.stages.contains_key(stage_name) {
+                anyhow::bail!(
+                    "secrets.{}.destinations references unknown stage '{}'",
+                    secret_name,
+                    stage_name
+                );
+            }
+            if !secret_applies_to_stage(schema, definition, stage_name)? {
+                anyhow::bail!(
+                    "secrets.{}.destinations.{} is not an applicable stage for this secret",
+                    secret_name,
+                    stage_name
+                );
+            }
+            validate_provider_target(schema, secret_name, stage_name, provider_id)?;
+        }
+        for stage_name in schema.stages.keys() {
+            if secret_applies_to_stage(schema, definition, stage_name)?
+                && !destinations.contains_key(stage_name)
+            {
+                anyhow::bail!(
+                    "secrets.{}.destinations.{} is required because this secret applies to that stage",
+                    secret_name,
+                    stage_name
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_provider_target(
+    schema: &SecretWeaverSchema,
+    secret_name: &str,
+    stage_name: &str,
+    provider_id: &str,
+) -> Result<()> {
+    let effective = crate::stage::resolver::effective_providers(schema, stage_name)?;
+    let mut ids = HashSet::new();
+    for provider in &effective {
+        if let Some(id) = provider.id() {
+            if !ids.insert(id) {
+                anyhow::bail!(
+                    "stage '{}' has duplicate effective provider ID '{}'",
+                    stage_name,
+                    id
+                );
+            }
+        }
+    }
+    if !ids.contains(provider_id) {
+        anyhow::bail!(
+            "secrets.{}.destinations.{} references provider ID '{}' that is missing or not effective for that stage",
+            secret_name,
+            stage_name,
+            provider_id
+        );
+    }
+    let valid = provider_id.len() <= 64
+        && !provider_id.is_empty()
+        && provider_id.as_bytes()[0].is_ascii_alphanumeric()
+        && provider_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b == b'.');
+    if !valid {
+        anyhow::bail!(
+            "provider ID '{}' must start with an ASCII letter or digit and contain only letters, digits, '.', '_' or '-' (max 64 characters)",
+            provider_id
+        );
+    }
+    Ok(())
+}
+
+fn secret_applies_to_stage(
+    schema: &SecretWeaverSchema,
+    definition: &super::types::SecretDefinition,
+    stage: &str,
+) -> Result<bool> {
+    let chain = crate::stage::resolver::inheritance_chain(schema, stage)?;
+    Ok(definition
+        .required
+        .iter()
+        .chain(&definition.optional)
+        .any(|declared| chain.iter().any(|inherited| inherited == declared))
+        || definition.required_when.iter().any(|requirement| {
+            requirement
+                .stages
+                .iter()
+                .any(|declared| chain.iter().any(|inherited| inherited == declared))
+        }))
 }
 
 #[cfg(test)]
@@ -780,6 +904,180 @@ secrets:
     max_length: 16
 "#;
         assert!(parse_schema(yaml).is_err());
+    }
+
+    #[test]
+    fn explicit_destination_selects_one_named_provider_instance() {
+        let yaml = r#"
+version: "1"
+project:
+  name: test
+stages:
+  local:
+    providers:
+      - type: env_file
+        id: local-file
+        path: .env
+      - type: env_file
+        id: backup-file
+        path: .env.backup
+secrets:
+  TOKEN:
+    required: [local]
+    destinations:
+      local: backup-file
+"#;
+        let schema = parse_schema(yaml).unwrap();
+        let target =
+            crate::stage::resolver::selected_provider_for_secret(&schema, "local", "TOKEN")
+                .unwrap()
+                .unwrap();
+        assert_eq!(target.id(), Some("backup-file"));
+    }
+
+    #[test]
+    fn explicit_destination_requires_every_applicable_stage() {
+        let yaml = r#"
+version: "1"
+project:
+  name: test
+stages:
+  local:
+    providers:
+      - type: env_file
+        id: local-file
+        path: .env
+  production:
+    providers:
+      - type: env_file
+        id: prod-file
+        path: .env.production
+secrets:
+  TOKEN:
+    required: [local, production]
+    destinations:
+      local: local-file
+"#;
+        let err = parse_schema(yaml).unwrap_err().to_string();
+        assert!(err.contains("destinations.production"), "{err}");
+    }
+
+    #[test]
+    fn explicit_destination_rejects_unknown_provider_id() {
+        let yaml = r#"
+version: "1"
+project:
+  name: test
+stages:
+  local:
+    providers:
+      - type: env_file
+        id: local-file
+        path: .env
+secrets:
+  TOKEN:
+    required: [local]
+    destinations:
+      local: missing-provider
+"#;
+        let err = parse_schema(yaml).unwrap_err().to_string();
+        assert!(
+            err.contains("missing or not effective for that stage"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn explicit_destination_rejects_provider_not_effective_for_stage() {
+        let yaml = r#"
+version: "1"
+project:
+  name: test
+stages:
+  local:
+    providers:
+      - type: env_file
+        id: local-file
+        path: .env
+  production:
+    providers:
+      - type: env_file
+        id: prod-file
+        path: .env.production
+secrets:
+  TOKEN:
+    required: [production]
+    destinations:
+      production: local-file
+"#;
+        let err = parse_schema(yaml).unwrap_err().to_string();
+        assert!(err.contains("not effective for that stage"), "{err}");
+    }
+
+    #[test]
+    fn destinations_do_not_change_provider_options_type_keying() {
+        let yaml = r#"
+version: "1"
+project:
+  name: test
+stages:
+  production:
+    providers:
+      - type: github_actions
+        id: production-github
+        repository: org/repo
+secrets:
+  API_KEY:
+    required: [production]
+    destinations:
+      production: production-github
+    provider_options:
+      github_actions:
+        scope: repository
+        key_name: API_KEY_FOR_CI
+"#;
+        let schema = parse_schema(yaml).unwrap();
+        assert_eq!(
+            schema.secrets["API_KEY"].provider_options["github_actions"]
+                .scope
+                .as_deref(),
+            Some("repository")
+        );
+    }
+
+    #[test]
+    fn reject_obsolete_top_level_routing_block() {
+        let yaml = MINIMAL.replace("secrets:", "routing:\n  version: \"1\"\nsecrets:");
+        let err = parse_schema(&yaml).unwrap_err().to_string();
+        assert!(err.contains("unknown field 'routing'"), "{err}");
+    }
+
+    #[test]
+    fn reject_duplicate_effective_provider_ids() {
+        let yaml = r#"
+version: "1"
+project:
+  name: test
+stages:
+  local:
+    providers:
+      - type: env_file
+        id: same
+        path: .env
+      - type: env_file
+        id: same
+        path: .env.backup
+secrets:
+  TOKEN:
+    required: [local]
+    destinations:
+      local: same
+"#;
+        let err = parse_schema(yaml).unwrap_err().to_string();
+        assert!(
+            err.contains("duplicate effective provider ID 'same'"),
+            "{err}"
+        );
     }
 
     #[test]

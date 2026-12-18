@@ -103,14 +103,13 @@ Never invent values for write-only/withheld records. Handle duplicate names,
 differing scopes, partial permissions and provider conflicts explicitly.
 A schema change is opt-in and previewed; no remote write is implied.
 
-For an existing YAML document, preserve comments and unrelated settings. If
-safe preservation cannot be guaranteed for a document's YAML features,
-refuse the in-place edit rather than silently rewriting, dropping comments,
-or changing meanings; offer a guided, explicitly confirmed safe migration
-or alternative without making the user learn YAML. A migration must protect
-the original, show what changes, and refuse ambiguous semantics. This needs
-an explicit implementation choice and tests; plain serde deserialize/
-serialize alone is not sufficient evidence.
+For an existing YAML document, prefer preserving comments and unrelated
+settings. A schema rewrite that does not preserve comments is acceptable only
+when the user sees a clear preview of the complete proposed rewrite and
+explicitly confirms it; never silently drop comments or change meanings.
+Protect the original, refuse ambiguous semantics, and test both preservation
+and confirmed-rewrite paths. Plain serde deserialize/serialize alone is not
+sufficient evidence of safe editing.
 
 ### 3. Add, set, inspect and remove one secret
 
@@ -118,7 +117,7 @@ Provide an approachable guided workflow, tentatively `secretweaver add` and
 single-secret management commands. Exact command names/flags are to be
 finalized before implementation. The user can:
 
-- define a name, stages and destination(s) without editing YAML;
+- define a name, stages and one destination per stage without editing YAML;
 - enter a value through a hidden prompt, provide it via stdin, generate one,
   or mark it unavailable and fill it later; never put secrets in argv,
   shell history, schema metadata, output or logs by default;
@@ -130,15 +129,37 @@ finalized before implementation. The user can:
   deletion is an explicit destructive action naming every destination,
   requiring confirmation, and respecting each provider's capabilities.
 
-The wizard must persist per-secret, per-stage destination choices. This
-requires a reviewed schema/orchestration design: provider **instances**, not
-just provider types, need stable unambiguous identity, including inherited
-providers and multiple instances of the same type. Existing schemas with no
-routing must retain their present behavior; a newly explicit route must
-never silently fan out to other destinations. Explain older-client/schema
+The schema stores one explicit destination per secret per stage, beside the
+secret definition, using the provider instance's `id` as a readable name:
+
+```yaml
+stages:
+  production:
+    providers:
+      - type: env_file
+        id: prod-env
+        path: .env.production
+secrets:
+  DATABASE_URL:
+    required: [production]
+    destinations:
+      production: prod-env
+```
+
+A destination identifies one provider **instance**, not a provider type, so
+multiple instances of the same type and inherited instances remain
+unambiguous. The destination must name a provider effective for that stage.
+An explicit destination means that secret is sent only to that instance;
+it never silently fans out. Multi-destination replication is intentionally
+not part of this simple contract. Existing schemas without `destinations`
+retain their present behavior. When a schema opts into an explicit
+destination for a secret/stage, an absent destination is an error for that
+secret/stage—not a fallback to fan-out. Explain older-client/schema
 compatibility before introducing fields that older strict parsers reject.
 Do not silently change existing `push` semantics or treat a write-only value
-as unchanged merely because its name exists.
+as unchanged merely because its name exists. `provider_options` remains
+backward-compatible and keyed by provider type; it is not the routing
+mechanism.
 
 Provider writes are not a cross-provider transaction. Show partial success,
 name failures, exit nonzero, and offer a safe retry/reconciliation path;
@@ -175,22 +196,30 @@ all-or-nothing transaction unless the implementation actually guarantees it.
    files with names and safe empty/placeholder values only, never actual
    provider/local values or schema defaults/examples copied blindly. Preview
    and avoid overwriting an existing file without an explicit choice.
-2. **Doctor.** Provide actionable local setup diagnostics and an explicitly
-   opted-in remote read/connectivity check. Never create/update/delete test
-   secrets. Report permission coverage as unknown where it cannot be proved
-   read-only; do not print credentials. A shell adapter's commands are
-   arbitrary and must not be executed automatically under a promise of
-   read-only behavior.
-3. **Per-provider drift/status.** Report each destination separately rather
-   than treating the union of provider keys as complete. Distinguish
-   missing/present/unknown and unreadable values; do not claim equal or
-   unchanged for write-only values. Preserve existing `diff` exit behavior
-   by default; introduce any CI-failing drift mode explicitly and document
-   its exit codes. Relates to existing #16.
-4. **Single-secret operations.** The guided add/set/inspect/remove journey
-   in §3 is the fourth essential, not a second competing implementation.
-   Respect unsupported provider operations and require separate confirmation
-   for remote deletes.
+2. **Doctor (#18).** Keep the local diagnostic command actionable and
+   implement its stated checks: stage provider `health_check`s, PATH/binary
+   resolution, Rust/MSRV, writable output paths, and Git presence. Support
+   JSON, remediation hints, and exit 0/1. Remote checks are explicitly
+   selected/consented and must not create, update, or delete test secrets.
+   Do not claim shell adapters are read-only or run arbitrary shell commands
+   automatically. Document any check that cannot safely be completed.
+3. **Drift (#16).** Preserve the issue's created/updated/unchanged JSON arrays
+   and compact human summary. Compare values only where both sides actually
+   expose readable values. For masked/write-only providers, report only
+   created/extra presence information as the issue requires—never label a
+   value updated or unchanged without comparing it. Keep unknown/withheld
+   distinct from absent, and scope comparisons to the selected source and
+   destination rather than the provider union. Preserve existing `diff`
+   behavior unless the issue's accepted interface explicitly changes it.
+4. **Policies (#75) and single-secret operations.** Keep #75's configurable
+   write policy per provider block with Phase 2 behavior as the default, and
+   report conflicting values among readable providers as an explicit error
+   without printing values. Define how policies interact with explicit
+   single-provider destinations; routing must not silently replace or erase
+   the policy contract for legacy multi-provider stages. The guided
+   add/set/inspect/remove journey in §3 is part of this same scope. Respect
+   unsupported operations and require separate confirmation for remote
+   deletes.
 
 No execution-with-secrets command in this iteration. Do not add new AWS,
 Vault, or Vercel branch-scoped support under cover of onboarding.
@@ -213,20 +242,60 @@ Vault, or Vercel branch-scoped support under cover of onboarding.
   existing `push --dry-run`, and release security guards. Any intentional
   breaking change requires a specific review and migration plan.
 
+## Follow-up issue breakdown (parent: #129)
+
+The parent scope is split into five reviewable child issues. These are work
+packages, not a reduction of #129's acceptance criteria; #129 remains open
+until every child is complete and the existing #18, #16, and #75 acceptance
+criteria are also satisfied.
+
+1. **#139 — Single-destination routing schema and resolver.** Shared parser,
+   validation, compatibility, no-I/O resolution, and fail-closed integration.
+   This is the routing foundation; no routed execution is implied.
+2. **#141 — Confirmed-preview safe schema amendment.** Separate editor work:
+   preview the complete proposed schema with values redacted, require explicit
+   confirmation, protect/validate the original, and test safe replacement.
+3. **#137 — Local-first setup, project import, and remote discovery.** Build
+   on existing local init behavior; selected-file consent and optional,
+   explicitly targeted names/metadata discovery. Depends on #141 for edits to
+   existing schemas.
+4. **#140 — Safe dotenv import and example-file workflows.** Complete existing
+   `import-env` and `example` behavior, including preview/confirmation,
+   conflicts, and filesystem/redaction coverage. Uses #141's editing and
+   filesystem-safety contracts where applicable.
+5. **#138 — Single-secret lifecycle and route-aware mutations.** Add/set/
+   inspect/remove and single-destination writes/deletes, with partial-failure
+   and provider-target safeguards. Depends on #139 and #141, and must preserve
+   #75's policy behavior.
+
+Suggested order: #139, then #141; #137 and #140 can proceed once #141's editor
+contract is stable; #138 follows #139/#141 and coordinates with #75.
+
+Existing issues **#18 (doctor), #16 (drift), and #75 (provider policies)**
+remain the authoritative issue records for those acceptance criteria; do not
+create duplicate replacements or mark #129 complete until they are met. Final
+integration verifies all five child issues plus these three existing issue
+scopes together.
+
 ## Batched execution and acceptance
 
 Keep the existing draft PR/branch and batch work to minimize review rounds;
 these are internal milestones, not instructions to open new branches or
 PRs. First review this proposal and settle the decisions below. Then:
 
-1. **Freeze the design and test contracts:** UI flows, routing/schema
-   compatibility, destination identities, prompting and non-TTY behavior,
-   merge/conflict/deletion rules, and failure/exit-code semantics. Prepare
-   named regression tests and representative safe fixtures first.
-2. **Build the shared safe core:** discovery adapters, names-only plan,
-   schema-preserving editing, explicit routing and safe dotenv merge. Test
-   legacy-schema compatibility before wiring all user interfaces.
-3. **Implement guided flows and essentials together:** local-first init,
+1. **Freeze the design and test contracts:** the explicit routing contract
+   is one provider instance per secret/stage, named by provider `id` beside
+   the secret; absent destinations never fall back to fan-out, while schemas
+   without destinations retain legacy behavior. Also settle prompting and
+   non-TTY behavior, merge/conflict/deletion rules, and failure/exit-code
+   semantics. Prepare named regression tests and representative safe
+   fixtures first.
+2. **Build the shared safe core and checkpoint:** names-only plan,
+   schema-preserving editing contract, explicit single-destination routing
+   contract, and safe dotenv merge. Test legacy-schema compatibility before
+   wiring user flows. Pause for review at this milestone.
+3. **After checkpoint approval, implement guided flows and essentials
+   together:** local-first init,
    existing-setup import, single-secret lifecycle, file/stdin import,
    example generation, doctor, and per-provider drift. Update CLI help,
    tutorials, reference docs and changelog in the same reviewable batch.
