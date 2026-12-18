@@ -175,7 +175,7 @@ mod tests {
     fn explicit_destination_can_select_an_inherited_provider() {
         let schema = schema_with_stages(
             "  base:\n    providers:\n      - type: env_file\n        id: base-file\n        path: .env.base\n  child:\n    inherits_from: base\n    providers:\n      - type: env_file\n        id: child-file\n        path: .env.child\n",
-            "  TOKEN:\n    required: [base]\n    destinations:\n      child: base-file\n",
+            "  TOKEN:\n    required: [base]\n    destinations:\n      base: base-file\n      child: base-file\n",
         );
         let selected = selected_provider_for_secret(&schema, "child", "TOKEN")
             .unwrap()
