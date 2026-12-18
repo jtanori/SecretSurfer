@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **Removed `serde_yaml` dependency, eliminating RUSTSEC-2024-0449** (#121):
+  Migrated schema parsing to `yaml_serde` (the official YAML organization's
+  actively maintained fork). The `unsafe-libyaml` transitive dependency is
+  removed; `cargo audit` no longer reports the informational advisory about
+  the unmaintained libyaml binding. The migration uses Cargo package renaming
+  for drop-in compatibility: all `use serde_yaml::` imports continue to work
+  unchanged.
+
 ### Fixed
 
 - **Release workflow provenance and CI configuration** (#73): set the
