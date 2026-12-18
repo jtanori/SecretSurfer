@@ -562,7 +562,7 @@ mod platform {
             file.write_all(content).with_context(|| {
                 format!("Could not write temporary schema for {}", path.display())
             })?;
-            file.set_permissions(std::fs::Permissions::from_mode(u32::from(mode)))
+            file.set_permissions(std::fs::Permissions::from_mode(mode as u32))
                 .with_context(|| format!("Could not preserve mode for {}", path.display()))?;
             file.sync_all().with_context(|| {
                 format!("Could not sync temporary schema for {}", path.display())
