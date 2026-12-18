@@ -530,7 +530,7 @@ mod platform {
             return Ok(false);
         }
 
-        let mode = (parent.leaf_metadata()?.st_mode & 0o777) as u32;
+        let mode = parent.leaf_metadata()?.st_mode & 0o777;
         let (temp_file, temp_name) = parent.create_temp()?;
         let mut cleanup = TempCleanup {
             parent: &parent,
