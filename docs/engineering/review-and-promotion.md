@@ -89,7 +89,10 @@ verification and evidence, deviations, dependencies, N/A reasons,
 risk/security/compatibility, rollback and reviewer guidance. Use a closing
 keyword only when the whole linked issue is addressed. Record the head and base
 SHAs and request a separate agent review where available. No PR filing or merge
-authorization is implied by this document.
+authorization is implied by this document. `.github/workflows/pr-scope.yml`
+mechanically checks this linked-issue closing keyword and the required
+scope-contract headings; a failing check still blocks promotion even though
+server-side branch protection is deferred.
 
 ## Gate C: reviewer
 
