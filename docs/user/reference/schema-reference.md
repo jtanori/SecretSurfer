@@ -134,7 +134,7 @@ Unknown keys are rejected at parse time with a precise path
 (`secrets.DATABASE_URL: unknown field 'requied' (supported: …)`), at every
 level — top-level, `project`, `stages`, per-provider configuration (only
 fields valid for that provider `type`), `required_when`, `generate`,
-`provider_options`, `destinations` and `groups`. See ADR-0012 and ADR-0018.
+`provider_options`, `destinations` and `groups`. See ADR-0012 and ADR-0020.
 
 ## Explicit per-secret destinations (issue #129)
 
@@ -169,10 +169,33 @@ fallback to fan-out. One destination per secret/stage is supported; deliberate
 replication is outside this schema contract. `provider_options` remains
 keyed by provider type and configures provider behavior—it does not route.
 
-This field is new and strict schema validation means older binaries may reject
-schemas that use it. Check deployed CLI versions before adopting it or
-migrating a shared schema. A destination declaration does not itself authorize
-remote writes; normal preview and confirmation requirements still apply.
+This field is new and strict schema validation means older binaries reject
+schemas that use `id` or `destinations` (they report an unknown field rather
+than silently ignoring routing). Check every CLI version that reads a shared
+schema before adopting it.
+
+### Migrating and rolling back routing schemas
+
+- **Migrate deliberately:** add provider `id` values first, then give each
+  routed secret a complete `destinations` map for every stage where it applies
+  (required, optional, or conditional, including inherited stages). Upgrade
+  every CLI that may read the schema before relying on routing; an older CLI
+  rejects the routed schema rather than silently writing to every provider.
+  Preview the complete proposed rewrite and confirm it explicitly.
+- **Roll back schema and CLI together:** an older CLI must reject routed
+  schemas. Do **not** delete `destinations` (or `id`) as a downgrade shortcut
+  to make an older binary accept the file: removing a secret's `destinations`
+  opts it back into legacy fan-out to every effective provider in the stage,
+  which can silently change where secrets are written. Restore the complete
+  reviewed pre-migration schema revision alongside the corresponding CLI, or
+  upgrade the CLI instead.
+- **Compatibility is strict, not best-effort:** there is no ignore-unknown
+  mode. If mixed CLI versions must read the same schema, keep routing out of
+  that schema until all clients are upgraded.
+
+A destination declaration does not itself authorize remote writes; normal
+preview and confirmation requirements still apply. Schema amendment previews
+redact values and require explicit confirmation before replacing the file.
 
 ## Secret definition
 

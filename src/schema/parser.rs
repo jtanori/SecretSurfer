@@ -1053,6 +1053,36 @@ secrets:
     }
 
     #[test]
+    fn reject_list_form_destinations() {
+        let yaml = r#"
+version: "1"
+project:
+  name: test
+stages:
+  local:
+    providers:
+      - type: env_file
+        id: local-file
+        path: .env
+secrets:
+  TOKEN:
+    required: [local]
+    destinations:
+      - local-file
+"#;
+        let err = parse_schema(yaml).unwrap_err().to_string();
+        assert!(err.contains("destinations"), "{err}");
+        assert!(err.contains("expected a mapping"), "{err}");
+
+        let per_stage_list = yaml.replace("- local-file", "local: [local-file]");
+        let err = parse_schema(&per_stage_list).unwrap_err().to_string();
+        assert!(
+            err.contains("expected a provider instance ID string"),
+            "{err}"
+        );
+    }
+
+    #[test]
     fn reject_duplicate_effective_provider_ids() {
         let yaml = r#"
 version: "1"
