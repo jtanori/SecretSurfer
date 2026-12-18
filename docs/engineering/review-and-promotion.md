@@ -51,8 +51,11 @@ and immediately before merge:
 ## Gate A: author, before a ready PR
 
 - [ ] Read the linked issue, criteria, relevant design/ADRs and affected callers.
-      State scope and plan; identify deviations and overlaps. Split unrelated or
-      unreasonably large work, or explain why it must remain together.
+      Declare the scope contract in the PR body: linked issue and acceptance
+      criteria, in-scope files/areas, out-of-scope/deferred follow-ups, and
+      verification. State plan, deviations and overlaps. Keep one issue per PR;
+      split unrelated or unreasonably large work, or explain why it must remain
+      together. Compare changed files with the declaration before each push.
 - [ ] Review the entire diff and untracked files for mistakes, secrets, unrelated
       work and generated artifacts. Integrate the base as above.
 - [ ] Check correctness, edge cases, failure handling, consistent architecture
@@ -79,12 +82,17 @@ and immediately before merge:
 
 ## Gate B: file the PR
 
-Use the existing PR template and a Conventional Commit-style title. Include
-what/why, issue and criteria mapping, deviations, dependencies, evidence and
-N/A reasons, risk/security/compatibility, rollback and reviewer guidance.
-Use a closing keyword only when the whole issue is addressed. Record the head
-and base SHAs and request a separate agent review where available. No PR filing
-or merge authorization is implied by this document.
+Use the existing PR template and a Conventional Commit-style title. Fill in the
+linked issue and closing keyword, issue acceptance criteria, declared in-scope
+files/areas, out-of-scope/deferred items (with follow-up issue links),
+verification and evidence, deviations, dependencies, N/A reasons,
+risk/security/compatibility, rollback and reviewer guidance. Use a closing
+keyword only when the whole linked issue is addressed. Record the head and base
+SHAs and request a separate agent review where available. No PR filing or merge
+authorization is implied by this document. `.github/workflows/pr-scope.yml`
+mechanically checks this linked-issue closing keyword and the required
+scope-contract headings; a failing check still blocks promotion even though
+server-side branch protection is deferred.
 
 ## Gate C: reviewer
 
@@ -110,10 +118,37 @@ Perform a fresh pass rather than relying on author attestations:
 
 Post actionable findings as line-level PR review comments where possible, or a
 summary for cross-cutting issues. Give severity, impact and a concrete remedy or
-test; distinguish blockers from suggestions. The author fixes or explicitly
-negotiates findings; the reviewer verifies fixes before resolving conversations.
-A failed comment is not a posted comment. Re-review substantive changes and
-refresh the decision after head/base changes.
+test; distinguish blockers from suggestions. Classify every human and bot
+finding into one of three scope buckets before action:
+
+1. **In-scope defect** — missing or broken acceptance criterion, correctness
+   bug, panic risk, missing test or security flaw in the linked scope. Fix in
+   this PR and add a regression test.
+2. **PR regression** — behavior that worked before this PR and broke in it.
+   Fix in this PR and add a regression test; update the declared scope if the
+   fix touches files beyond the original list.
+3. **Out-of-scope or pre-existing** — new feature, speculative abstraction,
+   unrelated refactor, pre-existing bug or unrelated hardening. Do not expand
+   the PR; open or link a follow-up issue and defer it, or reject a false
+   positive with concise file/line or compiler evidence.
+
+After **2 review/fix rounds**, pause and request a maintainer scope review
+instead of continuing round-by-round hardening. After that point, fix only
+in-scope defects or PR regressions; other findings need scope approval or a
+follow-up issue. Record the disposition of every finding in review replies:
+fixed, deferred to a linked follow-up issue, or rejected with rationale. Do not
+silently chase or ignore findings. Consolidate overlapping follow-ups into one
+existing or new issue rather than fragmenting deferred work.
+
+Avoid touching shared infrastructure (schema parser/validation/migration and
+compatibility fixtures, CLI contracts, provider protocol adapters, amendment
+replacement paths, CI/release/sandbox-vendor machinery, etc.) unless the linked
+issue explicitly requires it or the change is necessary for in-scope work or a
+PR regression (including required documentation/changelog updates). Keep such
+changes minimal, isolated and tested. The author fixes or explicitly negotiates
+findings; the reviewer verifies fixes before resolving conversations. A failed
+comment is not a posted comment. Re-review substantive changes and refresh the
+decision after head/base changes.
 
 Post a decision: `changes requested`, `blocked/needs information`, or
 `mergeable subject to gates`, including reviewer identity/mode (separate agent
