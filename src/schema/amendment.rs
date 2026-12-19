@@ -550,7 +550,12 @@ mod platform {
             return Ok(false);
         }
 
-        let mode = parent.leaf_metadata()?.st_mode & 0o777;
+        let raw_mode = parent.leaf_metadata()?.st_mode & 0o777;
+        // st_mode is u32 on Linux but u16 on macOS; convert to u32 for Permissions::from_mode
+        #[cfg(target_os = "macos")]
+        let mode = raw_mode as u32;
+        #[cfg(not(target_os = "macos"))]
+        let mode = raw_mode;
         let (temp_file, temp_name) = parent.create_temp()?;
         let mut cleanup = TempCleanup {
             parent: &parent,
