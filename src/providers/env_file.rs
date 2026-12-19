@@ -223,7 +223,7 @@ fn trailing_comment(raw_line: &str) -> Option<&str> {
 /// key's own line is rewritten via `format_line` (preserving `export`);
 /// lines of deleted keys are removed; new keys are appended at the end;
 /// `# Managed by SecretWeaver` is first, exactly once (inserted if absent).
-fn merge_rewrite(existing: &str, entries: &[Entry]) -> Result<String, ProviderError> {
+pub fn merge_rewrite(existing: &str, entries: &[Entry]) -> Result<String, ProviderError> {
     // A duplicate key inside `entries` cannot be written faithfully: the
     // first occurrence would win and the rest would vanish silently.
     let mut keys = std::collections::HashSet::new();

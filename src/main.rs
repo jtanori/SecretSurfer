@@ -1776,7 +1776,7 @@ async fn cmd_import_env(
     overwrite_keys: Option<String>,
     no_confirm: bool,
 ) -> Result<i32> {
-    use secretweaver::providers::env_file::parse_entries;
+    use secretweaver::providers::env_file::{merge_rewrite, parse_entries};
     use std::fs;
     use std::io::{stdin, BufReader, Read};
     use std::path::Path;
@@ -1925,42 +1925,15 @@ async fn cmd_import_env(
         }
     }
 
-    // Prepare content for writing
-    let mut content = String::new();
-    if existing_entries.is_empty() && added_count > 0 {
-        content.push_str("# Managed by SecretWeaver\n\n");
-    }
-    for entry in &entries_to_write {
-        // Format the entry preserving export prefix and value quoting
-        let mut line = String::new();
-        if entry.exported {
-            line.push_str("export ");
-        }
-        line.push_str(&entry.key);
-        line.push('=');
-        // Always double-quote values that need it (contain spaces, newlines, quotes, #, etc.)
-        let needs_quotes =
-            entry.value.contains([' ', '\t', '\n', '"', '#', '=']) || entry.value.is_empty();
-        if needs_quotes {
-            let escaped = entry
-                .value
-                .replace('\\', "\\\\")
-                .replace('"', "\\\"")
-                .replace('\n', "\\n")
-                .replace('\t', "\\t")
-                .replace('\r', "\\r");
-            line.push('"');
-            line.push_str(&escaped);
-            line.push('"');
-        } else {
-            line.push_str(&entry.value);
-        }
-        if entry.exported && entry.value.starts_with("export ") {
-            // Already handled
-        }
-        content.push_str(&line);
-        content.push('\n');
-    }
+    // Prepare content for writing using merge_rewrite to preserve comments and formatting
+    let existing_content = if target_path.exists() {
+        fs::read_to_string(&target_path)?
+    } else {
+        String::new()
+    };
+
+    let content = merge_rewrite(&existing_content, &entries_to_write)
+        .map_err(|e| anyhow::anyhow!("Failed to merge rewrite: {}", e))?;
 
     // Write using safe atomic replacement (same pattern as example command)
     let parent = target_path.parent().unwrap_or(Path::new("."));
