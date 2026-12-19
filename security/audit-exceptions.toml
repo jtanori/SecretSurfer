@@ -46,34 +46,9 @@
 #
 # ── Current state ───────────────────────────────────────────────────────
 # No advisory is being suppressed: `cargo audit` reports zero vulnerabilities
-# against the committed Cargo.lock, and the two informational advisories
-# below are acknowledged, not silenced.
-
-[[exceptions]]
-id = "RUSTSEC-2024-0449"
-crate = "unsafe-libyaml"
-kind = "unmaintained"
-action = "acknowledge"
-owner = "@jtanori"
-added = "2026-11-10"
-expires = "2027-02-08"
-tracking = "https://github.com/jtanori/SecretSurfer/issues/121"
-rationale = """
-`unsafe-libyaml` 0.2.11 was archived upstream on 2024-03-25 and reaches this
-crate only through `serde_yaml` 0.9.34, which is itself deprecated. The
-advisory is informational (the crate is unmaintained): it asserts no
-exploitable defect, and the only other advisory against this crate
-(RUSTSEC-2023-0075, unaligned u64 write on sub-64-bit platforms) is already
-patched in 0.2.11, so `cargo audit` does not report it either. Removing the
-warning means replacing the YAML stack (a safe-Rust parser, or moving schema
-parsing off serde_yaml) — a migration with its own compatibility risk, not a
-version bump, and not something to sneak into a dependency PR. Acknowledged
-rather than ignored: the warning stays visible in every CI log until the
-migration lands or this record expires, whichever comes first. Removal work
-is scheduled and tracked by issue #121 (the `tracking` field, maintainer
-2026-11-19): moving schema parsing off `serde_yaml` to a maintained YAML
-stack. Landing that issue (or this record's expiry) ends the exception.
-"""
+# against the committed Cargo.lock. One informational advisory is
+# acknowledged below; the serde_yaml/unsafe-libyaml advisory (RUSTSEC-2024-0449)
+# was resolved by migrating to yaml_serde (issue #121).
 
 [[exceptions]]
 id = "RUSTSEC-2021-0137"

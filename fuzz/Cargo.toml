@@ -17,7 +17,7 @@ arbitrary = { version = "1", features = ["derive"] }
 # The `parse_schema` target re-serializes what it parsed and compares the two
 # through serde_json (whose maps are sorted, so the comparison is stable).
 serde_json = "1"
-serde_yaml = "0.9"
+serde_yaml = { package = "yaml_serde", version = "0.10" }
 
 [dependencies.secretweaver]
 path = ".."

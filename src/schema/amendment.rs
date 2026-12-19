@@ -29,6 +29,43 @@
 //! extended attributes are not copied. On non-Unix platforms the symlink check
 //! and replacement degrade to check-then-write with a documented TOCTOU
 //! residual and best-effort durability.
+//!
+//! ## Known residuals (accepted trade-offs for v0.2.0)
+//!
+//! Two specific scenarios are not prevented by the current design; they
+//! require a malicious or buggy co-writer with write access to the schema's
+//! parent directory. They are documented here for transparency and tracked in
+//! issue #146.
+//!
+//! 1. **Approval on bytes, not file instance** — The confirmation applies to
+//!    a snapshot of the file's bytes. After preparation the library releases
+//!    the directory handle and re-resolves the path at apply. If the target
+//!    file is replaced by another regular file with *identical schema bytes*
+//!    before `apply_confirmed` runs, the replacement succeeds and reports
+//!    `Applied`, even though the confirmed file instance is not the one
+//!    written. The final byte comparison and `O_NOFOLLOW` checks do not detect
+//!    this because the successor has the same content.
+//!
+//! 2. **Success reporting without atomic compare-and-swap** — The Unix
+//!    replacement commits by `renameat` using the destination name. The final
+//!    re-read checks the destination path, not that the inode matches the
+//!    staged temporary file. A co-writer with directory access could replace
+//!    the staged file in the pinned parent after `create_temp` but before
+//!    `renameat`, causing the library to install content the confirmer never
+//!    saw, while still reporting `Applied`. Exclusive creation (`O_EXCL`)
+//!    protects the initial open, but the staged file is closed before the
+//!    rename, and the final check reads only the destination path.
+//!
+//! These residuals are accepted as known limitations for v0.2.0 because:
+//! - They require a malicious/buggy co-writer with write access to the
+//!   schema directory (outside the library's trust boundary).
+//! - Mitigation (atomic compare-and-swap via `renameat2`/`RENAME_EXCHANGE`
+//!   or `O_TMPFILE` + `linkat`) is platform-specific, adds significant
+//!   complexity, and does not eliminate the need for caller-side writer
+//!   coordination in shared directories.
+//! - The documented guarantees already state that replacement is not an
+//!   atomic compare-and-swap and that callers needing protection from
+//!   concurrent edits must coordinate writers.
 
 use std::collections::HashSet;
 use std::fmt;
