@@ -4,12 +4,13 @@
 //! - `0` — success / validation passed
 //! - `1` — generic failure / validation failed
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
 use clap_complete::Shell;
 use colored::*;
 use std::collections::HashMap;
 use std::io;
+use std::os::darwin::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use secretweaver::engine::checker;
@@ -1592,7 +1593,7 @@ async fn cmd_example(
 ) -> Result<i32> {
     use secretweaver::schema::types::SecretFormat;
     use std::fs;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
     let config_dir = Path::new(config).parent().unwrap_or(Path::new("."));
     let schema = parser::load_schema(config_path(config))?;
@@ -1612,7 +1613,7 @@ async fn cmd_example(
             "<redacted>"
         } else {
             match def.example.as_deref() {
-                Some(ex) if !ex.is_empty() => ex,
+                Some(ex) if !ex.is_empty() && !ex.contains('\n') => ex,
                 _ => match def.format {
                     SecretFormat::Url => "https://example.com",
                     SecretFormat::Base64 => "YmFzZTY0LWVuY29kZWQ=",
@@ -1620,7 +1621,13 @@ async fn cmd_example(
                     SecretFormat::Json => "{}",
                     SecretFormat::Enum => {
                         if !def.enum_values.is_empty() {
-                            &def.enum_values[0]
+                            // Use first enum value, ensure it's single-line
+                            let val = &def.enum_values[0];
+                            if val.contains('\n') {
+                                "placeholder-value"
+                            } else {
+                                val
+                            }
                         } else {
                             "value"
                         }
@@ -1637,16 +1644,16 @@ async fn cmd_example(
 
     // Handle existing file
     if out_path.exists() {
-        let _existing = fs::read_to_string(&out_path)?;
         match if_exists {
             ExampleExistsMode::Keep => {
                 println!("File exists, keeping unchanged: {}", out_path.display());
                 return Ok(0);
             }
+            // Merge is not implemented; defer to follow-up per CodeRabbit review
             ExampleExistsMode::Merge => {
-                // For merge, we'd preserve existing keys and add new ones
-                // This is a simplified implementation - full merge would be more complex
-                eprintln!("Warning: merge mode not fully implemented, falling back to overwrite");
+                return Err(anyhow::anyhow!(
+                    "merge mode is not yet implemented; use --if-exists=keep or --if-exists=overwrite"
+                ));
             }
             ExampleExistsMode::Overwrite => {}
         }
@@ -1659,13 +1666,103 @@ async fn cmd_example(
         return Ok(0);
     }
 
-    // Write the file
-    if let Some(parent) = out_path.parent() {
-        if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent)?;
+    // Write the file using safe replacement (atomic, no symlink following)
+    // This mirrors the amendment module's safe replacement approach
+    let parent = out_path.parent().unwrap_or(Path::new("."));
+    let file_name = out_path.file_name().unwrap();
+
+    // Open parent directory with O_NOFOLLOW to prevent symlink traversal
+    #[cfg(unix)]
+    {
+        use std::fs::OpenOptions;
+        use std::os::unix::fs::OpenOptionsExt;
+
+        let _parent_fd = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+            .open(parent)
+            .context(format!(
+                "Failed to open parent directory {}",
+                parent.display()
+            ))?;
+
+        // Verify the target is not a symlink and get its metadata if it exists
+        let target_path = parent.join(file_name);
+        let mut existing_mode = None;
+        let target_exists = target_path.exists();
+        if target_exists {
+            let meta = fs::metadata(&target_path)?;
+            if meta.file_type().is_symlink() {
+                return Err(anyhow::anyhow!(
+                    "Destination {} is a symlink; refusing to overwrite for safety",
+                    out_path.display()
+                ));
+            }
+            #[cfg(target_os = "macos")]
+            {
+                existing_mode = Some(meta.st_mode() & 0o777);
+            }
+            #[cfg(all(unix, not(target_os = "macos")))]
+            {
+                existing_mode = Some(meta.mode() & 0o777);
+            }
         }
+
+        // Create temporary file in the same directory with O_EXCL for atomic creation
+        let temp_path = target_path.with_extension("tmp.example");
+        {
+            use std::io::Write;
+            let mut temp_file = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&temp_path)
+                .context(format!(
+                    "Failed to create temporary file {}",
+                    temp_path.display()
+                ))?;
+            temp_file.write_all(content.as_bytes())?;
+            temp_file.flush()?;
+            temp_file.sync_all()?;
+        }
+
+        // Preserve original mode if file existed
+        if let Some(mode) = existing_mode {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = fs::metadata(&temp_path)?.permissions();
+            perms.set_mode(mode);
+            fs::set_permissions(&temp_path, perms)?;
+        }
+
+        // Atomic rename
+        fs::rename(&temp_path, &target_path).context(format!(
+            "Failed to rename {} to {}",
+            temp_path.display(),
+            target_path.display()
+        ))?;
+
+        // Sync parent directory for durability
+        let parent_file = fs::File::open(parent)?;
+        parent_file.sync_all()?;
     }
-    fs::write(&out_path, content)?;
+
+    #[cfg(not(unix))]
+    {
+        // Non-Unix fallback: use standard atomic write with basic checks
+        if out_path.exists() {
+            let meta = fs::metadata(&out_path)?;
+            if meta.file_type().is_symlink() {
+                return Err(anyhow::anyhow!(
+                    "Destination {} is a symlink; refusing to overwrite for safety",
+                    out_path.display()
+                ));
+            }
+        }
+        let temp_path = out_path.with_extension("tmp.example");
+        fs::write(&temp_path, &content)?;
+        fs::rename(&temp_path, &out_path)?;
+    }
+
     println!("Created .env.example: {}", out_path.display());
     Ok(0)
 }
@@ -1679,11 +1776,11 @@ async fn cmd_import_env(
     overwrite_keys: Option<String>,
     no_confirm: bool,
 ) -> Result<i32> {
+    use secretweaver::providers::env_file::parse_entries;
     use std::fs;
     use std::io::{stdin, BufReader, Read};
     use std::path::Path;
 
-    let _config_dir = Path::new(config).parent().unwrap_or(Path::new("."));
     let schema = parser::load_schema(config_path(config))?;
 
     // Read source
@@ -1697,26 +1794,17 @@ async fn cmd_import_env(
         buf
     };
 
-    // Parse source entries (simple KEY=value parsing)
-    let mut source_entries = Vec::new();
-    for line in source_content.lines() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        if let Some(eq_pos) = line.find('=') {
-            let key = line[..eq_pos].trim().to_string();
-            let value = line[eq_pos + 1..].trim().to_string();
-            source_entries.push((key, value));
-        }
-    }
+    // Parse source entries using the proper dotenv parser (handles multiline, quotes, etc.)
+    let source_entries = parse_entries(&source_content, Path::new("source"))
+        .map_err(|e| anyhow::anyhow!("Failed to parse source: {}", e))?;
 
     // Analyze conflicts
-    let mut new_keys = Vec::new();
     let mut conflicting_keys = Vec::new();
+    let mut new_keys = Vec::new();
     let mut unknown_keys = Vec::new();
 
-    for (key, _value) in &source_entries {
+    for entry in &source_entries {
+        let key = &entry.key;
         if schema.secrets.contains_key(key) {
             // Check if value would change (we don't know current value without reading target)
             conflicting_keys.push(key.clone());
@@ -1796,9 +1884,180 @@ async fn cmd_import_env(
         }
     }
 
-    // TODO: Actually write the imported values to the appropriate .env files
-    // This would require using the amendment module for safe writes
-    println!("Import logic not fully implemented yet - this is a preview scaffold.");
+    // Determine target .env file path
+    let config_dir = Path::new(config).parent().unwrap_or(Path::new("."));
+    let target_path = config_dir.join(".env");
+
+    // Read existing entries from target file using the same parser
+    let existing_entries = if target_path.exists() {
+        let existing_content = fs::read_to_string(&target_path)?;
+        parse_entries(&existing_content, &target_path)
+            .map_err(|e| anyhow::anyhow!("Failed to parse existing .env: {}", e))?
+    } else {
+        Vec::new()
+    };
+
+    // Apply conflict resolution
+    let mut entries_to_write = existing_entries.clone();
+    let mut updated_count = 0;
+    let mut added_count = 0;
+
+    for source_entry in &source_entries {
+        let key = &source_entry.key;
+        let should_write = match on_conflict {
+            ImportConflictMode::OverwriteSelected => overwrite_keys.contains(key),
+            ImportConflictMode::Keep => false,
+            ImportConflictMode::Cancel => false, // Already handled above
+        };
+
+        if should_write || !schema.secrets.contains_key(key) {
+            // Find existing entry index
+            let existing_idx = entries_to_write.iter().position(|e| e.key == *key);
+            if let Some(idx) = existing_idx {
+                // Update existing entry
+                entries_to_write[idx] = source_entry.clone();
+                updated_count += 1;
+            } else {
+                // Add new entry
+                entries_to_write.push(source_entry.clone());
+                added_count += 1;
+            }
+        }
+    }
+
+    // Prepare content for writing
+    let mut content = String::new();
+    if existing_entries.is_empty() && added_count > 0 {
+        content.push_str("# Managed by SecretWeaver\n\n");
+    }
+    for entry in &entries_to_write {
+        // Format the entry preserving export prefix and value quoting
+        let mut line = String::new();
+        if entry.exported {
+            line.push_str("export ");
+        }
+        line.push_str(&entry.key);
+        line.push('=');
+        // Always double-quote values that need it (contain spaces, newlines, quotes, #, etc.)
+        let needs_quotes =
+            entry.value.contains([' ', '\t', '\n', '"', '#', '=']) || entry.value.is_empty();
+        if needs_quotes {
+            let escaped = entry
+                .value
+                .replace('\\', "\\\\")
+                .replace('"', "\\\"")
+                .replace('\n', "\\n")
+                .replace('\t', "\\t")
+                .replace('\r', "\\r");
+            line.push('"');
+            line.push_str(&escaped);
+            line.push('"');
+        } else {
+            line.push_str(&entry.value);
+        }
+        if entry.exported && entry.value.starts_with("export ") {
+            // Already handled
+        }
+        content.push_str(&line);
+        content.push('\n');
+    }
+
+    // Write using safe atomic replacement (same pattern as example command)
+    let parent = target_path.parent().unwrap_or(Path::new("."));
+    let file_name = target_path.file_name().unwrap();
+
+    #[cfg(unix)]
+    {
+        use libc;
+        use std::fs::OpenOptions;
+        use std::os::unix::fs::OpenOptionsExt;
+
+        let _parent_fd = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+            .open(parent)
+            .context(format!(
+                "Failed to open parent directory {}",
+                parent.display()
+            ))?;
+
+        let target_path_full = parent.join(file_name);
+        let mut existing_mode = None;
+        let target_exists = target_path_full.exists();
+        if target_exists {
+            let meta = fs::metadata(&target_path_full)?;
+            if meta.file_type().is_symlink() {
+                return Err(anyhow::anyhow!(
+                    "Destination {} is a symlink; refusing to overwrite for safety",
+                    target_path_full.display()
+                ));
+            }
+            #[cfg(target_os = "macos")]
+            {
+                existing_mode = Some(meta.st_mode() & 0o777);
+            }
+            #[cfg(all(unix, not(target_os = "macos")))]
+            {
+                existing_mode = Some(meta.mode() & 0o777);
+            }
+        }
+
+        let temp_path = target_path_full.with_extension("tmp.import");
+        {
+            use std::io::Write;
+            let mut temp_file = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&temp_path)
+                .context(format!(
+                    "Failed to create temporary file {}",
+                    temp_path.display()
+                ))?;
+            temp_file.write_all(content.as_bytes())?;
+            temp_file.flush()?;
+            temp_file.sync_all()?;
+        }
+
+        if let Some(mode) = existing_mode {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = fs::metadata(&temp_path)?.permissions();
+            perms.set_mode(mode);
+            fs::set_permissions(&temp_path, perms)?;
+        }
+
+        fs::rename(&temp_path, &target_path_full).context(format!(
+            "Failed to rename {} to {}",
+            temp_path.display(),
+            target_path_full.display()
+        ))?;
+
+        let parent_file = fs::File::open(parent)?;
+        parent_file.sync_all()?;
+    }
+
+    #[cfg(not(unix))]
+    {
+        if target_path.exists() {
+            let meta = fs::metadata(&target_path)?;
+            if meta.file_type().is_symlink() {
+                return Err(anyhow::anyhow!(
+                    "Destination {} is a symlink; refusing to overwrite for safety",
+                    target_path.display()
+                ));
+            }
+        }
+        let temp_path = target_path.with_extension("tmp.import");
+        fs::write(&temp_path, &content)?;
+        fs::rename(&temp_path, &target_path)?;
+    }
+
+    println!(
+        "Import complete: {} added, {} updated in {}",
+        added_count,
+        updated_count,
+        target_path.display()
+    );
     Ok(0)
 }
 

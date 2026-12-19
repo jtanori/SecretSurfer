@@ -84,11 +84,11 @@ impl EnvFileProvider {
     }
 }
 
-#[derive(Debug)]
-struct Entry {
-    key: String,
-    value: String,
-    exported: bool,
+#[derive(Debug, Clone)]
+pub struct Entry {
+    pub key: String,
+    pub value: String,
+    pub exported: bool,
 }
 
 /// Strip a leading `export ` (ASCII case-insensitive) from a trimmed line.
@@ -421,7 +421,7 @@ fn reject_duplicates(
 
 /// Parse dotenv content into ordered entries, rejecting duplicate keys
 /// with the frozen SW-07 error (1-based line numbers).
-fn parse_entries(content: &str, path: &std::path::Path) -> Result<Vec<Entry>, ProviderError> {
+pub fn parse_entries(content: &str, path: &std::path::Path) -> Result<Vec<Entry>, ProviderError> {
     let spans = parse_spans(content);
     reject_duplicates(&spans, path)?;
     Ok(spans.into_iter().map(|(_, _, e)| e).collect())
