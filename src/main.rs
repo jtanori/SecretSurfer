@@ -1666,16 +1666,28 @@ async fn cmd_example(
     // `read_no_follow` (merge) and `write_atomic` (write).
     let existing_meta = std::fs::symlink_metadata(&out_path).ok();
 
-    let content = match (if_exists, existing_meta.is_some()) {
+    // Merge keeps the existing file byte-for-byte and appends only missing
+    // schema keys. The merge preview therefore shows only what would be
+    // appended — the existing content (which may hold real values) is never
+    // printed (#140 values-free guarantee).
+    enum ExamplePlan {
+        Fresh(String),
+        Merge {
+            snapshot: String,
+            additions: Vec<Entry>,
+        },
+    }
+
+    let plan: ExamplePlan = match (if_exists, existing_meta.is_some()) {
         (ExampleExistsMode::Keep, true) => {
             println!("File exists, keeping unchanged: {}", out_path.display());
             return Ok(0);
         }
         (ExampleExistsMode::Merge, true) => {
             // Reject an unsafe destination before taking the snapshot.
-            let text = read_no_follow(&out_path).map_err(|e| anyhow::anyhow!("{e}"))?;
+            let snapshot = read_no_follow(&out_path).map_err(|e| anyhow::anyhow!("{e}"))?;
             let existing_entries =
-                parse_entries_strict(&text, &out_path).map_err(|e| anyhow::anyhow!("{e}"))?;
+                parse_entries_strict(&snapshot, &out_path).map_err(|e| anyhow::anyhow!("{e}"))?;
             let existing_keys: std::collections::HashSet<&str> =
                 existing_entries.iter().map(|e| e.key.as_str()).collect();
             let additions: Vec<Entry> = schema_entries
@@ -1690,17 +1702,64 @@ async fn cmd_example(
                 );
                 return Ok(0);
             }
-            apply_updates(&text, &[], &additions).map_err(|e| anyhow::anyhow!("{e}"))?
+            ExamplePlan::Merge {
+                snapshot,
+                additions,
+            }
         }
-        _ => fresh_content()?,
+        _ => ExamplePlan::Fresh(fresh_content()?),
     };
 
     if preview {
-        println!("--- Preview of {} ---", out_path.display());
-        println!("{}", content);
+        match &plan {
+            ExamplePlan::Fresh(content) => {
+                println!("--- Preview of {} ---", out_path.display());
+                println!("{content}");
+            }
+            ExamplePlan::Merge { additions, .. } => {
+                println!("--- Merge preview for {} ---", out_path.display());
+                println!(
+                    "Existing content is preserved; {} key(s) will be appended:",
+                    additions.len()
+                );
+                for entry in additions {
+                    println!("  + {}", entry.key);
+                }
+                println!(
+                    "Proposed appended entries:\n{}",
+                    apply_updates("", &[], additions).map_err(|e| anyhow::anyhow!("{e}"))?
+                );
+            }
+        }
         println!("--- End preview ---");
         return Ok(0);
     }
+
+    // Revalidate the merge snapshot before replacement: fail closed if the
+    // file changed since it was read (same contract as import-env; the
+    // residual window is documented, not eliminated).
+    if let ExamplePlan::Merge { snapshot, .. } = &plan {
+        let current = read_no_follow(&out_path).map_err(|e| {
+            anyhow::anyhow!(
+                "Destination {} changed during merge ({e}); aborting without writing",
+                out_path.display()
+            )
+        })?;
+        if &current != snapshot {
+            return Err(anyhow::anyhow!(
+                "Destination {} changed during merge; aborting without writing — rerun to preview the new state",
+                out_path.display()
+            ));
+        }
+    }
+
+    let content = match &plan {
+        ExamplePlan::Fresh(content) => content.clone(),
+        ExamplePlan::Merge {
+            snapshot,
+            additions,
+        } => apply_updates(snapshot, &[], additions).map_err(|e| anyhow::anyhow!("{e}"))?,
+    };
 
     // `--if-exists overwrite` is explicit authorization to replace, but the
     // operator still gets a signal about what will be replaced (--preview
@@ -1976,44 +2035,28 @@ async fn cmd_import_env(
 }
 
 /// Read a y/N confirmation from the controlling terminal — never from a
-/// piped source stdin (#140). On Unix the confirmation always comes from
-/// `/dev/tty`, even when stdin is the dotenv source. When no terminal is
-/// available this errors and directs the caller to explicit noninteractive
-/// authorization (`--no-confirm`); a missing terminal never implies consent.
+/// piped source stdin (#140). `/dev/tty` on Unix, `CONIN$` on Windows; both
+/// fail when no terminal is attached, and this errors then (directing the
+/// caller to explicit noninteractive authorization via `--no-confirm`) — a
+/// missing terminal never implies consent.
 fn read_terminal_confirmation(source_is_stdin: bool) -> Result<bool> {
-    #[cfg(unix)]
-    {
-        use std::io::{BufRead, Write};
-        let _ = source_is_stdin; // /dev/tty is used regardless of the source
-        let mut tty = std::fs::File::open("/dev/tty").map_err(|_| {
-            anyhow::anyhow!(
-                "no terminal available for confirmation; rerun with --no-confirm to authorize this import"
-            )
-        })?;
-        print!("Proceed with import? [y/N] ");
-        io::stdout().flush()?;
-        let mut line = String::new();
-        let read = std::io::BufReader::new(&mut tty).read_line(&mut line)?;
-        if read == 0 {
-            // EOF on the terminal is a cancellation, not consent.
-            return Ok(false);
-        }
-        Ok(line.trim().eq_ignore_ascii_case("y"))
+    use std::io::{BufRead, Write};
+    let _ = source_is_stdin; // the terminal is used regardless of the source
+    let tty_path = if cfg!(unix) { "/dev/tty" } else { "CONIN$" };
+    let mut tty = std::fs::File::open(tty_path).map_err(|_| {
+        anyhow::anyhow!(
+            "no terminal available for confirmation; rerun with --no-confirm to authorize this import"
+        )
+    })?;
+    print!("Proceed with import? [y/N] ");
+    io::stdout().flush()?;
+    let mut line = String::new();
+    let read = std::io::BufReader::new(&mut tty).read_line(&mut line)?;
+    if read == 0 {
+        // EOF on the terminal is a cancellation, not consent.
+        return Ok(false);
     }
-    #[cfg(not(unix))]
-    {
-        use std::io::Write;
-        if source_is_stdin {
-            anyhow::bail!(
-                "cannot read a confirmation from the dotenv source stdin; rerun with --no-confirm to authorize this import"
-            );
-        }
-        print!("Proceed with import? [y/N] ");
-        io::stdout().flush()?;
-        let mut line = String::new();
-        io::stdin().read_line(&mut line)?;
-        Ok(line.trim().eq_ignore_ascii_case("y"))
-    }
+    Ok(line.trim().eq_ignore_ascii_case("y"))
 }
 
 /// Warn when the dotenv destination is tracked by Git or not ignored,
@@ -2023,10 +2066,14 @@ fn warn_if_git_exposed(path: &Path) {
     use std::process::Command;
     // Resolve Git relative to the file's directory: a check launched from an
     // unrelated repository (e.g. the process CWD) must not classify the file.
-    let Some(dir) = path.parent() else { return };
+    // A bare relative destination has an empty parent — that is the CWD.
+    let dir = match path.parent() {
+        Some(d) if !d.as_os_str().is_empty() => d.to_path_buf(),
+        _ => Path::new(".").to_path_buf(),
+    };
     let inside = Command::new("git")
         .args(["rev-parse", "--is-inside-work-tree"])
-        .current_dir(dir)
+        .current_dir(&dir)
         .output();
     let Ok(out) = inside else { return };
     if !out.status.success() || !out.stdout.starts_with(b"true") {
@@ -2035,13 +2082,13 @@ fn warn_if_git_exposed(path: &Path) {
     let tracked = Command::new("git")
         .args(["ls-files", "--error-unmatch"])
         .arg(path)
-        .current_dir(dir)
+        .current_dir(&dir)
         .output();
     let is_tracked = matches!(&tracked, Ok(o) if o.status.success());
     let ignored = Command::new("git")
         .args(["check-ignore", "-q"])
         .arg(path)
-        .current_dir(dir)
+        .current_dir(&dir)
         .output();
     let is_ignored = matches!(&ignored, Ok(o) if o.status.success());
     let reason = if is_tracked {

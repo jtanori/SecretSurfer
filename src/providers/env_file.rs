@@ -394,7 +394,11 @@ pub fn apply_updates(
     if out.is_empty() {
         return Ok(String::new());
     }
-    Ok(out.join(eol) + eol)
+    // Preserve the original trailing-newline state: a file that did not end
+    // with a newline keeps its missing terminator unless additions must be
+    // appended (terminating the previous line is then unavoidable).
+    let needs_final_eol = existing.is_empty() || existing.ends_with('\n') || !additions.is_empty();
+    Ok(out.join(eol) + if needs_final_eol { eol } else { "" })
 }
 
 /// Parse dotenv content into ordered (start, end, entry) spans, where the
@@ -1282,7 +1286,42 @@ pub fn write_atomic(path: &std::path::Path, content: &[u8]) -> Result<(), Provid
             }
         }
     }
-    std::fs::write(path, content)?;
+    // Atomic replacement on non-Unix too (SW-06): write a uniquely named
+    // temp file in the destination directory, sync it, then rename over the
+    // target. `std::fs::rename` replaces an existing regular file on
+    // Windows, so the live path is never truncated in place and a failure
+    // or interruption leaves the previous content intact. The check-then-
+    // write symlink probe above keeps its documented residual.
+    let nonce = {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static N: AtomicU64 = AtomicU64::new(0);
+        N.fetch_add(1, Ordering::Relaxed)
+            ^ (std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos() as u64)
+                .unwrap_or(0))
+    };
+    let dir = path.parent().unwrap_or_else(|| std::path::Path::new("."));
+    let temp = dir.join(format!(".swtmp-{}-{}", std::process::id(), nonce));
+    use std::io::Write as _;
+    let mut file = match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temp)
+    {
+        Ok(f) => f,
+        Err(e) => return Err(e.into()),
+    };
+    if let Err(e) = file.write_all(content).and_then(|()| file.sync_all()) {
+        drop(file);
+        let _ = std::fs::remove_file(&temp);
+        return Err(e.into());
+    }
+    drop(file);
+    if let Err(e) = std::fs::rename(&temp, path) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(e.into());
+    }
     Ok(())
 }
 
@@ -1429,8 +1468,15 @@ pub fn read_no_follow(path: &std::path::Path) -> Result<String, ProviderError> {
             let name = leaf.to_string_lossy().into_owned();
             return Err(symlink_refusal(&name, path));
         }
-        let fd =
-            unsafe { libc::openat(dir_fd, leaf_c.as_ptr(), libc::O_RDONLY | libc::O_NOFOLLOW) };
+        // O_NONBLOCK so a FIFO leaf with no writer fails the regular-file
+        // check immediately instead of blocking the command on open.
+        let fd = unsafe {
+            libc::openat(
+                dir_fd,
+                leaf_c.as_ptr(),
+                libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK,
+            )
+        };
         if fd < 0 {
             let err = std::io::Error::last_os_error();
             unsafe { libc::close(dir_fd) };
@@ -1945,6 +1991,20 @@ mod import_helpers_tests {
     }
 
     #[test]
+    fn apply_updates_preserves_a_missing_final_newline() {
+        let existing = "A=1\nB=old";
+        let new_text = apply_updates(existing, &[entry("B", "new")], &[]).unwrap();
+        assert_eq!(new_text, "A=1\nB=new", "no final newline must be preserved");
+    }
+
+    #[test]
+    fn apply_updates_appending_terminates_the_previous_line() {
+        let existing = "B=old";
+        let new_text = apply_updates(existing, &[entry("B", "new")], &[entry("C", "3")]).unwrap();
+        assert_eq!(new_text, "B=new\nC=3\n");
+    }
+
+    #[test]
     fn apply_updates_quotes_values_that_need_it() {
         let existing = "A=1\n";
         let new_text = apply_updates(
@@ -2008,6 +2068,7 @@ mod import_helpers_tests {
         assert_eq!(read_no_follow(&p).unwrap(), "A=1\n");
     }
 
+    #[cfg(unix)]
     #[test]
     fn read_no_follow_refuses_a_symlink_leaf_and_leaves_the_target_unchanged() {
         let (_d, base) = tmp_dir();
@@ -2024,6 +2085,7 @@ mod import_helpers_tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn read_no_follow_refuses_a_symlinked_parent_component() {
         let (_d, base) = tmp_dir();

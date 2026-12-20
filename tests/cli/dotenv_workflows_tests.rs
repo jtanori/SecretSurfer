@@ -453,9 +453,12 @@ fn import_handles_multiline_quoted_values_as_one_entry() {
     let (_d, base) = tmp();
     let schema = write_schema(&base);
     let src = base.join("source.env");
+    // One quoted entry whose value spans physical lines, with the sentinel
+    // on its own line: a parser that reads physical lines separately would
+    // leak `SECRETFRAGMENT== footer` as a key in the preview.
     fs::write(
         &src,
-        "TOKEN=\"header SECRETFRAGMENT footer\"\nKEEP=original\n",
+        "TOKEN=\"header\nSECRETFRAGMENT== footer\n\"\nKEEP=original\n",
     )
     .unwrap();
 
@@ -482,7 +485,9 @@ fn import_handles_multiline_quoted_values_as_one_entry() {
     let parsed =
         secretweaver::providers::env_file::parse_entries(&text, std::path::Path::new("t")).unwrap();
     let token = parsed.iter().find(|e| e.key == "TOKEN").unwrap();
-    assert_eq!(token.value, "header SECRETFRAGMENT footer");
+    // The parser's frozen multiline semantics join continuation lines with
+    // `\n`; the closing quote alone on a line leaves a trailing newline.
+    assert_eq!(token.value, "header\nSECRETFRAGMENT== footer\n");
     assert_eq!(parsed.len(), 2, "{text}");
 }
 
@@ -685,5 +690,62 @@ fn import_warns_when_the_destination_is_exposed_to_git() {
     assert_eq!(
         fs::read_to_string(base.join(".gitignore")).unwrap(),
         ".env\n"
+    );
+}
+
+#[test]
+fn import_preserves_a_missing_final_newline() {
+    let (_d, base) = tmp();
+    let schema = write_schema(&base);
+    fs::write(base.join(".env"), "B=old").unwrap();
+    let src = base.join("source.env");
+    fs::write(&src, "B=new\n").unwrap();
+
+    import_cmd(&schema)
+        .arg("--from")
+        .arg(&src)
+        .arg("--no-confirm")
+        .arg("--on-conflict")
+        .arg("overwrite-selected")
+        .arg("--overwrite-keys")
+        .arg("B")
+        .assert()
+        .success();
+
+    assert_eq!(
+        fs::read_to_string(base.join(".env")).unwrap(),
+        "B=new",
+        "a destination without a final newline must keep it"
+    );
+}
+
+#[test]
+fn example_merge_preview_never_discloses_existing_values() {
+    let (_d, base) = tmp();
+    let schema = write_schema(&base);
+    fs::write(
+        base.join(".env.example"),
+        "API_KEY=real-credential-value\nLOG_LEVEL=info\n",
+    )
+    .unwrap();
+
+    // The merge preview shows only what would be appended; the existing
+    // content (which may hold real values) is never printed.
+    example_cmd(&schema)
+        .arg("--if-exists")
+        .arg("merge")
+        .arg("--preview")
+        .assert()
+        .success()
+        .stdout(
+            predicate::str::contains("will be appended")
+                .and(predicate::str::contains("PEM_CERT"))
+                .and(predicate::str::contains("real-credential-value").not()),
+        );
+
+    // Preview still writes nothing.
+    assert_eq!(
+        fs::read_to_string(base.join(".env.example")).unwrap(),
+        "API_KEY=real-credential-value\nLOG_LEVEL=info\n"
     );
 }
