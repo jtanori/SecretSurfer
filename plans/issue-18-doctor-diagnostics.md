@@ -31,8 +31,13 @@ Type & signature changes:
 - Checks (each infallible, returns Diagnostic):
   1. config: load_schema result with parse-error detail
   2. providers: health_check per effective provider of `--stage` (or all stages);
-     network-based providers checked ONLY with `--remote`
-  3. git: `git rev-parse --is-inside-work-tree` present/absent (Command, no mutation)
+     network-based providers checked ONLY with `--remote`; **exclude shell provider
+     `health_check`** — it runs `sh -c` on `check_command` (shell.rs:142-148,
+     shell.rs:374-382) which can perform network requests or other side effects even
+     without `--remote`. Report shell checks as unavailable, not skipped silently.
+  3. git: presence via `git --version` (Command, no mutation, directory-independent).
+     `git rev-parse --is-inside-work-tree` checks the working directory (exit 128
+     outside a repository) and must not be used for presence detection.
   4. rust: `rustc --version` vs MSRV floor 1.89.0 (warn below, ok at/above)
   5. path: `PATH` contains cargo home binaries (cargo/rustc resolvable)
   6. outputs: schema-adjacent directories writable (probe with temp file + cleanup,

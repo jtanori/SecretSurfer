@@ -52,10 +52,17 @@ Steps (verification = CI jobs; local only fmt/check-diff per machine constraint)
 2. `secret inspect` (no I/O, lowest risk): render definition + resolver-selected
    destination per stage; mask/omit values. CI: build-and-test, clippy.
 3. `secret add/set`: value acquisition (hidden prompt/stdin/generate) →
-   unwritable_value_reason guard → resolve route (selected_provider_for_secret; legacy
-   schema = refuse with pointer to fan-out `push`) → capability check (set needs
-   write support; delete needs `can_delete`) → names-only preview → confirm (TTY or
-   --yes) → provider.set → report WriteResult. CI: build-and-test, clippy, fmt.
+   unwritable_value_reason guard → for a NEW key, first create the schema
+   definition via the amendment editor (confirmed preview) because
+   `selected_provider_for_secret` errors on unknown secrets
+   (resolver.rs:103-105); then resolve the route; legacy schema = refuse with
+   pointer to fan-out `push` → capability check (set needs write support;
+   delete needs `can_delete`) → names-only preview → confirm (TTY or --yes) →
+   provider.set → report WriteResult. Recovery contract: if the schema
+   amendment committed but the provider write failed, report both facts
+   (definition exists, value not delivered), exit nonzero, and make re-run
+   idempotent (set on the existing definition; no duplicate amendment).
+   CI: build-and-test, clippy, fmt.
 4. `secret delete` (provider-side, separate from definition removal): routed single
    provider, capability-gated, names-only impact preview incl. Vercel target set;
    refuse ambiguous impact. CI: build-and-test.

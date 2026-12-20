@@ -34,14 +34,21 @@ Steps (verification = CI jobs; local only fmt/check-diff):
    or (b) the regeneration gate diffing release.yml against cargo-dist 0.22.0 output.
    Record the finding here. Local: gh only.
 2. Decide the minimal fix among the #150 options:
-   - (i) correct the checkout SHA in release.yml to the true v7.0.1 commit so
-     provenance and gate agree, or
+   - (i) correct the checkout SHA to the true v7.0.1 commit across **all** affected
+     workflows (.github/workflows/ci.yml, .github/workflows/fuzz.yml — the
+     provenance check scans every workflow), so provenance and gate agree
+     everywhere, or
    - (ii) teach VERIFY_PINS mode an explicit, fixture-covered allowlist for
      cargo-dist-generated references, or
    - (iii) regenerate workflows with a newer cargo-dist so generated output matches
      the pin contract.
    Preference order: (i) → (iii) → (ii). Record rationale here. Local: this file.
-3. Implement the chosen fix; if (ii), extend scripts/check-action-pins.sh + its
+3. If choosing (i) or (iii), include `release-workflow-gate.patch` in the fix: the
+   regeneration gate applies that patch and requires byte-identical output
+   (`scripts/tests/release-workflow-gate-test.sh:161-172`). Changing only release.yml
+   or the provenance checker leaves the gate failing. Extend the patch test coverage
+   as needed. Local: this file + fixtures.
+4. Implement the chosen fix; if (ii), extend scripts/check-action-pins.sh + its
    fixtures (scripts/tests/check-action-pins-test.sh) with tests. CI: CI suite.
 4. Verify on a PR branch first (supply-chain must pass there), then merge and confirm
    main goes green: build-and-test, clippy, fmt, audit, msrv ×2, doc, supply-chain.

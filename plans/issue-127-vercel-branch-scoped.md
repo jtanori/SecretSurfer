@@ -27,9 +27,14 @@ Type & signature changes:
 - Record matching: a branch-scoped instance matches only records with the exact
   `gitBranch`; environment instances must ignore branch records and vice versa
   (today the preview record is visible but unwritable)
+- Writes/deletes: same `set`/`delete` trait methods; DeleteResult/WriteResult
+  unchanged. **Branch-aware write payloads**: the existing `set` POST body sends
+  `key`, `value`, `type`, `target` (vercel.rs:629-641) but omits `gitBranch`, so a
+  branch-scoped instance must extend the create/update payload to include `gitBranch`,
+  and mock tests must assert the branch field is present on branch-scoped writes and
+  absent on environment-scoped writes.
 - Routing: stages route to branch-scoped instances via the existing #143
   `destinations` contract; no schema-format change beyond provider_options
-- Writes/deletes: same `set`/`delete` trait methods; DeleteResult/WriteResult unchanged
 
 Steps (verification = CI jobs; local only fmt/check-diff):
 1. Design note: config shape, validation rules, matching rules, and impact previews

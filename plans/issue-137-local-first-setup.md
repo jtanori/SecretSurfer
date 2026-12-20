@@ -38,7 +38,11 @@ Steps (verification = CI jobs; local only fmt/check-diff):
 1. Audit `list_keys` semantics for github_actions + vercel (read code, no I/O); decide
    discovery data source per provider; record the decision here. Local: this file.
 2. Local dotenv discovery: glob candidates (`.env`, `.env.*`, `*.local`), show exact
-   paths, import approved files through the #140 import path (reuse, don't duplicate).
+   paths, then use a NAMES-ONLY import path for setup: reuse the #140 dotenv parser
+   (`parse_entries_strict`) for name discovery — NOT the dotenv-writing `import-env`
+   operation, which requires an existing schema and writes source values into `.env`
+   (creating `.env` would violate this plan's non-goals). Schema seeding from
+   discovered names goes through the amendment editor's confirmed preview.
    CI: build-and-test, clippy.
 3. Existing-schema import: parse, diff via amendment preview (names-only), confirm,
    replace via amendment editor; refuse ambiguous/unsupported constructs. CI: CI suite.
