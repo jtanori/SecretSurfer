@@ -174,6 +174,62 @@ secretweaver info
 Prints schema metadata: project, stages (+ provider types), secrets (+ format,
 stages, sensitive 🔒), totals, groups.
 
+### `example`
+
+```bash
+secretweaver example [--output <PATH>] [--preview] [--if-exists keep|merge|overwrite]
+```
+
+Creates a values-free `.env.example` next to the schema (or at `--output`)
+containing every schema secret's name with a safe placeholder: sensitive
+secrets are always `<redacted>`; non-sensitive secrets use the schema
+`example` value (or the first `enum_values` entry) when it is a safe
+single-line value, otherwise a generic placeholder. Values are serialized
+with dotenv quoting rules so every entry round-trips as one logical value.
+
+- `--preview` prints the proposed file to stdout and writes nothing.
+- `--if-exists keep` (default) leaves an existing file unchanged.
+- `--if-exists merge` preserves the existing file byte-for-byte and appends
+  only schema keys that are missing (a no-op when there are none). The
+  destination is never read or written through a symlink.
+- `--if-exists overwrite` replaces the whole file; the command prints a
+  warning that existing content will be replaced before writing.
+
+Writes are atomic and refuse symlinked paths (SW-06). Nothing secret-bearing
+is ever written; no backup files are created.
+
+### `import-env`
+
+```bash
+secretweaver import-env [--from <FILE>] [--preview]
+                        [--on-conflict keep|overwrite-selected|cancel]
+                        [--overwrite-keys <K1,K2,…>] [--no-confirm]
+```
+
+Imports dotenv entries from `--from <FILE>` (or stdin) into the stage's local
+`.env` file next to the schema. The preview shows **key names and conflict
+names only — never values**: keys absent from the destination are listed as
+new, keys already present as conflicts, and keys not declared in the schema
+are flagged.
+
+- `--on-conflict keep` (default) keeps every existing value and adds keys the
+  destination is missing.
+- `--on-conflict overwrite-selected` replaces only the existing keys named in
+  `--overwrite-keys` and adds the rest.
+- `--on-conflict cancel` writes nothing.
+
+Empty (`KEY=`) and masked (`****`) source values are never written over real
+values; rejected keys are reported by name. Confirmation is read from the
+controlling terminal, never from a piped source stdin; when no terminal is
+available the command fails and asks for `--no-confirm`. A parse failure
+(including an unterminated quoted value, reported by key and line) or a
+cancellation leaves the destination unchanged, and the destination is
+re-checked against the pre-import snapshot before anything is written.
+
+The destination is never read or written through a symlink (SW-06), writes are
+atomic, and the command warns when the destination is tracked by Git or not
+ignored — it never edits `.gitignore` itself.
+
 ### `completions`
 
 ```bash

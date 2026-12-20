@@ -2,6 +2,7 @@
 
 mod check_tests;
 mod completions_tests;
+mod dotenv_workflows_tests;
 mod generate_tests;
 mod github_actions_tests;
 mod info_tests;

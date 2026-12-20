@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`secretweaver example`** (#140): create or update a values-free
+  `.env.example` next to the schema. Sensitive secrets are always
+  `<redacted>`; non-sensitive schema `example`/enum values are used only when
+  they are safe single-line values, and every entry is serialized with dotenv
+  quoting rules so it round-trips as one logical value. `--preview` writes
+  nothing; existing files get an explicit keep (default), merge (preserve the
+  file, append missing schema keys), or overwrite choice. Writes are atomic
+  (SW-06), refuse symlinked paths, and never create secret-bearing backups.
+- **`secretweaver import-env`** (#140): guided dotenv import from a file or
+  stdin into the stage's local `.env`. The preview shows key and conflict
+  names only — never values; conflicts are computed from the destination's
+  actual content, not schema membership. `keep` (default) preserves existing
+  values and adds missing keys; `overwrite-selected` replaces only the keys
+  named in `--overwrite-keys`; `cancel` writes nothing. Empty and masked
+  source values are never written over real values, an unterminated quoted
+  value fails by key and line before the destination is touched, unrelated
+  content is preserved byte-for-byte, the destination is re-checked against
+  its pre-import snapshot before the write, and confirmation always comes
+  from the terminal — never from a piped source stdin. Destinations are never
+  read or written through a symlink (SW-06), and Git-tracked or not-ignored
+  destinations trigger a warning without editing `.gitignore`.
+
 ### Security
 
 - **Removed `serde_yaml` dependency, eliminating RUSTSEC-2024-0449** (#121):
