@@ -84,11 +84,11 @@ impl EnvFileProvider {
     }
 }
 
-#[derive(Debug)]
-struct Entry {
-    key: String,
-    value: String,
-    exported: bool,
+#[derive(Debug, Clone)]
+pub struct Entry {
+    pub key: String,
+    pub value: String,
+    pub exported: bool,
 }
 
 /// Strip a leading `export ` (ASCII case-insensitive) from a trimmed line.
@@ -223,7 +223,7 @@ fn trailing_comment(raw_line: &str) -> Option<&str> {
 /// key's own line is rewritten via `format_line` (preserving `export`);
 /// lines of deleted keys are removed; new keys are appended at the end;
 /// `# Managed by SecretWeaver` is first, exactly once (inserted if absent).
-fn merge_rewrite(existing: &str, entries: &[Entry]) -> Result<String, ProviderError> {
+pub fn merge_rewrite(existing: &str, entries: &[Entry]) -> Result<String, ProviderError> {
     // A duplicate key inside `entries` cannot be written faithfully: the
     // first occurrence would win and the rest would vanish silently.
     let mut keys = std::collections::HashSet::new();
@@ -290,6 +290,115 @@ fn merge_rewrite(existing: &str, entries: &[Entry]) -> Result<String, ProviderEr
     all.push(String::from("# Managed by SecretWeaver"));
     all.extend(out);
     Ok(all.join(eol) + eol)
+}
+
+/// Rewrite `existing` by replacing only the line spans of the keys in
+/// `updates` (rendered with `format_line`, keeping the existing entry's
+/// `export` prefix) and appending `additions` at the end. Every other line —
+/// comments, blank lines, unrecognized lines, and unchanged entries — is
+/// preserved byte-for-byte (modulo line-ending normalization: a CRLF file
+/// stays CRLF). No header is inserted and no key is removed.
+///
+/// This is the edit primitive for the CLI's `import-env` and `example merge`
+/// workflows, which must not reserialize unrelated content. Refuses
+/// duplicate keys within or across `updates`/`additions`, an update naming a
+/// key absent from `existing`, and an addition naming a key already present.
+/// Returns the new text without touching the filesystem.
+pub fn apply_updates(
+    existing: &str,
+    updates: &[Entry],
+    additions: &[Entry],
+) -> Result<String, ProviderError> {
+    let mut seen = std::collections::HashSet::new();
+    for e in updates.iter().chain(additions.iter()) {
+        if !seen.insert(e.key.as_str()) {
+            return Err(ProviderError::Validation(format!(
+                "duplicate key '{}' in the import changes; refusing to write a partial state",
+                e.key
+            )));
+        }
+    }
+    let spans = parse_spans(existing);
+    reject_duplicates(&spans, std::path::Path::new("<update>"))?;
+    let mut span_of: std::collections::HashMap<&str, (usize, usize)> =
+        std::collections::HashMap::new();
+    for (start, end, e) in &spans {
+        span_of.insert(e.key.as_str(), (*start, *end));
+    }
+    for e in updates {
+        if !span_of.contains_key(e.key.as_str()) {
+            return Err(ProviderError::Validation(format!(
+                "update for key '{}' does not exist in the existing content; add it as a new entry instead",
+                e.key
+            )));
+        }
+    }
+    for e in additions {
+        if span_of.contains_key(e.key.as_str()) {
+            return Err(ProviderError::Validation(format!(
+                "new entry '{}' already exists in the existing content; update it instead",
+                e.key
+            )));
+        }
+    }
+    // Preserve line endings (same rule as `merge_rewrite`).
+    let eol = if existing.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let raw: Vec<&str> = existing.lines().collect();
+    // start line -> (end line, replacement line)
+    let mut replace: std::collections::HashMap<usize, (usize, String)> =
+        std::collections::HashMap::new();
+    for (start, end, e) in &spans {
+        let Some(new_e) = updates.iter().find(|n| n.key == e.key) else {
+            continue;
+        };
+        let line = format_line(&e.key, &new_e.value, e.exported);
+        // Preserve the user's own inline ` # comment` on a single-line
+        // unquoted entry: it is a comment, not a value.
+        let trailing = if start == end {
+            trailing_comment(raw[*start])
+        } else {
+            None
+        };
+        replace.insert(
+            *start,
+            (
+                *end,
+                match trailing {
+                    Some(c) => format!("{line} {c}"),
+                    None => line,
+                },
+            ),
+        );
+    }
+    let mut out: Vec<String> = Vec::with_capacity(raw.len() + additions.len());
+    let mut i = 0usize;
+    while i < raw.len() {
+        match replace.get(&i) {
+            Some((end, line)) => {
+                out.push(line.clone());
+                i = end + 1;
+            }
+            None => {
+                out.push(raw[i].to_string());
+                i += 1;
+            }
+        }
+    }
+    for e in additions {
+        out.push(format_line(&e.key, &e.value, e.exported));
+    }
+    if out.is_empty() {
+        return Ok(String::new());
+    }
+    // Preserve the original trailing-newline state: a file that did not end
+    // with a newline keeps its missing terminator unless additions must be
+    // appended (terminating the previous line is then unavoidable).
+    let needs_final_eol = existing.is_empty() || existing.ends_with('\n') || !additions.is_empty();
+    Ok(out.join(eol) + if needs_final_eol { eol } else { "" })
 }
 
 /// Parse dotenv content into ordered (start, end, entry) spans, where the
@@ -421,10 +530,84 @@ fn reject_duplicates(
 
 /// Parse dotenv content into ordered entries, rejecting duplicate keys
 /// with the frozen SW-07 error (1-based line numbers).
-fn parse_entries(content: &str, path: &std::path::Path) -> Result<Vec<Entry>, ProviderError> {
+pub fn parse_entries(content: &str, path: &std::path::Path) -> Result<Vec<Entry>, ProviderError> {
     let spans = parse_spans(content);
     reject_duplicates(&spans, path)?;
     Ok(spans.into_iter().map(|(_, _, e)| e).collect())
+}
+
+/// Scan `content` for a quoted value that is never closed before EOF,
+/// returning the 0-based line index of the opening line and the key.
+///
+/// Mirrors `parse_spans`' quote accumulation (without building the value) so
+/// the two can never disagree about what counts as unterminated. `parse_spans`
+/// itself is deliberately permissive (provider reads keep working on files a
+/// user is mid-edit); the strict import contract rejects instead.
+fn find_unterminated_quote(content: &str) -> Option<(usize, &str)> {
+    let raw: Vec<&str> = content.lines().collect();
+    let mut i = 0;
+    while i < raw.len() {
+        let mut body = raw[i].trim();
+        if let Some(rest) = strip_export_prefix(body) {
+            body = rest;
+        }
+        if body.is_empty() || body.starts_with('#') {
+            i += 1;
+            continue;
+        }
+        let eq = match body.find('=') {
+            Some(p) => p,
+            None => {
+                i += 1;
+                continue;
+            }
+        };
+        let key = body[..eq].trim();
+        if key.is_empty() {
+            i += 1;
+            continue;
+        }
+        let raw_val = body[eq + 1..].trim();
+        if let Some(quote) = opening_quote_of(raw_val) {
+            let escape_aware = quote == '"';
+            let mut rest = raw_val[1..].to_string();
+            let mut j = i;
+            loop {
+                match find_closing_quote(&rest, quote, escape_aware) {
+                    Some(_) => break,
+                    None => {
+                        j += 1;
+                        if j >= raw.len() {
+                            return Some((i, key));
+                        }
+                        rest = raw[j].to_string();
+                    }
+                }
+            }
+            i = j + 1;
+        } else {
+            i += 1;
+        }
+    }
+    None
+}
+
+/// Strict parse for the CLI's import workflow: like [`parse_entries`], but
+/// additionally rejects a quoted value that is never closed before EOF.
+/// The error names the key and the 1-based opening line and never includes
+/// value content. Properly closed multiline values remain valid.
+pub fn parse_entries_strict(
+    content: &str,
+    path: &std::path::Path,
+) -> Result<Vec<Entry>, ProviderError> {
+    if let Some((line, key)) = find_unterminated_quote(content) {
+        return Err(ProviderError::Validation(format!(
+            "unterminated quoted value for key '{key}' starting at line {} in {}; close the quote before importing",
+            line + 1,
+            path.display()
+        )));
+    }
+    parse_entries(content, path)
 }
 
 /// Quote a value when it could be misparsed by a naive dotenv reader.
@@ -810,8 +993,11 @@ pub(crate) fn force_parent_fsync_failure_for_tests(armed: bool) {
 /// commit point: failures before it leave the target untouched; a failure
 /// after it (the parent `fsync`) reports a durability error and never
 /// claims the file was unchanged.
+///
+/// Public so the CLI's local dotenv workflows (`example`, `import-env`)
+/// reuse the exact same guarantees instead of hand-rolled writers.
 #[cfg(unix)]
-pub(crate) fn write_atomic(path: &std::path::Path, content: &[u8]) -> Result<(), ProviderError> {
+pub fn write_atomic(path: &std::path::Path, content: &[u8]) -> Result<(), ProviderError> {
     use std::os::unix::ffi::OsStrExt;
 
     let path_display = path.display().to_string();
@@ -1062,8 +1248,11 @@ pub(crate) fn write_atomic(path: &std::path::Path, content: &[u8]) -> Result<(),
 /// Non-Unix fallback (SW-06): check-then-write with a documented TOCTOU
 /// residual. The component-swap guarantee is narrowed here (see the
 /// provider reference).
+///
+/// Public for the same reason as the Unix arm: the CLI's local dotenv
+/// workflows reuse it instead of hand-rolled writers.
 #[cfg(not(unix))]
-pub(crate) fn write_atomic(path: &std::path::Path, content: &[u8]) -> Result<(), ProviderError> {
+pub fn write_atomic(path: &std::path::Path, content: &[u8]) -> Result<(), ProviderError> {
     let path_display = path.display().to_string();
     let mut components: Vec<std::path::Component> = path.components().collect();
     let _leaf = match components.pop() {
@@ -1097,7 +1286,52 @@ pub(crate) fn write_atomic(path: &std::path::Path, content: &[u8]) -> Result<(),
             }
         }
     }
-    std::fs::write(path, content)?;
+    // Atomic replacement on non-Unix too (SW-06): write a uniquely named
+    // temp file in the destination directory, sync it, then rename over the
+    // target. `std::fs::rename` replaces an existing regular file on
+    // Windows, so the live path is never truncated in place and a failure
+    // or interruption leaves the previous content intact. The check-then-
+    // write symlink probe above keeps its documented residual.
+    let nonce = {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static N: AtomicU64 = AtomicU64::new(0);
+        N.fetch_add(1, Ordering::Relaxed)
+            ^ (std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos() as u64)
+                .unwrap_or(0))
+    };
+    let dir = path.parent().unwrap_or_else(|| std::path::Path::new("."));
+    let temp = dir.join(format!(".swtmp-{}-{}", std::process::id(), nonce));
+    use std::io::Write as _;
+    let mut file = match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temp)
+    {
+        Ok(f) => f,
+        Err(e) => return Err(e.into()),
+    };
+    // Best-effort temp removal: keep the original error, but attach the
+    // cleanup failure and the temporary path when removal fails so callers
+    // know a temporary file remains behind.
+    let discard_temp = |temp: &std::path::Path, original: std::io::Error| -> ProviderError {
+        match std::fs::remove_file(temp) {
+            Ok(()) => original.into(),
+            Err(e) => ProviderError::Validation(format!(
+                "{original}; additionally, failed to remove the temporary file {}: {e}",
+                temp.display()
+            )),
+        }
+    };
+    if let Err(e) = file.write_all(content).and_then(|()| file.sync_all()) {
+        drop(file);
+        return Err(discard_temp(&temp, e));
+    }
+    drop(file);
+    if let Err(e) = std::fs::rename(&temp, path) {
+        return Err(discard_temp(&temp, e));
+    }
     Ok(())
 }
 
@@ -1106,6 +1340,206 @@ fn n_display(comp: std::path::Component) -> String {
     match comp {
         std::path::Component::Normal(n) => n.to_string_lossy().into_owned(),
         other => other.as_os_str().to_string_lossy().into_owned(),
+    }
+}
+
+/// Read the regular file at `path` without following a symbolic link in any
+/// path component (the read counterpart to [`write_atomic`]).
+///
+/// On Unix this walks components with `O_NOFOLLOW` directory fds from a
+/// trusted root and opens the leaf relative to the verified parent fd, so a
+/// symlink planted anywhere cannot redirect the read. The leaf must be a
+/// regular file (directories and FIFOs are refused). Content must be UTF-8.
+///
+/// Non-Unix: the leaf is checked with `symlink_metadata` before the read;
+/// a symlink in an earlier component is a documented residual, consistent
+/// with [`write_atomic`]'s non-Unix fallback.
+///
+/// Public so the CLI's local dotenv workflows read destinations (`import-env`
+/// snapshots, `example merge` sources) under the same guarantees they write
+/// with — an existing `.env` symlink must never be read and republished.
+pub fn read_no_follow(path: &std::path::Path) -> Result<String, ProviderError> {
+    let path_display = path.display().to_string();
+    #[cfg(unix)]
+    {
+        use std::io::Read;
+        use std::os::unix::ffi::OsStrExt;
+        use std::os::unix::io::FromRawFd;
+
+        let symlink_refusal = |component: &str, target: &std::path::Path| -> ProviderError {
+            let target_display = std::fs::read_link(target)
+                .map(|t| t.display().to_string())
+                .unwrap_or_else(|_| "?".to_string());
+            ProviderError::Validation(format!(
+                "refusing to read {path_display}: path component {component} is a symbolic link -> {target_display}; pass the real path"
+            ))
+        };
+
+        let mut components: Vec<std::path::Component> = path.components().collect();
+        let leaf = match components.pop() {
+            Some(std::path::Component::Normal(name)) => name.to_owned(),
+            _ => {
+                return Err(ProviderError::Validation(format!(
+                    "refusing to read {path_display}: no file name"
+                )))
+            }
+        };
+
+        let mut dir_fd = unsafe {
+            let root = if path.is_absolute() { c"/" } else { c"." };
+            libc::open(root.as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY)
+        };
+        if dir_fd < 0 {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        let mut partial: std::path::PathBuf = if path.is_absolute() {
+            std::path::PathBuf::from("/")
+        } else {
+            std::path::PathBuf::from("")
+        };
+        for comp in &components {
+            let (name_os, name_c): (&std::ffi::OsStr, std::ffi::CString) = match comp {
+                std::path::Component::CurDir | std::path::Component::RootDir => continue,
+                std::path::Component::Prefix(_) => continue,
+                // `..` cannot contain a NUL byte, but the frozen write path
+                // style here keeps even that impossible case error-returning.
+                std::path::Component::ParentDir => match std::ffi::CString::new("..") {
+                    Ok(c) => (std::ffi::OsStr::new(".."), c),
+                    Err(_) => {
+                        unsafe { libc::close(dir_fd) };
+                        return Err(ProviderError::Validation(format!(
+                            "refusing to read {path_display}: path component contains a NUL byte"
+                        )));
+                    }
+                },
+                std::path::Component::Normal(n) => {
+                    let c = match std::ffi::CString::new(n.as_bytes()) {
+                        Ok(c) => c,
+                        Err(_) => {
+                            unsafe { libc::close(dir_fd) };
+                            return Err(ProviderError::Validation(format!(
+                                "refusing to read {path_display}: path component contains a NUL byte"
+                            )));
+                        }
+                    };
+                    (n, c)
+                }
+            };
+            partial.push(name_os);
+            let next = unsafe {
+                libc::openat(
+                    dir_fd,
+                    name_c.as_ptr(),
+                    libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW,
+                )
+            };
+            if next < 0 {
+                let err = std::io::Error::last_os_error();
+                let mut st: libc::stat = unsafe { std::mem::zeroed() };
+                let is_symlink = unsafe {
+                    libc::fstatat(dir_fd, name_c.as_ptr(), &mut st, libc::AT_SYMLINK_NOFOLLOW)
+                } == 0
+                    && (st.st_mode & libc::S_IFMT) == libc::S_IFLNK;
+                unsafe { libc::close(dir_fd) };
+                if is_symlink {
+                    let name = name_os.to_string_lossy().into_owned();
+                    return Err(symlink_refusal(&name, &partial));
+                }
+                return Err(err.into());
+            }
+            unsafe { libc::close(dir_fd) };
+            dir_fd = next;
+        }
+
+        let leaf_c = match std::ffi::CString::new(leaf.as_bytes()) {
+            Ok(c) => c,
+            Err(_) => {
+                unsafe { libc::close(dir_fd) };
+                return Err(ProviderError::Validation(format!(
+                    "refusing to read {path_display}: file name contains a NUL byte"
+                )));
+            }
+        };
+        // Leaf inspection via the pinned parent fd (never follows a symlink):
+        // a symlink leaf is refused with a clear message instead of the raw
+        // ELOOP the O_NOFOLLOW open would produce.
+        let mut leaf_st: libc::stat = unsafe { std::mem::zeroed() };
+        if unsafe {
+            libc::fstatat(
+                dir_fd,
+                leaf_c.as_ptr(),
+                &mut leaf_st,
+                libc::AT_SYMLINK_NOFOLLOW,
+            )
+        } == 0
+            && (leaf_st.st_mode & libc::S_IFMT) == libc::S_IFLNK
+        {
+            unsafe { libc::close(dir_fd) };
+            let name = leaf.to_string_lossy().into_owned();
+            return Err(symlink_refusal(&name, path));
+        }
+        // O_NONBLOCK so a FIFO leaf with no writer fails the regular-file
+        // check immediately instead of blocking the command on open.
+        let fd = unsafe {
+            libc::openat(
+                dir_fd,
+                leaf_c.as_ptr(),
+                libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK,
+            )
+        };
+        if fd < 0 {
+            let err = std::io::Error::last_os_error();
+            unsafe { libc::close(dir_fd) };
+            return Err(err.into());
+        }
+        // The leaf must be a regular file: never read a FIFO, device, or
+        // directory through the pinned parent.
+        let mut st: libc::stat = unsafe { std::mem::zeroed() };
+        if unsafe { libc::fstat(fd, &mut st) } != 0 {
+            let err = std::io::Error::last_os_error();
+            unsafe {
+                libc::close(fd);
+                libc::close(dir_fd);
+            }
+            return Err(err.into());
+        }
+        if (st.st_mode & libc::S_IFMT) != libc::S_IFREG {
+            unsafe {
+                libc::close(fd);
+                libc::close(dir_fd);
+            }
+            return Err(ProviderError::Validation(format!(
+                "refusing to read {path_display}: not a regular file"
+            )));
+        }
+        let mut file = unsafe { std::fs::File::from_raw_fd(fd) };
+        let mut buf = String::new();
+        let read_result = file.read_to_string(&mut buf);
+        drop(file); // closes the leaf fd exactly once
+        unsafe { libc::close(dir_fd) };
+        match read_result {
+            Ok(_) => Ok(buf),
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                Err(ProviderError::Validation(format!(
+                    "refusing to read {path_display}: content is not valid UTF-8"
+                )))
+            }
+            Err(e) => Err(e.into()),
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        if let Ok(md) = std::fs::symlink_metadata(path) {
+            if md.file_type().is_symlink() {
+                let target = std::fs::read_link(path)
+                    .map(|t| t.display().to_string())
+                    .unwrap_or_else(|_| "?".to_string());
+                return Err(ProviderError::Validation(format!(
+                    "refusing to read {path_display}: path component is a symbolic link -> {target}; pass the real path"
+                )));
+            }
+        }
+        std::fs::read_to_string(path).map_err(|e| e.into())
     }
 }
 
@@ -1439,5 +1873,267 @@ mod fix_probe_tests {
             "duplicate state written"
         );
         assert_eq!(read(&d), "KEEP=1\n", "file changed on a refused write");
+    }
+}
+
+/// Tests for the CLI import/example helpers: strict parsing, span-preserving
+/// updates, and no-follow reads. Temp dirs are canonicalized so macOS
+/// `/var` → `/private/var` symlink components do not trip the no-follow
+/// contract under test.
+#[cfg(test)]
+mod import_helpers_tests {
+    use super::*;
+
+    fn tmp_dir() -> (tempfile::TempDir, std::path::PathBuf) {
+        let d = tempfile::TempDir::new().unwrap();
+        let base = d.path().canonicalize().unwrap();
+        (d, base)
+    }
+
+    fn entry(key: &str, value: &str) -> Entry {
+        Entry {
+            key: key.into(),
+            value: value.into(),
+            exported: false,
+        }
+    }
+
+    // ── parse_entries_strict ─────────────────────────────────────────
+
+    #[test]
+    fn strict_accepts_what_parse_entries_accepts() {
+        let content = "A=1\n# note\nexport B=\"x y\"\nC='z'\n";
+        let a = parse_entries(content, std::path::Path::new("t")).unwrap();
+        let b = parse_entries_strict(content, std::path::Path::new("t")).unwrap();
+        assert_eq!(a.len(), b.len());
+        for (x, y) in a.iter().zip(b.iter()) {
+            assert_eq!(x.key, y.key);
+            assert_eq!(x.value, y.value);
+            assert_eq!(x.exported, y.exported);
+        }
+    }
+
+    #[test]
+    fn strict_accepts_a_properly_closed_multiline_value() {
+        let content = "TOKEN=\"header\nfooter\"\nKEEP=original\n";
+        let entries = parse_entries_strict(content, std::path::Path::new("t")).unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].key, "TOKEN");
+        assert_eq!(entries[0].value, "header\nfooter");
+        assert_eq!(entries[1].key, "KEEP");
+    }
+
+    #[test]
+    fn strict_rejects_an_unterminated_double_quote_naming_key_and_line() {
+        let content = "KEEP=original\nTOKEN=\"unfinished\nKEEP2=x\n";
+        let err = parse_entries_strict(content, std::path::Path::new("t"))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("TOKEN"), "{err}");
+        assert!(err.contains("line 2"), "{err}");
+        assert!(
+            !err.contains("unfinished"),
+            "error must not contain the value: {err}"
+        );
+    }
+
+    #[test]
+    fn strict_rejects_an_unterminated_single_quote() {
+        let content = "A='never closed\n";
+        let err = parse_entries_strict(content, std::path::Path::new("t"))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("'A'"), "{err}");
+        assert!(err.contains("line 1"), "{err}");
+    }
+
+    #[test]
+    fn strict_keeps_the_duplicate_rejection() {
+        let content = "A=1\nA=2\n";
+        assert!(parse_entries_strict(content, std::path::Path::new("t")).is_err());
+    }
+
+    // ── apply_updates ────────────────────────────────────────────────
+
+    #[test]
+    fn apply_updates_preserves_unrelated_lines_byte_for_byte() {
+        let existing =
+            "# my hand-written comment\n\nA=1\n\nB=keep # trailing\nC=old # mine\n# end note\n";
+        let new_text = apply_updates(existing, &[entry("C", "new")], &[]).unwrap();
+        assert_eq!(
+            new_text,
+            "# my hand-written comment\n\nA=1\n\nB=keep # trailing\nC=new # mine\n# end note\n"
+        );
+    }
+
+    #[test]
+    fn apply_updates_keeps_the_existing_export_prefix() {
+        let existing = "export TOKEN=old\n";
+        let new_text = apply_updates(existing, &[entry("TOKEN", "new")], &[]).unwrap();
+        assert_eq!(new_text, "export TOKEN=new\n");
+    }
+
+    #[test]
+    fn apply_updates_appends_additions_after_existing_content() {
+        let existing = "# header\nA=1\n";
+        let new_text = apply_updates(existing, &[], &[entry("B", "2"), entry("C", "3")]).unwrap();
+        assert_eq!(new_text, "# header\nA=1\nB=2\nC=3\n");
+    }
+
+    #[test]
+    fn apply_updates_on_empty_existing_writes_only_additions() {
+        let new_text = apply_updates("", &[], &[entry("A", "1")]).unwrap();
+        assert_eq!(new_text, "A=1\n");
+    }
+
+    #[test]
+    fn apply_updates_replaces_a_multiline_span_in_place() {
+        let existing = "before\nTOKEN=\"l1\nl2\"\nafter\n";
+        let new_text = apply_updates(existing, &[entry("TOKEN", "solo")], &[]).unwrap();
+        assert_eq!(new_text, "before\nTOKEN=solo\nafter\n");
+    }
+
+    #[test]
+    fn apply_updates_preserves_crlf_line_endings() {
+        let existing = "A=1\r\nB=old\r\n";
+        let new_text = apply_updates(existing, &[entry("B", "new")], &[entry("C", "3")]).unwrap();
+        assert_eq!(new_text, "A=1\r\nB=new\r\nC=3\r\n");
+    }
+
+    #[test]
+    fn apply_updates_preserves_a_missing_final_newline() {
+        let existing = "A=1\nB=old";
+        let new_text = apply_updates(existing, &[entry("B", "new")], &[]).unwrap();
+        assert_eq!(new_text, "A=1\nB=new", "no final newline must be preserved");
+    }
+
+    #[test]
+    fn apply_updates_appending_terminates_the_previous_line() {
+        let existing = "B=old";
+        let new_text = apply_updates(existing, &[entry("B", "new")], &[entry("C", "3")]).unwrap();
+        assert_eq!(new_text, "B=new\nC=3\n");
+    }
+
+    #[test]
+    fn apply_updates_quotes_values_that_need_it() {
+        let existing = "A=1\n";
+        let new_text = apply_updates(
+            existing,
+            &[entry("A", "has # hash and \"quote\"")],
+            &[entry("B", "line1\nline2")],
+        )
+        .unwrap();
+        assert!(
+            new_text.contains("A=\"has # hash and \\\"quote\\\"\""),
+            "{new_text}"
+        );
+        assert!(new_text.contains("B=\"line1\\nline2\""), "{new_text}");
+        // Round-trips through the permissive parser as a single logical value.
+        let parsed = parse_entries(&new_text, std::path::Path::new("t")).unwrap();
+        let a = parsed.iter().find(|e| e.key == "A").unwrap();
+        assert_eq!(a.value, "has # hash and \"quote\"");
+        let b = parsed.iter().find(|e| e.key == "B").unwrap();
+        assert_eq!(b.value, "line1\nline2");
+    }
+
+    #[test]
+    fn apply_updates_refuses_duplicates_within_the_changes() {
+        let err = apply_updates("A=1\n", &[entry("A", "2"), entry("A", "3")], &[])
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("duplicate key 'A'"), "{err}");
+    }
+
+    #[test]
+    fn apply_updates_refuses_an_update_for_a_missing_key() {
+        let err = apply_updates("A=1\n", &[entry("B", "2")], &[])
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("'B'"), "{err}");
+    }
+
+    #[test]
+    fn apply_updates_refuses_an_addition_for_an_existing_key() {
+        let err = apply_updates("A=1\n", &[], &[entry("A", "2")])
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("'A'"), "{err}");
+    }
+
+    #[test]
+    fn apply_updates_refuses_an_existing_duplicate_state() {
+        let err = apply_updates("A=1\nA=2\n", &[], &[entry("B", "2")])
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("duplicate key 'A'"), "{err}");
+    }
+
+    // ── read_no_follow ───────────────────────────────────────────────
+
+    #[test]
+    fn read_no_follow_reads_a_regular_file() {
+        let (_d, base) = tmp_dir();
+        let p = base.join("plain.env");
+        std::fs::write(&p, "A=1\n").unwrap();
+        assert_eq!(read_no_follow(&p).unwrap(), "A=1\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_no_follow_refuses_a_symlink_leaf_and_leaves_the_target_unchanged() {
+        let (_d, base) = tmp_dir();
+        let target = base.join("real.env");
+        std::fs::write(&target, "SECRET=inside\n").unwrap();
+        let link = base.join("link.env");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let err = read_no_follow(&link).unwrap_err().to_string();
+        assert!(err.contains("is a symbolic link"), "{err}");
+        assert_eq!(
+            std::fs::read_to_string(&target).unwrap(),
+            "SECRET=inside\n",
+            "the symlink target must be unchanged"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_no_follow_refuses_a_symlinked_parent_component() {
+        let (_d, base) = tmp_dir();
+        let victim = base.join("victim");
+        std::fs::create_dir(&victim).unwrap();
+        std::fs::write(victim.join("secret.env"), "SECRET=inside\n").unwrap();
+        let link = base.join("link");
+        std::os::unix::fs::symlink(&victim, &link).unwrap();
+        let err = read_no_follow(&link.join("secret.env"))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("is a symbolic link"), "{err}");
+        assert_eq!(
+            std::fs::read_to_string(victim.join("secret.env")).unwrap(),
+            "SECRET=inside\n"
+        );
+    }
+
+    #[test]
+    fn read_no_follow_refuses_a_directory_leaf() {
+        let (_d, base) = tmp_dir();
+        let dir = base.join("adir");
+        std::fs::create_dir(&dir).unwrap();
+        assert!(read_no_follow(&dir).is_err());
+    }
+
+    #[test]
+    fn read_no_follow_refuses_a_path_without_a_file_name() {
+        let (_d, base) = tmp_dir();
+        assert!(read_no_follow(&base).is_err());
+    }
+
+    #[test]
+    fn read_no_follow_rejects_non_utf8_content() {
+        let (_d, base) = tmp_dir();
+        let p = base.join("bin.env");
+        std::fs::write(&p, [0xff, 0xfe]).unwrap();
+        let err = read_no_follow(&p).unwrap_err().to_string();
+        assert!(err.contains("UTF-8"), "{err}");
     }
 }

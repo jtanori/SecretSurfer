@@ -60,6 +60,30 @@ enum OutputFormat {
     GithubActions,
 }
 
+/// Behavior when the example file already exists.
+#[derive(Copy, Clone, Debug, ValueEnum, PartialEq, Eq)]
+#[value(rename_all = "kebab-case")]
+enum ExampleExistsMode {
+    /// Keep the existing file unchanged.
+    Keep,
+    /// Merge new keys, preserving existing ones.
+    Merge,
+    /// Replace the file entirely.
+    Overwrite,
+}
+
+/// Behavior when import finds conflicting keys.
+#[derive(Copy, Clone, Debug, ValueEnum, PartialEq, Eq)]
+#[value(rename_all = "kebab-case")]
+enum ImportConflictMode {
+    /// Keep existing values (default).
+    Keep,
+    /// Overwrite only the keys specified via --overwrite-keys.
+    OverwriteSelected,
+    /// Abort the import.
+    Cancel,
+}
+
 #[derive(Subcommand)]
 enum Commands {
     /// Initialize a new secretweaver.yaml schema file.
@@ -125,6 +149,40 @@ enum Commands {
     },
     /// Show schema metadata (project, stages, secrets, groups).
     Info,
+    /// Create or update a .env.example file with safe placeholders for all secrets.
+    Example {
+        /// Output file path (defaults to .env.example next to the schema).
+        #[arg(long)]
+        output: Option<String>,
+        /// Preview the proposed .env.example without writing.
+        #[arg(long)]
+        preview: bool,
+        /// If file exists: keep (default), merge (preserve existing entries,
+        /// append new schema keys), or overwrite (replace the whole file).
+        #[arg(long, value_enum, default_value = "keep")]
+        if_exists: ExampleExistsMode,
+    },
+    /// Import secrets from a .env file or stdin, previewing key names and
+    /// conflicts (never values).
+    ImportEnv {
+        /// Source .env file (or stdin if omitted).
+        #[arg(short = 'i', long)]
+        from: Option<String>,
+        /// Preview key names and conflicts without writing.
+        #[arg(long)]
+        preview: bool,
+        /// Keep existing values and add new keys (default), overwrite only
+        /// selected existing keys, or cancel.
+        #[arg(long, value_enum, default_value = "keep")]
+        on_conflict: ImportConflictMode,
+        /// Keys to overwrite when on_conflict=overwrite-selected (comma-separated).
+        #[arg(long)]
+        overwrite_keys: Option<String>,
+        /// Skip the terminal confirmation (noninteractive use; a piped stdin
+        /// is never used to confirm).
+        #[arg(long)]
+        no_confirm: bool,
+    },
     /// Print a shell completion script to stdout (bash, zsh, fish, powershell, elvish).
     Completions {
         /// Target shell.
@@ -179,6 +237,28 @@ async fn run(cli: Cli) -> Result<i32> {
         Commands::Generate { key, stdout } => cmd_generate(&cli.config, &key, stdout),
         Commands::Diff { stage } => cmd_diff(&cli.config, &stage).await,
         Commands::Info => cmd_info(&cli.config),
+        Commands::Example {
+            output,
+            preview,
+            if_exists,
+        } => cmd_example(&cli.config, output, preview, if_exists).await,
+        Commands::ImportEnv {
+            from,
+            preview,
+            on_conflict,
+            overwrite_keys,
+            no_confirm,
+        } => {
+            cmd_import_env(
+                &cli.config,
+                from,
+                preview,
+                on_conflict,
+                overwrite_keys,
+                no_confirm,
+            )
+            .await
+        }
         Commands::Completions { shell } => cmd_completions(shell),
     }
 }
@@ -1505,6 +1585,527 @@ fn cmd_completions(shell: Shell) -> Result<i32> {
     let mut out = io::stdout().lock();
     clap_complete::generate(shell, &mut cmd, bin_name, &mut out);
     Ok(0)
+}
+
+/// Create or update a .env.example file with safe placeholders for all secrets.
+async fn cmd_example(
+    config: &str,
+    output: Option<String>,
+    preview: bool,
+    if_exists: ExampleExistsMode,
+) -> Result<i32> {
+    use secretweaver::providers::env_file::{
+        apply_updates, parse_entries_strict, read_no_follow, write_atomic, Entry,
+    };
+    use secretweaver::schema::types::SecretFormat;
+    use std::path::{Path, PathBuf};
+
+    let config_dir = Path::new(config).parent().unwrap_or(Path::new("."));
+    let schema = parser::load_schema(config_path(config))?;
+
+    // Determine output path
+    let out_path = output
+        .map(PathBuf::from)
+        .unwrap_or_else(|| config_dir.join(".env.example"));
+
+    // One safe placeholder per secret: sensitive names are always redacted,
+    // and non-sensitive schema `example`/enum values are used only when they
+    // are single-line. Rendering goes through the provider's dotenv quoting
+    // rules (`apply_updates`) so every entry stays one logical value.
+    let placeholder_for = |def: &SecretDefinition| -> String {
+        if def.sensitive {
+            return "<redacted>".to_string();
+        }
+        if let Some(ex) = def.example.as_deref() {
+            if !ex.is_empty() && !ex.contains('\n') && !ex.contains('\r') {
+                return ex.to_string();
+            }
+        }
+        match def.format {
+            SecretFormat::Url => "https://example.com".to_string(),
+            SecretFormat::Base64 => "YmFzZTY0LWVuY29kZWQ=".to_string(),
+            SecretFormat::Hex => "6865782d656e636f646564".to_string(),
+            SecretFormat::Json => "{}".to_string(),
+            SecretFormat::Enum => {
+                let safe = def
+                    .enum_values
+                    .first()
+                    .map(|v| !v.is_empty() && !v.contains('\n') && !v.contains('\r'))
+                    .unwrap_or(false);
+                if safe {
+                    def.enum_values[0].clone()
+                } else {
+                    "placeholder-value".to_string()
+                }
+            }
+            SecretFormat::Pem => {
+                "-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----".to_string()
+            }
+            _ => "placeholder-value".to_string(),
+        }
+    };
+
+    let schema_entries: Vec<Entry> = schema
+        .secrets
+        .iter()
+        .map(|(name, def)| Entry {
+            key: name.clone(),
+            value: placeholder_for(def),
+            exported: false,
+        })
+        .collect();
+
+    let fresh_content = || -> Result<String> {
+        let header =
+            "# Generated by secretweaver example\n# All values are placeholders — replace with real values\n\n";
+        let body = apply_updates("", &[], &schema_entries).map_err(|e| anyhow::anyhow!("{e}"))?;
+        Ok(format!("{header}{body}"))
+    };
+
+    // symlinks are never followed: a symlink leaf is refused by
+    // `read_no_follow` (merge) and `write_atomic` (write).
+    let existing_meta = std::fs::symlink_metadata(&out_path).ok();
+
+    // Merge keeps the existing file byte-for-byte and appends only missing
+    // schema keys. The merge preview therefore shows only what would be
+    // appended — the existing content (which may hold real values) is never
+    // printed (#140 values-free guarantee).
+    enum ExamplePlan {
+        Fresh(String),
+        Merge {
+            snapshot: String,
+            additions: Vec<Entry>,
+        },
+    }
+
+    let plan: ExamplePlan = match (if_exists, existing_meta.is_some()) {
+        (ExampleExistsMode::Keep, true) => {
+            println!("File exists, keeping unchanged: {}", out_path.display());
+            return Ok(0);
+        }
+        (ExampleExistsMode::Merge, true) => {
+            // Reject an unsafe destination before taking the snapshot.
+            let snapshot = read_no_follow(&out_path).map_err(|e| anyhow::anyhow!("{e}"))?;
+            let existing_entries =
+                parse_entries_strict(&snapshot, &out_path).map_err(|e| anyhow::anyhow!("{e}"))?;
+            let existing_keys: std::collections::HashSet<&str> =
+                existing_entries.iter().map(|e| e.key.as_str()).collect();
+            let additions: Vec<Entry> = schema_entries
+                .iter()
+                .filter(|e| !existing_keys.contains(e.key.as_str()))
+                .cloned()
+                .collect();
+            if additions.is_empty() {
+                println!(
+                    "No new keys to merge; file unchanged: {}",
+                    out_path.display()
+                );
+                return Ok(0);
+            }
+            ExamplePlan::Merge {
+                snapshot,
+                additions,
+            }
+        }
+        _ => ExamplePlan::Fresh(fresh_content()?),
+    };
+
+    if preview {
+        match &plan {
+            ExamplePlan::Fresh(content) => {
+                println!("--- Preview of {} ---", out_path.display());
+                println!("{content}");
+            }
+            ExamplePlan::Merge { additions, .. } => {
+                println!("--- Merge preview for {} ---", out_path.display());
+                println!(
+                    "Existing content is preserved; {} key(s) will be appended:",
+                    additions.len()
+                );
+                for entry in additions {
+                    println!("  + {}", entry.key);
+                }
+                println!(
+                    "Proposed appended entries:\n{}",
+                    apply_updates("", &[], additions).map_err(|e| anyhow::anyhow!("{e}"))?
+                );
+            }
+        }
+        println!("--- End preview ---");
+        return Ok(0);
+    }
+
+    // Revalidate the merge snapshot before replacement: fail closed if the
+    // file changed since it was read (same contract as import-env; the
+    // residual window is documented, not eliminated).
+    if let ExamplePlan::Merge { snapshot, .. } = &plan {
+        let current = read_no_follow(&out_path).map_err(|e| {
+            anyhow::anyhow!(
+                "Destination {} changed during merge ({e}); aborting without writing",
+                out_path.display()
+            )
+        })?;
+        if &current != snapshot {
+            return Err(anyhow::anyhow!(
+                "Destination {} changed during merge; aborting without writing — rerun to preview the new state",
+                out_path.display()
+            ));
+        }
+    }
+
+    let content = match &plan {
+        ExamplePlan::Fresh(content) => content.clone(),
+        ExamplePlan::Merge {
+            snapshot,
+            additions,
+        } => apply_updates(snapshot, &[], additions).map_err(|e| anyhow::anyhow!("{e}"))?,
+    };
+
+    // `--if-exists overwrite` is explicit authorization to replace, but the
+    // operator still gets a signal about what will be replaced (--preview
+    // inspects the proposed file first).
+    if existing_meta.is_some() && matches!(if_exists, ExampleExistsMode::Overwrite) {
+        eprintln!(
+            "Warning: overwriting existing {} — previous content will be replaced (--preview inspects the proposed file first)",
+            out_path.display()
+        );
+    }
+
+    write_atomic(&out_path, content.as_bytes()).map_err(|e| anyhow::anyhow!("{e}"))?;
+
+    let verb = if existing_meta.is_some() && matches!(if_exists, ExampleExistsMode::Merge) {
+        "Updated"
+    } else {
+        "Created"
+    };
+    println!("{} .env.example: {}", verb, out_path.display());
+    Ok(0)
+}
+
+/// Import secrets from a .env file or stdin, previewing keys and conflicts.
+async fn cmd_import_env(
+    config: &str,
+    from: Option<String>,
+    preview: bool,
+    on_conflict: ImportConflictMode,
+    overwrite_keys: Option<String>,
+    no_confirm: bool,
+) -> Result<i32> {
+    use secretweaver::providers::env_file::{
+        apply_updates, parse_entries_strict, read_no_follow, write_atomic, Entry,
+    };
+    use std::io::Read;
+    use std::path::Path;
+
+    let config_dir = Path::new(config).parent().unwrap_or(Path::new("."));
+    let schema = parser::load_schema(config_path(config))?;
+    let target_path = config_dir.join(".env");
+
+    // Read source (file path or stdin). A piped stdin is remembered so the
+    // confirmation below never reads from it (#140).
+    let (source_content, source_is_stdin) = if let Some(ref from_path) = from {
+        (std::fs::read_to_string(from_path)?, false)
+    } else {
+        let mut buf = String::new();
+        std::io::stdin().read_to_string(&mut buf)?;
+        (buf, true)
+    };
+
+    // Strict parse: an unterminated quoted value fails before the
+    // destination is touched, and the error names the key and opening line
+    // without the value.
+    let source_entries = parse_entries_strict(&source_content, Path::new("source"))
+        .map_err(|e| anyhow::anyhow!("Failed to parse source: {}", e))?;
+
+    // Read the destination (no-follow) BEFORE previewing so conflicts
+    // describe reality, not schema guesses. An unsafe destination is
+    // rejected before any snapshot is taken.
+    let dest_snapshot: Option<String> = match std::fs::symlink_metadata(&target_path) {
+        Ok(_) => Some(read_no_follow(&target_path).map_err(|e| anyhow::anyhow!("{e}"))?),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e.into()),
+    };
+    let dest_entries: Vec<Entry> = match &dest_snapshot {
+        Some(text) => parse_entries_strict(text, &target_path)
+            .map_err(|e| anyhow::anyhow!("Failed to parse existing .env: {}", e))?,
+        None => Vec::new(),
+    };
+    let dest_keys: std::collections::HashSet<&str> =
+        dest_entries.iter().map(|e| e.key.as_str()).collect();
+
+    // Classify by destination presence; schema declaration is reported
+    // separately (a declared key missing from the destination is new, and an
+    // undeclared key already present is a conflict).
+    let mut new_keys = Vec::new();
+    let mut conflicting_keys = Vec::new();
+    for entry in &source_entries {
+        if dest_keys.contains(entry.key.as_str()) {
+            conflicting_keys.push(entry.key.clone());
+        } else {
+            new_keys.push(entry.key.clone());
+        }
+    }
+    let undeclared_keys: Vec<&str> = source_entries
+        .iter()
+        .filter(|e| !schema.secrets.contains_key(&e.key))
+        .map(|e| e.key.as_str())
+        .collect();
+
+    // Parse overwrite keys
+    let selected: std::collections::HashSet<String> = overwrite_keys
+        .as_deref()
+        .unwrap_or("")
+        .split(',')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+
+    // Preview: key names and conflict names only — never values (#140).
+    if preview || !no_confirm {
+        println!("Import preview:");
+        println!("  Source: {}", from.as_deref().unwrap_or("stdin"));
+        println!("  Destination: {}", target_path.display());
+        if new_keys.is_empty() {
+            println!("  New keys: none");
+        } else {
+            println!("  New keys ({}): {}", new_keys.len(), new_keys.join(", "));
+        }
+        if conflicting_keys.is_empty() {
+            println!("  Conflicting keys: none");
+        } else {
+            println!(
+                "  Conflicting keys ({}): {}",
+                conflicting_keys.len(),
+                conflicting_keys.join(", ")
+            );
+        }
+        if !undeclared_keys.is_empty() {
+            println!(
+                "  Not declared in schema ({}): {}",
+                undeclared_keys.len(),
+                undeclared_keys.join(", ")
+            );
+        }
+
+        if preview {
+            println!("\nRun without --preview to apply.");
+            return Ok(0);
+        }
+
+        // Confirm from the terminal, never from a piped source stdin.
+        if !no_confirm && !read_terminal_confirmation(source_is_stdin)? {
+            println!("Cancelled.");
+            return Ok(0);
+        }
+    }
+
+    // Handle conflict mode
+    match on_conflict {
+        ImportConflictMode::Cancel => {
+            println!("Cancelled.");
+            return Ok(0);
+        }
+        ImportConflictMode::OverwriteSelected => {
+            if selected.is_empty() {
+                return Err(anyhow::anyhow!(
+                    "--overwrite-keys required when --on-conflict=overwrite-selected"
+                ));
+            }
+        }
+        ImportConflictMode::Keep => {}
+    }
+
+    // Build the write plan from the destination snapshot. Existing values are
+    // replaced only when explicitly selected; keys absent from the
+    // destination are added; empty and masked source values are never
+    // written over real ones (reported by key, never by value).
+    let mut updates: Vec<Entry> = Vec::new();
+    let mut additions: Vec<Entry> = Vec::new();
+    let mut rejected: Vec<(String, &'static str)> = Vec::new();
+    let mut selected_rejected: Vec<String> = Vec::new();
+
+    for src in &source_entries {
+        let present = dest_keys.contains(src.key.as_str());
+        let selected_this = matches!(on_conflict, ImportConflictMode::OverwriteSelected)
+            && selected.contains(&src.key);
+        // Some(true) = update an existing entry, Some(false) = add a new
+        // one, None = leave the destination unchanged for this key.
+        let action = if present {
+            if selected_this {
+                Some(true)
+            } else {
+                None
+            }
+        } else if matches!(on_conflict, ImportConflictMode::Cancel) {
+            None
+        } else {
+            Some(false)
+        };
+        let Some(is_update) = action else {
+            continue;
+        };
+        match providers::unwritable_value_reason(&src.value) {
+            Some(reason) => {
+                rejected.push((src.key.clone(), reason));
+                if selected_this {
+                    selected_rejected.push(src.key.clone());
+                }
+            }
+            None => {
+                // Keep the existing line's `export` prefix when updating.
+                let exported = if is_update {
+                    dest_entries
+                        .iter()
+                        .find(|d| d.key == src.key)
+                        .map(|d| d.exported)
+                        .unwrap_or(false)
+                } else {
+                    src.exported
+                };
+                let entry = Entry {
+                    key: src.key.clone(),
+                    value: src.value.clone(),
+                    exported,
+                };
+                if is_update {
+                    updates.push(entry);
+                } else {
+                    additions.push(entry);
+                }
+            }
+        }
+    }
+
+    for (key, reason) in &rejected {
+        eprintln!("Warning: skipping {key}: source value is {reason}");
+    }
+    if !selected_rejected.is_empty() {
+        return Err(anyhow::anyhow!(
+            "explicitly selected keys have empty or masked source values: {}; provide real values and rerun (no changes written)",
+            selected_rejected.join(", ")
+        ));
+    }
+
+    if updates.is_empty() && additions.is_empty() {
+        println!("No changes to import; destination unchanged.");
+        return Ok(0);
+    }
+
+    let existing_text = dest_snapshot.clone().unwrap_or_default();
+    let content =
+        apply_updates(&existing_text, &updates, &additions).map_err(|e| anyhow::anyhow!("{e}"))?;
+
+    // Revalidate the destination against the snapshot: fail closed if it
+    // changed since preview/confirmation. The residual window between this
+    // check and the rename is documented (std offers no atomic
+    // compare-and-swap), not eliminated.
+    if dest_snapshot.is_some() {
+        let current = read_no_follow(&target_path).map_err(|e| {
+            anyhow::anyhow!(
+                "Destination {} changed during import ({e}); aborting without writing",
+                target_path.display()
+            )
+        })?;
+        if Some(&current) != dest_snapshot.as_ref() {
+            return Err(anyhow::anyhow!(
+                "Destination {} changed during import; aborting without writing — rerun to preview the new state",
+                target_path.display()
+            ));
+        }
+    } else if std::fs::symlink_metadata(&target_path).is_ok() {
+        return Err(anyhow::anyhow!(
+            "Destination {} appeared during import; aborting without writing — rerun to preview the new state",
+            target_path.display()
+        ));
+    }
+
+    // Git exposure warning: a tracked or not-ignored destination risks
+    // committing secret values. Warn only; never touch .gitignore (#140).
+    warn_if_git_exposed(&target_path);
+
+    write_atomic(&target_path, content.as_bytes()).map_err(|e| anyhow::anyhow!("{e}"))?;
+
+    println!(
+        "Import complete: {} added, {} updated in {}",
+        additions.len(),
+        updates.len(),
+        target_path.display()
+    );
+    Ok(0)
+}
+
+/// Read a y/N confirmation from the controlling terminal — never from a
+/// piped source stdin (#140). `/dev/tty` on Unix, `CONIN$` on Windows; both
+/// fail when no terminal is attached, and this errors then (directing the
+/// caller to explicit noninteractive authorization via `--no-confirm`) — a
+/// missing terminal never implies consent.
+fn read_terminal_confirmation(source_is_stdin: bool) -> Result<bool> {
+    use std::io::{BufRead, Write};
+    let _ = source_is_stdin; // the terminal is used regardless of the source
+    let tty_path = if cfg!(unix) { "/dev/tty" } else { "CONIN$" };
+    let mut tty = std::fs::File::open(tty_path).map_err(|_| {
+        anyhow::anyhow!(
+            "no terminal available for confirmation; rerun with --no-confirm to authorize this import"
+        )
+    })?;
+    print!("Proceed with import? [y/N] ");
+    io::stdout().flush()?;
+    let mut line = String::new();
+    let read = std::io::BufReader::new(&mut tty).read_line(&mut line)?;
+    if read == 0 {
+        // EOF on the terminal is a cancellation, not consent.
+        return Ok(false);
+    }
+    Ok(line.trim().eq_ignore_ascii_case("y"))
+}
+
+/// Warn when the dotenv destination is tracked by Git or not ignored,
+/// without silently editing `.gitignore` (#140). Best-effort: outside a work
+/// tree (or without git) this stays silent.
+fn warn_if_git_exposed(path: &Path) {
+    use std::process::Command;
+    // Resolve Git relative to the file's directory: a check launched from an
+    // unrelated repository (e.g. the process CWD) must not classify the file.
+    // A bare relative destination has an empty parent — that is the CWD.
+    let dir = match path.parent() {
+        Some(d) if !d.as_os_str().is_empty() => d.to_path_buf(),
+        _ => Path::new(".").to_path_buf(),
+    };
+    let inside = Command::new("git")
+        .args(["rev-parse", "--is-inside-work-tree"])
+        .current_dir(&dir)
+        .output();
+    let Ok(out) = inside else { return };
+    if !out.status.success() || !out.stdout.starts_with(b"true") {
+        return;
+    }
+    // Git runs from the file's parent directory, so pass the leaf filename:
+    // a relative path like `sub/.env` with cwd `sub` would otherwise resolve
+    // to `sub/sub/.env`.
+    let Some(leaf) = path.file_name() else { return };
+    let tracked = Command::new("git")
+        .args(["ls-files", "--error-unmatch"])
+        .arg(leaf)
+        .current_dir(&dir)
+        .output();
+    let is_tracked = matches!(&tracked, Ok(o) if o.status.success());
+    let ignored = Command::new("git")
+        .args(["check-ignore", "-q"])
+        .arg(leaf)
+        .current_dir(&dir)
+        .output();
+    let is_ignored = matches!(&ignored, Ok(o) if o.status.success());
+    let reason = if is_tracked {
+        "is tracked by Git"
+    } else if !is_ignored {
+        "is not ignored by Git"
+    } else {
+        return;
+    };
+    eprintln!(
+        "Warning: {} {reason}; committing it may leak secret values — ignore or untrack it yourself (this command does not modify .gitignore)",
+        path.display()
+    );
 }
 
 #[cfg(test)]
