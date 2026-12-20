@@ -293,7 +293,7 @@ pub fn merge_rewrite(existing: &str, entries: &[Entry]) -> Result<String, Provid
 }
 
 /// Rewrite `existing` by replacing only the line spans of the keys in
-/// `updates` (rendered with [`format_line`], keeping the existing entry's
+/// `updates` (rendered with `format_line`, keeping the existing entry's
 /// `export` prefix) and appending `additions` at the end. Every other line —
 /// comments, blank lines, unrecognized lines, and unchanged entries — is
 /// preserved byte-for-byte (modulo line-ending normalization: a CRLF file
