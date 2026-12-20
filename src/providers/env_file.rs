@@ -1312,15 +1312,25 @@ pub fn write_atomic(path: &std::path::Path, content: &[u8]) -> Result<(), Provid
         Ok(f) => f,
         Err(e) => return Err(e.into()),
     };
+    // Best-effort temp removal: keep the original error, but attach the
+    // cleanup failure and the temporary path when removal fails so callers
+    // know a temporary file remains behind.
+    let discard_temp = |temp: &std::path::Path, original: std::io::Error| -> ProviderError {
+        match std::fs::remove_file(temp) {
+            Ok(()) => original.into(),
+            Err(e) => ProviderError::Validation(format!(
+                "{original}; additionally, failed to remove the temporary file {}: {e}",
+                temp.display()
+            )),
+        }
+    };
     if let Err(e) = file.write_all(content).and_then(|()| file.sync_all()) {
         drop(file);
-        let _ = std::fs::remove_file(&temp);
-        return Err(e.into());
+        return Err(discard_temp(&temp, e));
     }
     drop(file);
     if let Err(e) = std::fs::rename(&temp, path) {
-        let _ = std::fs::remove_file(&temp);
-        return Err(e.into());
+        return Err(discard_temp(&temp, e));
     }
     Ok(())
 }

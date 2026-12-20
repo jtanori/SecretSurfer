@@ -2079,15 +2079,19 @@ fn warn_if_git_exposed(path: &Path) {
     if !out.status.success() || !out.stdout.starts_with(b"true") {
         return;
     }
+    // Git runs from the file's parent directory, so pass the leaf filename:
+    // a relative path like `sub/.env` with cwd `sub` would otherwise resolve
+    // to `sub/sub/.env`.
+    let Some(leaf) = path.file_name() else { return };
     let tracked = Command::new("git")
         .args(["ls-files", "--error-unmatch"])
-        .arg(path)
+        .arg(leaf)
         .current_dir(&dir)
         .output();
     let is_tracked = matches!(&tracked, Ok(o) if o.status.success());
     let ignored = Command::new("git")
         .args(["check-ignore", "-q"])
-        .arg(path)
+        .arg(leaf)
         .current_dir(&dir)
         .output();
     let is_ignored = matches!(&ignored, Ok(o) if o.status.success());

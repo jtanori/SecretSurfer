@@ -575,11 +575,13 @@ fn import_from_piped_stdin_without_no_confirm_never_treats_stdin_as_consent() {
     let schema = write_schema(&base);
 
     // Without a terminal, the command must fail loudly instead of silently
-    // reading the (already exhausted) source stdin as a "no". Under an
-    // interactive terminal /dev/tty exists and cannot be driven from here,
-    // so the assertion is only meaningful when no terminal is attached
-    // (CI and non-interactive runs).
-    if std::fs::File::open("/dev/tty").is_ok() {
+    // reading the (already exhausted) source stdin as a "no". The guard must
+    // probe the same terminal path the command opens (/dev/tty on Unix,
+    // CONIN$ on Windows); under an interactive terminal it exists and cannot
+    // be driven from here, so the assertion is only meaningful when no
+    // terminal is attached (CI and non-interactive runs).
+    let tty_probe = if cfg!(unix) { "/dev/tty" } else { "CONIN$" };
+    if std::fs::File::open(tty_probe).is_ok() {
         eprintln!("skipping: an interactive terminal is attached");
         return;
     }
@@ -598,13 +600,15 @@ fn import_from_piped_stdin_without_no_confirm_never_treats_stdin_as_consent() {
     );
 }
 
+// The symlink fixture and refusal semantics are Unix-only; gate the whole
+// test so non-Unix builds neither compile the fixture nor run the test.
+#[cfg(unix)]
 #[test]
 fn import_refuses_a_destination_symlink_and_leaves_the_target_unchanged() {
     let (_d, base) = tmp();
     let schema = write_schema(&base);
     let target = base.join("real.env");
     fs::write(&target, "SECRET=inside\n").unwrap();
-    #[cfg(unix)]
     std::os::unix::fs::symlink(&target, base.join(".env")).unwrap();
     let src = base.join("source.env");
     fs::write(&src, "NEW=1\n").unwrap();
